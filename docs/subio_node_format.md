@@ -455,501 +455,6 @@ server_name = "gost.example.com"
 
 可按用户覆盖：`password`、`port`、`server`、`username`。
 
-### 6.19 `ssh`
-
-<!-- subio-example:ssh -->
-```toml
-version = 2
-
-[[nodes]]
-name = "SSH"
-type = "ssh"
-server = "ssh.example.com"
-port = 22
-username = "root"
-private_key = "-----BEGIN OPENSSH PRIVATE KEY-----..."
-private_key_passphrase = "optional-passphrase"
-host_key_algorithms = ["ssh-ed25519"]
-server_fingerprints = ["SHA256:example"]
-```
-<!-- /subio-example -->
-
-`username` 必填；`password` 与 `private_key` 至少提供一个。`private_key_passphrase` 只在私钥加密时
-需要。`keystore_id` 是 Surge 本地引用，不属于原生 v2。
-
-<!-- protocol-fields:ssh -->
-| 字段 | 类型 | 省略时 | 说明 |
-|---|---|---|---|
-| `username` | string | 空字符串（校验失败） | 必填用户名 |
-| `password` | string | `null` | 密码认证 |
-| `private_key` | string | `null` | 私钥认证 |
-| `private_key_passphrase` | string | `null` | 私钥口令 |
-| `host_key` | string[] | `null` | 允许的主机公钥值 |
-| `host_key_algorithms` | string[] | `null` | 允许的 host key 算法 |
-| `idle_timeout` | integer | `null` | 空闲超时 |
-| `server_fingerprints` | string[] | `null` | 服务端指纹白名单 |
-<!-- /protocol-fields -->
-
-可按用户覆盖：`password`、`port`、`private_key`、`private_key_passphrase`、`server`、`username`。
-
-### 6.20 `sudoku`
-
-<!-- subio-example:sudoku -->
-```toml
-version = 2
-
-[[nodes]]
-name = "Sudoku"
-type = "sudoku"
-server = "sudoku.example.com"
-port = 443
-key = "secret"
-aead_method = "chacha20-poly1305"
-padding_min = 10
-padding_max = 30
-table_type = "prefer_entropy"
-multiplex = "auto"
-
-[nodes.httpmask]
-mode = "auto"
-tls = true
-host = "cdn.example.com"
-path_root = "/proxy"
-multiplex = "on"
-```
-<!-- /subio-example -->
-
-`padding_min`/`padding_max` 都必须在 `0..100`，且 max 不小于 min。`custom_table` 与
-`custom_tables[]` 中每个字符串必须恰好由 2 个 `x`、2 个 `p`、4 个 `v` 组成。
-
-<!-- protocol-fields:sudoku -->
-| 字段 | 类型 | 省略时 | 说明 |
-|---|---|---|---|
-| `key` | string | 空字符串（校验失败） | 必填密钥 |
-| `aead_method` | string enum | `chacha20-poly1305` | `chacha20-poly1305`、`aes-128-gcm`、`none` |
-| `padding_min` | integer | `10` | 最小 padding 百分比/级别 |
-| `padding_max` | integer | `30` | 最大 padding 百分比/级别 |
-| `table_type` | string enum | `prefer_entropy` | `entropy`、`prefer_entropy`、`ascii`、`prefer_ascii`、`up_ascii_down_entropy`、`up_entropy_down_ascii` |
-| `enable_pure_downlink` | boolean | `true` | 纯下行模式；设为 `false` 时 AEAD 不能为 `none` |
-| `multiplex` | string enum | `off` | `off`、`auto`、`on` |
-| `httpmask` | object | `null` | 新 HTTP mask 对象，见 4.7 |
-| `custom_table` | string | `null` | 单个自定义 table |
-| `custom_tables` | string[] | `null` | 多个自定义 table |
-| `legacy_http_mask` | boolean | `null` | 旧 `http-mask` 开关 |
-| `legacy_http_mask_mode` | string enum | `null` | `legacy`、`stream`、`poll`、`auto`、`ws` |
-| `legacy_http_mask_tls` | boolean | `null` | 旧 HTTP mask TLS |
-| `legacy_http_mask_host` | string | `null` | 旧 HTTP mask host |
-| `legacy_path_root` | string | `null` | 旧 path root |
-| `legacy_http_mask_strategy` | string enum | `null` | `random`、`post`、`websocket` |
-| `legacy_http_mask_multiplex` | string enum | `null` | `off`、`auto`、`on` |
-| `smux` | object | 禁用 | sing-mux 设置 |
-<!-- /protocol-fields -->
-
-可按用户覆盖：`port`、`server`。
-
-### 6.21 `tailscale`
-
-<!-- subio-example:tailscale -->
-```toml
-version = 2
-
-[[nodes]]
-name = "Tailscale"
-type = "tailscale"
-hostname = "subio-node"
-auth_key = "tskey-auth-example"
-control_url = "https://controlplane.tailscale.com"
-ephemeral = true
-accept_routes = true
-exit_node = "100.64.0.10"
-exit_node_allow_lan_access = true
-```
-<!-- /subio-example -->
-
-不使用传统 `server`/`port`。原生格式只能携带可分享的登录材料，不能写 Surge
-`interactive_login` 本地状态引用。`exit_node` 的自动选择值在 Mihomo、Stash、Surge 间语义不同，
-转换时会严格检查。
-
-<!-- protocol-fields:tailscale -->
-| 字段 | 类型 | 省略时 | 说明 |
-|---|---|---|---|
-| `hostname` | string | `null` | Tailscale 设备名 |
-| `auth_key` | string | `null` | 可分享 auth key；Surge 输出通常需要 |
-| `control_url` | string | `null` | control plane URL |
-| `state_dir` | string | `null` | Mihomo state directory |
-| `ephemeral` | boolean | `false` | 临时节点 |
-| `accept_routes` | boolean | `false` | 接受 tailnet routes |
-| `exit_node` | string | `null` | exit node 地址/名称或平台 selector |
-| `exit_node_auto_fallback` | boolean | `false` | Stash 未指定 exit-node 时的自动 fallback 语义 |
-| `exit_node_allow_lan_access` | boolean | `false` | 使用 exit node 时允许 LAN |
-| `derp_only` | boolean | `false` | Surge DERP-only |
-| `auto_add_magic_dns_rule` | boolean | `null` | Surge 自动添加 MagicDNS 规则 |
-| `idle_keepalive` | integer | `null` | Surge idle keepalive |
-| `prefer_ipv6` | boolean | `false` | Surge 优先 IPv6 |
-| `dns_servers` | string[] | `null` | Surge DNS 服务器 |
-| `mtu` | integer | `null` | Tailscale MTU |
-| `smux` | object | 禁用 | Mihomo sing-mux 设置 |
-<!-- /protocol-fields -->
-
-可按用户覆盖：`auth_key`。
-
-### 6.22 `trojan`
-
-<!-- subio-example:trojan -->
-```toml
-version = 2
-
-[[nodes]]
-name = "Trojan-WS"
-type = "trojan"
-server = "trojan.example.com"
-port = 443
-password = "secret"
-
-[nodes.tls]
-enabled = true
-server_name = "trojan.example.com"
-
-[nodes.transport]
-network = "ws"
-path = "/proxy"
-headers = { Host = "cdn.example.com" }
-```
-<!-- /subio-example -->
-
-<!-- protocol-fields:trojan -->
-| 字段 | 类型 | 省略时 | 说明 |
-|---|---|---|---|
-| `password` | string | 空字符串（校验失败） | 必填密码 |
-| `tls` | object | 禁用 | 输出到要求 TLS 的 Trojan 目标时必须显式启用，否则返回 ERROR |
-| `transport` | object | `network = "tcp"` | 传输层设置 |
-| `smux` | object | 禁用 | sing-mux 设置 |
-<!-- /protocol-fields -->
-
-可按用户覆盖：`password`、`port`、`server`。
-
-### 6.23 `trusttunnel`
-
-<!-- subio-example:trusttunnel -->
-```toml
-version = 2
-
-[[nodes]]
-name = "TrustTunnel-QUIC"
-type = "trusttunnel"
-server = "trust.example.com"
-port = 443
-username = "alice"
-password = "secret"
-quic = true
-congestion_controller = "bbr"
-max_connections = 4
-min_streams = 8
-
-[nodes.tls]
-server_name = "trust.example.com"
-```
-<!-- /subio-example -->
-
-TLS 默认启用。`quic` 与 `websocket` 不能同时为 true。`max_streams` 与 `max_connections`/
-`min_streams` 属于两种互斥的流控制模式。`headers` 是 Surge Trust Tunnel 的原始 header 字符串，
-不是 HTTP header mapping。
-
-<!-- protocol-fields:trusttunnel -->
-| 字段 | 类型 | 省略时 | 说明 |
-|---|---|---|---|
-| `username` | string | 空字符串（校验失败） | 必填用户名 |
-| `password` | string | 空字符串（校验失败） | 必填密码 |
-| `headers` | string | `null` | Surge header 参数原值 |
-| `max_streams` | integer | `null` | 单连接最大流数 |
-| `quic` | boolean | `false` | QUIC transport |
-| `websocket` | boolean | `false` | Surge WebSocket transport |
-| `health_check` | boolean | `null` | Mihomo health check |
-| `congestion_controller` | string | `null` | 拥塞控制器 |
-| `cwnd` | integer | `null` | 拥塞窗口 |
-| `bbr_profile` | string | `null` | BBR profile |
-| `max_connections` | integer | `null` | 最大连接数 |
-| `min_streams` | integer | `null` | 打开新连接前的最小流数 |
-| `tls` | object | `enabled = true` | TLS 设置 |
-| `smux` | object | 禁用 | sing-mux 设置 |
-<!-- /protocol-fields -->
-
-可按用户覆盖：`password`、`port`、`server`、`username`。
-
-### 6.24 `tuic`
-
-<!-- subio-example:tuic -->
-```toml
-version = 2
-
-[[nodes]]
-name = "TUIC-v4"
-type = "tuic"
-server = "tuic.example.com"
-port = 443
-version = 4
-token = "v4-token"
-
-[[nodes]]
-name = "TUIC-v5"
-type = "tuic"
-server = "tuic.example.com"
-port = 443
-version = 5
-uuid = "00000000-0000-0000-0000-000000000005"
-password = "v5-password"
-ports = "443,8443-8450"
-hop_interval = 30
-
-[nodes.tls]
-server_name = "tuic.example.com"
-alpn = ["h3"]
-```
-<!-- /subio-example -->
-
-TLS 默认启用。v4 必须只使用 `token`；v5 必须使用 `uuid` + `password`，不能混入 v4 token。
-省略 `version` 时 codec 按凭据自动推断。端口跳跃与底层代理的组合由目标 codec 检查。
-
-<!-- protocol-fields:tuic -->
-| 字段 | 类型 | 省略时 | 说明 |
-|---|---|---|---|
-| `token` | string | `null` | TUIC v4 token |
-| `password` | string | `null` | TUIC v5 password |
-| `uuid` | string | `null` | TUIC v5 UUID |
-| `version` | integer enum | `null`（自动推断） | `4` 或 `5` |
-| `ports` | string | `null` | 端口跳跃表达式 |
-| `hop_interval` | integer | `null` | 端口跳跃间隔 |
-| `tls` | object | `enabled = true` | TLS 设置 |
-| `smux` | object | 禁用 | sing-mux 设置 |
-<!-- /protocol-fields -->
-
-可按用户覆盖：`password`、`port`、`server`、`token`、`uuid`。
-
-### 6.25 `vless`
-
-<!-- subio-example:vless -->
-```toml
-version = 2
-
-[[nodes]]
-name = "VLESS-Reality"
-type = "vless"
-server = "vless.example.com"
-port = 443
-uuid = "00000000-0000-0000-0000-000000000006"
-flow = "xtls-rprx-vision"
-packet_encoding = "xudp"
-
-[nodes.tls]
-enabled = true
-server_name = "www.example.com"
-client_fingerprint = "chrome"
-
-[nodes.tls.reality_opts]
-public_key = "dwrjY6KiAMPxKdlF7T4AWFXXBtsxeHCXtBQYeCOdZV4"
-short_id = "0123456789abcdef"
-```
-<!-- /subio-example -->
-
-<!-- protocol-fields:vless -->
-| 字段 | 类型 | 省略时 | 说明 |
-|---|---|---|---|
-| `uuid` | string | 空字符串（校验失败） | 必填 UUID |
-| `flow` | string | `null` | VLESS flow，例如 `xtls-rprx-vision` |
-| `tls` | object | 禁用 | TLS/Reality 设置 |
-| `transport` | object | `network = "tcp"` | 传输层设置 |
-| `smux` | object | 禁用 | sing-mux 设置 |
-| `packet_encoding` | string | `null` | packet encoding，例如 `xudp` |
-<!-- /protocol-fields -->
-
-可按用户覆盖：`port`、`server`、`uuid`。
-
-Surge VLESS 要求 iOS 6.0.0 / Mac 6.12.0 及以上版本；传输、安全组合和自动 XUDP 限制见
-[支持矩阵](support_matrix.md#13-surge-vless)。使用 gRPC + TLS 时，可在 VLESS 节点中设置：
-
-```toml
-[nodes.tls]
-enabled = true
-server_name = "vless.example.com"
-
-[nodes.transport]
-network = "grpc"
-grpc_service_name = "/my/path/tun|tunmulti"
-grpc_mode = "multi"
-grpc_authority = "edge.example.com"
-```
-
-### 6.26 `vmess`
-
-<!-- subio-example:vmess -->
-```toml
-version = 2
-
-[[nodes]]
-name = "VMess-WS"
-type = "vmess"
-server = "vmess.example.com"
-port = 443
-uuid = "00000000-0000-0000-0000-000000000007"
-alter_id = 0
-cipher = "auto"
-global_padding = false
-packet_encoding = "xudp"
-
-[nodes.tls]
-enabled = true
-server_name = "vmess.example.com"
-
-[nodes.transport]
-network = "ws"
-path = "/proxy"
-headers = { Host = "cdn.example.com" }
-```
-<!-- /subio-example -->
-
-<!-- protocol-fields:vmess -->
-| 字段 | 类型 | 省略时 | 说明 |
-|---|---|---|---|
-| `uuid` | string | 空字符串（校验失败） | 必填 UUID |
-| `alter_id` | integer | `0` | VMess alterId |
-| `cipher` | string | `auto` | VMess security/cipher |
-| `global_padding` | boolean | `false` | global padding |
-| `vmess_aead` | boolean | `false` | Surge `vmess-aead` 语义 |
-| `tls` | object | 禁用 | TLS 设置 |
-| `transport` | object | `network = "tcp"` | 传输层设置 |
-| `smux` | object | 禁用 | sing-mux 设置 |
-| `packet_encoding` | string | `null` | packet encoding，例如 `xudp` |
-<!-- /protocol-fields -->
-
-可按用户覆盖：`alter_id`、`cipher`、`port`、`server`、`uuid`。
-
-### 6.27 `wireguard`
-
-<!-- subio-example:wireguard -->
-```toml
-version = 2
-
-[[nodes]]
-name = "WireGuard-Single"
-type = "wireguard"
-server = "wg.example.com"
-port = 51820
-private_key = "private-key"
-public_key = "peer-public-key"
-interface_ip = ["10.0.0.2/32", "fd00::2/128"]
-allowed_ips = ["0.0.0.0/0", "::/0"]
-persistent_keepalive = 25
-
-[nodes.amnezia_wg_option]
-jc = 4
-jmin = 40
-jmax = 70
-h1 = "12345678"
-
-[[nodes]]
-name = "WireGuard-Multi-Peer"
-type = "wireguard"
-server = "bootstrap.example.com"
-port = 51820
-private_key = "private-key"
-interface_ip = "10.1.0.2/32"
-
-[[nodes.peers]]
-server = "peer-a.example.com"
-port = 51820
-public_key = "peer-a-public-key"
-allowed_ips = ["10.10.0.0/16"]
-
-[[nodes.peers]]
-server = "peer-b.example.com"
-port = 51820
-public_key = "peer-b-public-key"
-allowed_ips = ["0.0.0.0/0", "::/0"]
-preshared_key = "peer-b-preshared-key"
-reserved = [1, 2, 3]
-```
-<!-- /subio-example -->
-
-`private_key` 必填。单 peer 写法需要顶层 `public_key`；多 peer 写法使用 `peers[]`，每项必须提供
-server、port、public_key、allowed_ips。当前 Node IR 仍保留顶层 bootstrap `server`/`port`，因此多 peer
-示例也要写这两个公共字段。
-
-<!-- protocol-fields:wireguard -->
-| 字段 | 类型 | 省略时 | 说明 |
-|---|---|---|---|
-| `private_key` | string | 空字符串（校验失败） | 本地私钥 |
-| `public_key` | string | 空字符串 | 单 peer 公钥；使用 `peers` 时可省略 |
-| `preshared_key` | string | `null` | 单 peer 预共享密钥 |
-| `interface_ip` | string 或 string[] | `null` | IPv4/混合接口 CIDR |
-| `interface_ipv6` | string 或 string[] | `null` | 独立 IPv6 接口 CIDR |
-| `allowed_ips` | string[] | `null` | 单 peer allowed IP |
-| `reserved` | integer[] | `null` | 单 peer reserved bytes |
-| `mtu` | integer | `null` | WireGuard MTU |
-| `workers` | integer | `null` | worker 数 |
-| `persistent_keepalive` | integer | `null` | keepalive 秒数 |
-| `amnezia_wg_option` | object | `null` | 严格 AmneziaWG 对象，见 4.6 |
-| `peers` | object[] | `null` | 多 peer 列表，见 4.7 |
-| `remote_dns_resolve` | boolean | `null` | 远程 DNS 解析 |
-| `dns_servers` | string[] | `null` | DNS 服务器 |
-| `refresh_server_ip_interval` | integer | `null` | server IP 刷新间隔 |
-| `smux` | object | 禁用 | sing-mux 设置 |
-<!-- /protocol-fields -->
-
-可按用户覆盖：`port`、`preshared_key`、`private_key`、`public_key`、`server`。
-
-## 7. 目标平台兼容性
-
-原生格式能进入 Node IR，不代表每个目标都能输出。典型情况：
-
-- `routing_mark`、部分 SMUX/Brutal 和部分新协议字段主要由 Mihomo-family 表达；
-- `surge_options`、`vmess_aead`、Trust Tunnel WebSocket 等是 Surge profile；
-- MASQUE、Tailscale、Trust Tunnel 在多个平台同名，但 mode、transport、认证或自动选择语义不同；
-- plugin、cipher、transport、协议版本和 TLS 子功能都可能受目标 codec 限制；
-- 无法表达的字段会生成字段级 conversion issue，不会因为来自原生格式就静默删除。
-
-默认情况下 conversion ERROR 会阻止 artifact 发布。`allow_conversion_errors = true` 会整体放行，只适合
-已经审阅问题的调试配置。目标支持范围见 `docs/support_matrix.md`。
-
-## 8. 错误与排查
-
-| code | 含义 |
-|---|---|
-| `parse.subio.unsupported-version` | `version` 不是 `2`；旧 v1 不再兼容 |
-| `parse.subio.invalid-document` | 顶层类型或字段组合错误 |
-| `parse.subio.missing-nodes` | 缺少 `nodes` |
-| `parse.subio.invalid-node` | `nodes` 中的条目不是对象 |
-| `parse.subio.unknown-type` | 未知、来源绑定或不公开的节点类型 |
-| `parse.subio.unknown-field` | 顶层、节点、严格对象或 user override 出现未知字段 |
-| `parse.subio.invalid-field` | 字段类型、enum、null 或嵌套值错误 |
-| `parse.subio.invalid-combination` | 必填项、范围关系或字段组合不合法 |
-| `parse.subio.legacy-format-removed` | 使用已经删除的顶层 `proxies` 格式 |
-
-issue 的 `field` 使用 `nodes[2].tls.server_name` 形式。错误消息不会回显密码、私钥、UUID、auth key、
-证书或整个节点对象。
-
-## 9. 已移除的旧格式
-
-当前 decoder 不再接受 v1 或 Mihomo-compatible 顶层 `proxies`：
-
-```yaml
-proxies:
-  - name: HK-01
-    type: ss
-    server: hk.example.com
-    port: 8388
-    cipher: aes-256-gcm
-    password: secret
-```
-
-该输入固定返回 `parse.subio.legacy-format-removed` ERROR。SubIO 不提供 v1 migration decoder、字段
-alias、自动转换或 fallback；需要使用本文件定义的 `version = 2` + `nodes` 重新生成原生节点文件。
-
-## 10. 版本规则
-
-格式 version 与 SubIO 软件版本分离。当前唯一支持的原生输入版本是 v2；runtime、schema 和本文档
-必须使用同一个 terminal native field policy。未来若再次进行不兼容变更，应选择新的 version，并在
-同一切换边界删除旧 decoder，避免双轨 authority。
-
 ### 6.5 `http`
 
 <!-- subio-example:http -->
@@ -1522,3 +1027,497 @@ password = "secret"
 <!-- /protocol-fields -->
 
 可按用户覆盖：`password`、`port`、`server`、`username`。
+### 6.19 `ssh`
+
+<!-- subio-example:ssh -->
+```toml
+version = 2
+
+[[nodes]]
+name = "SSH"
+type = "ssh"
+server = "ssh.example.com"
+port = 22
+username = "root"
+private_key = "-----BEGIN OPENSSH PRIVATE KEY-----..."
+private_key_passphrase = "optional-passphrase"
+host_key_algorithms = ["ssh-ed25519"]
+server_fingerprints = ["SHA256:example"]
+```
+<!-- /subio-example -->
+
+`username` 必填；`password` 与 `private_key` 至少提供一个。`private_key_passphrase` 只在私钥加密时
+需要。`keystore_id` 是 Surge 本地引用，不属于原生 v2。
+
+<!-- protocol-fields:ssh -->
+| 字段 | 类型 | 省略时 | 说明 |
+|---|---|---|---|
+| `username` | string | 空字符串（校验失败） | 必填用户名 |
+| `password` | string | `null` | 密码认证 |
+| `private_key` | string | `null` | 私钥认证 |
+| `private_key_passphrase` | string | `null` | 私钥口令 |
+| `host_key` | string[] | `null` | 允许的主机公钥值 |
+| `host_key_algorithms` | string[] | `null` | 允许的 host key 算法 |
+| `idle_timeout` | integer | `null` | 空闲超时 |
+| `server_fingerprints` | string[] | `null` | 服务端指纹白名单 |
+<!-- /protocol-fields -->
+
+可按用户覆盖：`password`、`port`、`private_key`、`private_key_passphrase`、`server`、`username`。
+
+### 6.20 `sudoku`
+
+<!-- subio-example:sudoku -->
+```toml
+version = 2
+
+[[nodes]]
+name = "Sudoku"
+type = "sudoku"
+server = "sudoku.example.com"
+port = 443
+key = "secret"
+aead_method = "chacha20-poly1305"
+padding_min = 10
+padding_max = 30
+table_type = "prefer_entropy"
+multiplex = "auto"
+
+[nodes.httpmask]
+mode = "auto"
+tls = true
+host = "cdn.example.com"
+path_root = "/proxy"
+multiplex = "on"
+```
+<!-- /subio-example -->
+
+`padding_min`/`padding_max` 都必须在 `0..100`，且 max 不小于 min。`custom_table` 与
+`custom_tables[]` 中每个字符串必须恰好由 2 个 `x`、2 个 `p`、4 个 `v` 组成。
+
+<!-- protocol-fields:sudoku -->
+| 字段 | 类型 | 省略时 | 说明 |
+|---|---|---|---|
+| `key` | string | 空字符串（校验失败） | 必填密钥 |
+| `aead_method` | string enum | `chacha20-poly1305` | `chacha20-poly1305`、`aes-128-gcm`、`none` |
+| `padding_min` | integer | `10` | 最小 padding 百分比/级别 |
+| `padding_max` | integer | `30` | 最大 padding 百分比/级别 |
+| `table_type` | string enum | `prefer_entropy` | `entropy`、`prefer_entropy`、`ascii`、`prefer_ascii`、`up_ascii_down_entropy`、`up_entropy_down_ascii` |
+| `enable_pure_downlink` | boolean | `true` | 纯下行模式；设为 `false` 时 AEAD 不能为 `none` |
+| `multiplex` | string enum | `off` | `off`、`auto`、`on` |
+| `httpmask` | object | `null` | 新 HTTP mask 对象，见 4.7 |
+| `custom_table` | string | `null` | 单个自定义 table |
+| `custom_tables` | string[] | `null` | 多个自定义 table |
+| `legacy_http_mask` | boolean | `null` | 旧 `http-mask` 开关 |
+| `legacy_http_mask_mode` | string enum | `null` | `legacy`、`stream`、`poll`、`auto`、`ws` |
+| `legacy_http_mask_tls` | boolean | `null` | 旧 HTTP mask TLS |
+| `legacy_http_mask_host` | string | `null` | 旧 HTTP mask host |
+| `legacy_path_root` | string | `null` | 旧 path root |
+| `legacy_http_mask_strategy` | string enum | `null` | `random`、`post`、`websocket` |
+| `legacy_http_mask_multiplex` | string enum | `null` | `off`、`auto`、`on` |
+| `smux` | object | 禁用 | sing-mux 设置 |
+<!-- /protocol-fields -->
+
+可按用户覆盖：`port`、`server`。
+
+### 6.21 `tailscale`
+
+<!-- subio-example:tailscale -->
+```toml
+version = 2
+
+[[nodes]]
+name = "Tailscale"
+type = "tailscale"
+hostname = "subio-node"
+auth_key = "tskey-auth-example"
+control_url = "https://controlplane.tailscale.com"
+ephemeral = true
+accept_routes = true
+exit_node = "100.64.0.10"
+exit_node_allow_lan_access = true
+```
+<!-- /subio-example -->
+
+不使用传统 `server`/`port`。原生格式只能携带可分享的登录材料，不能写 Surge
+`interactive_login` 本地状态引用。`exit_node` 的自动选择值在 Mihomo、Stash、Surge 间语义不同，
+转换时会严格检查。
+
+<!-- protocol-fields:tailscale -->
+| 字段 | 类型 | 省略时 | 说明 |
+|---|---|---|---|
+| `hostname` | string | `null` | Tailscale 设备名 |
+| `auth_key` | string | `null` | 可分享 auth key；Surge 输出通常需要 |
+| `control_url` | string | `null` | control plane URL |
+| `state_dir` | string | `null` | Mihomo state directory |
+| `ephemeral` | boolean | `false` | 临时节点 |
+| `accept_routes` | boolean | `false` | 接受 tailnet routes |
+| `exit_node` | string | `null` | exit node 地址/名称或平台 selector |
+| `exit_node_auto_fallback` | boolean | `false` | Stash 未指定 exit-node 时的自动 fallback 语义 |
+| `exit_node_allow_lan_access` | boolean | `false` | 使用 exit node 时允许 LAN |
+| `derp_only` | boolean | `false` | Surge DERP-only |
+| `auto_add_magic_dns_rule` | boolean | `null` | Surge 自动添加 MagicDNS 规则 |
+| `idle_keepalive` | integer | `null` | Surge idle keepalive |
+| `prefer_ipv6` | boolean | `false` | Surge 优先 IPv6 |
+| `dns_servers` | string[] | `null` | Surge DNS 服务器 |
+| `mtu` | integer | `null` | Tailscale MTU |
+| `smux` | object | 禁用 | Mihomo sing-mux 设置 |
+<!-- /protocol-fields -->
+
+可按用户覆盖：`auth_key`。
+
+### 6.22 `trojan`
+
+<!-- subio-example:trojan -->
+```toml
+version = 2
+
+[[nodes]]
+name = "Trojan-WS"
+type = "trojan"
+server = "trojan.example.com"
+port = 443
+password = "secret"
+
+[nodes.tls]
+enabled = true
+server_name = "trojan.example.com"
+
+[nodes.transport]
+network = "ws"
+path = "/proxy"
+headers = { Host = "cdn.example.com" }
+```
+<!-- /subio-example -->
+
+<!-- protocol-fields:trojan -->
+| 字段 | 类型 | 省略时 | 说明 |
+|---|---|---|---|
+| `password` | string | 空字符串（校验失败） | 必填密码 |
+| `tls` | object | 禁用 | 输出到要求 TLS 的 Trojan 目标时必须显式启用，否则返回 ERROR |
+| `transport` | object | `network = "tcp"` | 传输层设置 |
+| `smux` | object | 禁用 | sing-mux 设置 |
+<!-- /protocol-fields -->
+
+可按用户覆盖：`password`、`port`、`server`。
+
+### 6.23 `trusttunnel`
+
+<!-- subio-example:trusttunnel -->
+```toml
+version = 2
+
+[[nodes]]
+name = "TrustTunnel-QUIC"
+type = "trusttunnel"
+server = "trust.example.com"
+port = 443
+username = "alice"
+password = "secret"
+quic = true
+congestion_controller = "bbr"
+max_connections = 4
+min_streams = 8
+
+[nodes.tls]
+server_name = "trust.example.com"
+```
+<!-- /subio-example -->
+
+TLS 默认启用。`quic` 与 `websocket` 不能同时为 true。`max_streams` 与 `max_connections`/
+`min_streams` 属于两种互斥的流控制模式。`headers` 是 Surge Trust Tunnel 的原始 header 字符串，
+不是 HTTP header mapping。
+
+<!-- protocol-fields:trusttunnel -->
+| 字段 | 类型 | 省略时 | 说明 |
+|---|---|---|---|
+| `username` | string | 空字符串（校验失败） | 必填用户名 |
+| `password` | string | 空字符串（校验失败） | 必填密码 |
+| `headers` | string | `null` | Surge header 参数原值 |
+| `max_streams` | integer | `null` | 单连接最大流数 |
+| `quic` | boolean | `false` | QUIC transport |
+| `websocket` | boolean | `false` | Surge WebSocket transport |
+| `health_check` | boolean | `null` | Mihomo health check |
+| `congestion_controller` | string | `null` | 拥塞控制器 |
+| `cwnd` | integer | `null` | 拥塞窗口 |
+| `bbr_profile` | string | `null` | BBR profile |
+| `max_connections` | integer | `null` | 最大连接数 |
+| `min_streams` | integer | `null` | 打开新连接前的最小流数 |
+| `tls` | object | `enabled = true` | TLS 设置 |
+| `smux` | object | 禁用 | sing-mux 设置 |
+<!-- /protocol-fields -->
+
+可按用户覆盖：`password`、`port`、`server`、`username`。
+
+### 6.24 `tuic`
+
+<!-- subio-example:tuic -->
+```toml
+version = 2
+
+[[nodes]]
+name = "TUIC-v4"
+type = "tuic"
+server = "tuic.example.com"
+port = 443
+version = 4
+token = "v4-token"
+
+[[nodes]]
+name = "TUIC-v5"
+type = "tuic"
+server = "tuic.example.com"
+port = 443
+version = 5
+uuid = "00000000-0000-0000-0000-000000000005"
+password = "v5-password"
+ports = "443,8443-8450"
+hop_interval = 30
+
+[nodes.tls]
+server_name = "tuic.example.com"
+alpn = ["h3"]
+```
+<!-- /subio-example -->
+
+TLS 默认启用。v4 必须只使用 `token`；v5 必须使用 `uuid` + `password`，不能混入 v4 token。
+省略 `version` 时 codec 按凭据自动推断。端口跳跃与底层代理的组合由目标 codec 检查。
+
+<!-- protocol-fields:tuic -->
+| 字段 | 类型 | 省略时 | 说明 |
+|---|---|---|---|
+| `token` | string | `null` | TUIC v4 token |
+| `password` | string | `null` | TUIC v5 password |
+| `uuid` | string | `null` | TUIC v5 UUID |
+| `version` | integer enum | `null`（自动推断） | `4` 或 `5` |
+| `ports` | string | `null` | 端口跳跃表达式 |
+| `hop_interval` | integer | `null` | 端口跳跃间隔 |
+| `tls` | object | `enabled = true` | TLS 设置 |
+| `smux` | object | 禁用 | sing-mux 设置 |
+<!-- /protocol-fields -->
+
+可按用户覆盖：`password`、`port`、`server`、`token`、`uuid`。
+
+### 6.25 `vless`
+
+<!-- subio-example:vless -->
+```toml
+version = 2
+
+[[nodes]]
+name = "VLESS-Reality"
+type = "vless"
+server = "vless.example.com"
+port = 443
+uuid = "00000000-0000-0000-0000-000000000006"
+flow = "xtls-rprx-vision"
+packet_encoding = "xudp"
+
+[nodes.tls]
+enabled = true
+server_name = "www.example.com"
+client_fingerprint = "chrome"
+
+[nodes.tls.reality_opts]
+public_key = "dwrjY6KiAMPxKdlF7T4AWFXXBtsxeHCXtBQYeCOdZV4"
+short_id = "0123456789abcdef"
+```
+<!-- /subio-example -->
+
+<!-- protocol-fields:vless -->
+| 字段 | 类型 | 省略时 | 说明 |
+|---|---|---|---|
+| `uuid` | string | 空字符串（校验失败） | 必填 UUID |
+| `flow` | string | `null` | VLESS flow，例如 `xtls-rprx-vision` |
+| `tls` | object | 禁用 | TLS/Reality 设置 |
+| `transport` | object | `network = "tcp"` | 传输层设置 |
+| `smux` | object | 禁用 | sing-mux 设置 |
+| `packet_encoding` | string | `null` | packet encoding，例如 `xudp` |
+<!-- /protocol-fields -->
+
+可按用户覆盖：`port`、`server`、`uuid`。
+
+Surge VLESS 要求 iOS 6.0.0 / Mac 6.12.0 及以上版本；传输、安全组合和自动 XUDP 限制见
+[支持矩阵](support_matrix.md#13-surge-vless)。使用 gRPC + TLS 时，可在 VLESS 节点中设置：
+
+```toml
+[nodes.tls]
+enabled = true
+server_name = "vless.example.com"
+
+[nodes.transport]
+network = "grpc"
+grpc_service_name = "/my/path/tun|tunmulti"
+grpc_mode = "multi"
+grpc_authority = "edge.example.com"
+```
+
+### 6.26 `vmess`
+
+<!-- subio-example:vmess -->
+```toml
+version = 2
+
+[[nodes]]
+name = "VMess-WS"
+type = "vmess"
+server = "vmess.example.com"
+port = 443
+uuid = "00000000-0000-0000-0000-000000000007"
+alter_id = 0
+cipher = "auto"
+global_padding = false
+packet_encoding = "xudp"
+
+[nodes.tls]
+enabled = true
+server_name = "vmess.example.com"
+
+[nodes.transport]
+network = "ws"
+path = "/proxy"
+headers = { Host = "cdn.example.com" }
+```
+<!-- /subio-example -->
+
+<!-- protocol-fields:vmess -->
+| 字段 | 类型 | 省略时 | 说明 |
+|---|---|---|---|
+| `uuid` | string | 空字符串（校验失败） | 必填 UUID |
+| `alter_id` | integer | `0` | VMess alterId |
+| `cipher` | string | `auto` | VMess security/cipher |
+| `global_padding` | boolean | `false` | global padding |
+| `vmess_aead` | boolean | `false` | Surge `vmess-aead` 语义 |
+| `tls` | object | 禁用 | TLS 设置 |
+| `transport` | object | `network = "tcp"` | 传输层设置 |
+| `smux` | object | 禁用 | sing-mux 设置 |
+| `packet_encoding` | string | `null` | packet encoding，例如 `xudp` |
+<!-- /protocol-fields -->
+
+可按用户覆盖：`alter_id`、`cipher`、`port`、`server`、`uuid`。
+
+### 6.27 `wireguard`
+
+<!-- subio-example:wireguard -->
+```toml
+version = 2
+
+[[nodes]]
+name = "WireGuard-Single"
+type = "wireguard"
+server = "wg.example.com"
+port = 51820
+private_key = "private-key"
+public_key = "peer-public-key"
+interface_ip = ["10.0.0.2/32", "fd00::2/128"]
+allowed_ips = ["0.0.0.0/0", "::/0"]
+persistent_keepalive = 25
+
+[nodes.amnezia_wg_option]
+jc = 4
+jmin = 40
+jmax = 70
+h1 = "12345678"
+
+[[nodes]]
+name = "WireGuard-Multi-Peer"
+type = "wireguard"
+server = "bootstrap.example.com"
+port = 51820
+private_key = "private-key"
+interface_ip = "10.1.0.2/32"
+
+[[nodes.peers]]
+server = "peer-a.example.com"
+port = 51820
+public_key = "peer-a-public-key"
+allowed_ips = ["10.10.0.0/16"]
+
+[[nodes.peers]]
+server = "peer-b.example.com"
+port = 51820
+public_key = "peer-b-public-key"
+allowed_ips = ["0.0.0.0/0", "::/0"]
+preshared_key = "peer-b-preshared-key"
+reserved = [1, 2, 3]
+```
+<!-- /subio-example -->
+
+`private_key` 必填。单 peer 写法需要顶层 `public_key`；多 peer 写法使用 `peers[]`，每项必须提供
+server、port、public_key、allowed_ips。当前 Node IR 仍保留顶层 bootstrap `server`/`port`，因此多 peer
+示例也要写这两个公共字段。
+
+<!-- protocol-fields:wireguard -->
+| 字段 | 类型 | 省略时 | 说明 |
+|---|---|---|---|
+| `private_key` | string | 空字符串（校验失败） | 本地私钥 |
+| `public_key` | string | 空字符串 | 单 peer 公钥；使用 `peers` 时可省略 |
+| `preshared_key` | string | `null` | 单 peer 预共享密钥 |
+| `interface_ip` | string 或 string[] | `null` | IPv4/混合接口 CIDR |
+| `interface_ipv6` | string 或 string[] | `null` | 独立 IPv6 接口 CIDR |
+| `allowed_ips` | string[] | `null` | 单 peer allowed IP |
+| `reserved` | integer[] | `null` | 单 peer reserved bytes |
+| `mtu` | integer | `null` | WireGuard MTU |
+| `workers` | integer | `null` | worker 数 |
+| `persistent_keepalive` | integer | `null` | keepalive 秒数 |
+| `amnezia_wg_option` | object | `null` | 严格 AmneziaWG 对象，见 4.6 |
+| `peers` | object[] | `null` | 多 peer 列表，见 4.7 |
+| `remote_dns_resolve` | boolean | `null` | 远程 DNS 解析 |
+| `dns_servers` | string[] | `null` | DNS 服务器 |
+| `refresh_server_ip_interval` | integer | `null` | server IP 刷新间隔 |
+| `smux` | object | 禁用 | sing-mux 设置 |
+<!-- /protocol-fields -->
+
+可按用户覆盖：`port`、`preshared_key`、`private_key`、`public_key`、`server`。
+
+## 7. 目标平台兼容性
+
+原生格式能进入 Node IR，不代表每个目标都能输出。典型情况：
+
+- `routing_mark`、部分 SMUX/Brutal 和部分新协议字段主要由 Mihomo-family 表达；
+- `surge_options`、`vmess_aead`、Trust Tunnel WebSocket 等是 Surge profile；
+- MASQUE、Tailscale、Trust Tunnel 在多个平台同名，但 mode、transport、认证或自动选择语义不同；
+- plugin、cipher、transport、协议版本和 TLS 子功能都可能受目标 codec 限制；
+- 无法表达的字段会生成字段级 conversion issue，不会因为来自原生格式就静默删除。
+
+默认情况下 conversion ERROR 会阻止 artifact 发布。`allow_conversion_errors = true` 会整体放行，只适合
+已经审阅问题的调试配置。目标支持范围见 `docs/support_matrix.md`。
+
+## 8. 错误与排查
+
+| code | 含义 |
+|---|---|
+| `parse.subio.unsupported-version` | `version` 不是 `2`；旧 v1 不再兼容 |
+| `parse.subio.invalid-document` | 顶层类型或字段组合错误 |
+| `parse.subio.missing-nodes` | 缺少 `nodes` |
+| `parse.subio.invalid-node` | `nodes` 中的条目不是对象 |
+| `parse.subio.unknown-type` | 未知、来源绑定或不公开的节点类型 |
+| `parse.subio.unknown-field` | 顶层、节点、严格对象或 user override 出现未知字段 |
+| `parse.subio.invalid-field` | 字段类型、enum、null 或嵌套值错误 |
+| `parse.subio.invalid-combination` | 必填项、范围关系或字段组合不合法 |
+| `parse.subio.legacy-format-removed` | 使用已经删除的顶层 `proxies` 格式 |
+
+issue 的 `field` 使用 `nodes[2].tls.server_name` 形式。错误消息不会回显密码、私钥、UUID、auth key、
+证书或整个节点对象。
+
+## 9. 已移除的旧格式
+
+当前 decoder 不再接受 v1 或 Mihomo-compatible 顶层 `proxies`：
+
+```yaml
+proxies:
+  - name: HK-01
+    type: ss
+    server: hk.example.com
+    port: 8388
+    cipher: aes-256-gcm
+    password: secret
+```
+
+该输入固定返回 `parse.subio.legacy-format-removed` ERROR。SubIO 不提供 v1 migration decoder、字段
+alias、自动转换或 fallback；需要使用本文件定义的 `version = 2` + `nodes` 重新生成原生节点文件。
+
+## 10. 版本规则
+
+格式 version 与 SubIO 软件版本分离。当前唯一支持的原生输入版本是 v2；runtime、schema 和本文档
+必须使用同一个 terminal native field policy。未来若再次进行不兼容变更，应选择新的 version，并在
+同一切换边界删除旧 decoder，避免双轨 authority。

@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
+
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.13.6"
+      - name: Set up Python ${{ matrix.python-version }}
+        run: uv python install ${{ matrix.python-version }}
+      - name: Install dependencies
+        run: uv sync --frozen --dev --extra server --extra qr --python ${{ matrix.python-version }}
+      - name: Lint
+        run: uv run --python ${{ matrix.python-version }} ruff check .
+      - name: Run example dry-runs
+        run: |
+          uv run --python ${{ matrix.python-version }} subio convert example/config.toml --dry-run
+          uv run --python ${{ matrix.python-version }} subio convert example/config.singbox-nodes.toml --dry-run
+      - name: Run test suite
+        run: uv run --python ${{ matrix.python-version }} python -m pytest tests/

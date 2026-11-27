@@ -183,4 +183,5 @@ pyrightconfig.json
 
 # End of https://www.toptal.com/developers/gitignore/api/python
 
-dist-subio2/vendor/
+dist-subio2/
+/vendor/
