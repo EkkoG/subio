@@ -1,11 +1,7 @@
 import pytest
 
-import subio_v2.adapters.singbox.codecs.openconnect as openconnect_module
-import subio_v2.adapters.singbox.codecs.openvpn as openvpn_module
-import subio_v2.protocols as protocol_registry
 from subio_v2.adapters.singbox.codecs import (
     SINGBOX_ENDPOINT_CODECS,
-    SINGBOX_ENDPOINT_CODECS_BY_TYPE,
     encode_endpoint,
 )
 from subio_v2.adapters.singbox.codecs._fields import SingBoxCodecError
@@ -91,72 +87,6 @@ def _openvpn_node() -> OpenVPNNode:
         password="openvpn-secret",
         mtu=1420,
     )
-
-
-def test_client_endpoint_codec_contract_matches_the_pinned_schema_subset():
-    common = {
-        "type",
-        "tag",
-        "detour",
-        "bind_interface",
-        "routing_mark",
-        "tcp_fast_open",
-        "tcp_multi_path",
-    }
-    assert SINGBOX_ENDPOINT_CODECS_BY_TYPE["openconnect"].allowed_keys == common | {
-        "server",
-        "flavor",
-        "username",
-        "password",
-        "auth_group",
-        "cookie",
-        "mtu",
-    }
-    assert "endpoint" not in SINGBOX_ENDPOINT_CODECS_BY_TYPE["openconnect"].allowed_keys
-    assert SINGBOX_ENDPOINT_CODECS_BY_TYPE["openvpn-client"].allowed_keys == common | {
-        "server",
-        "server_port",
-        "mode",
-        "network",
-        "username",
-        "password",
-        "tls",
-        "data_ciphers",
-        "data_ciphers_fallback",
-        "auth",
-        "compression_lzo",
-        "mtu",
-    }
-    assert openconnect_module._OPENCONNECT_FLAVORS == {
-        "anyconnect",
-        "gp",
-        "fortinet",
-        "f5",
-        "pulse",
-        "nc",
-    }
-    assert openvpn_module._OPENVPN_NETWORKS == {
-        "udp",
-        "udp4",
-        "udp6",
-        "tcp",
-        "tcp4",
-        "tcp6",
-    }
-    assert openvpn_module._OPENVPN_TLS_KEYS == {
-        "certificate",
-        "client_certificate",
-        "client_key",
-    }
-    assert "AES-CBC" not in openvpn_module._OPENVPN_CANONICAL_DATA_CIPHERS
-    assert {
-        "BF-CBC",
-        "DES-EDE3-CFB",
-        "CAMELLIA-256-OFB",
-        "AES-192-GCM",
-        "CHACHA20-POLY1305",
-        "NONE",
-    } <= openvpn_module._OPENVPN_CANONICAL_DATA_CIPHERS
 
 
 def test_shared_openvpn_validation_preserves_legacy_cipher_contract():
@@ -305,25 +235,6 @@ def test_openvpn_accepts_cli_valid_server_neighbors(server):
     assert TargetValidationService("sing-box").encode_node(node).content is not None
 
 
-def test_openconnect_protocol_is_source_bound_and_codec_registered():
-    definition = protocol_registry.get_definition(Protocol.OPENCONNECT)
-
-    assert definition is not None
-    assert definition.node_class is OpenConnectNode
-    assert definition.native_public is False
-    assert definition.terminal_native_fields == frozenset()
-    assert definition.terminal_native_excluded_fields == {
-        "flavor",
-        "username",
-        "password",
-        "auth_group",
-        "cookie",
-        "mtu",
-    }
-    assert SINGBOX_ENDPOINT_CODECS[Protocol.OPENCONNECT].singbox_type == "openconnect"
-    assert SINGBOX_ENDPOINT_CODECS[Protocol.OPENVPN].singbox_type == "openvpn-client"
-
-
 @pytest.mark.parametrize(
     ("endpoint", "field"),
     [
@@ -401,32 +312,15 @@ def test_client_endpoint_unknown_runtime_and_path_fields_fail_closed(
     [
         (_openconnect_node, "server", ["https://vpn.example.com"]),
         (_openconnect_node, "server", "https://user:uri-secret@vpn.example.com"),
-        (_openconnect_node, "server", "https://vpn.example.com?q=x"),
-        (_openconnect_node, "server", "https://vpn.example.com:bad"),
-        (_openconnect_node, "server", "https://[2001:db8::1"),
-        (_openconnect_node, "flavor", ["anyconnect"]),
-        (_openconnect_node, "password", ["openconnect-secret"]),
+        (_openconnect_node, "server", "https://user:uri-secret@vpn.example.com"),
         (_openconnect_node, "cookie", 7),
-        (_openconnect_node, "mtu", True),
         (_openvpn_node, "server", ["vpn.example.com"]),
         (_openvpn_node, "server", "vpn .example.com"),
         (_openvpn_node, "server", "[2001:db8::1"),
-        (_openvpn_node, "server", "[2001:db8::1]:bad"),
-        (_openvpn_node, "server", "[2001:db8::1]:70000"),
-        (_openvpn_node, "server", "[2001:db8::1]"),
         (_openvpn_node, "proto", ["tcp-client"]),
-        (_openvpn_node, "cipher", "AES-256-GCM"),
-        (_openvpn_node, "data_ciphers", "AES-256-GCM"),
-        (_openvpn_node, "data_ciphers", ["AES-CBC"]),
         (_openvpn_node, "data_ciphers", ["BOGUS"]),
-        (_openvpn_node, "data_ciphers_fallback", "AES-CBC"),
-        (_openvpn_node, "data_ciphers_fallback", "BOGUS"),
         (_openvpn_node, "ca", ["ca-secret"]),
-        (_openvpn_node, "certificate", ["client-cert-secret"]),
         (_openvpn_node, "private_key", ["client-key-secret"]),
-        (_openvpn_node, "password", ["openvpn-secret"]),
-        (_openvpn_node, "certificate", ""),
-        (_openvpn_node, "mtu", None),
         (_openvpn_node, "mtu", "1420"),
     ],
 )

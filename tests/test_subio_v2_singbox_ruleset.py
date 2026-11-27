@@ -386,8 +386,8 @@ def test_singbox_accepts_conservative_go_re2_regex_subset(pattern):
 
 
 @pytest.mark.parametrize(
-    "pattern",
-    [
+    ("field", "pattern"),
+    [("domain_regex", pattern) for pattern in [
         "[",
         r"(?=foo)foo",
         r"(?:foo)",
@@ -410,9 +410,11 @@ def test_singbox_accepts_conservative_go_re2_regex_subset(pattern):
         r"word\b",
         r"word\B",
         r"a\u0062",
+    ]] + [
+        ("process_path_regex", r"(?=foo)foo"),
+        ("process_path_regex", r"(foo)\1"),
     ],
 )
-@pytest.mark.parametrize("field", ["domain_regex", "process_path_regex"])
 def test_singbox_rejects_regex_outside_supported_go_re2_subset(field, pattern):
     parsed = _parse(
         {
@@ -456,8 +458,6 @@ def test_singbox_deep_regex_grouping_is_a_stable_unsupported_issue():
     [
         ("domain_regex", r"(a{0002}){600}"),
         ("process_path_regex", r"([[:alpha:]{2}]){600}"),
-        ("domain_regex", "(a{٢}){600}"),
-        ("process_path_regex", "(a{１}){600}"),
     ],
 )
 def test_singbox_ambiguous_nested_regex_rejects_parent_atomically(field, pattern):

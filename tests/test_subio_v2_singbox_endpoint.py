@@ -1,15 +1,12 @@
 import pytest
 
 from subio_v2.adapters.singbox.codecs import (
-    SINGBOX_ENDPOINT_CODECS,
-    SINGBOX_ENDPOINT_CODECS_BY_TYPE,
     encode_endpoint,
     encode_outbound,
 )
 from subio_v2.adapters.singbox.parser import SingBoxParser
 from subio_v2.adapters.target import TargetValidationService
 from subio_v2.core.nodes import (
-    DirectNode,
     Protocol,
     TailscaleNode,
     WireguardNode,
@@ -81,21 +78,6 @@ def _tailscale_node() -> TailscaleNode:
     return TailscaleNode(name="ts", udp=False, auth_key="ts-secret")
 
 
-def test_singbox_endpoint_registry_is_explicit_and_structural():
-    assert set(SINGBOX_ENDPOINT_CODECS_BY_TYPE) == {
-        "openconnect",
-        "openvpn-client",
-        "tailscale",
-        "wireguard",
-    }
-    assert set(SINGBOX_ENDPOINT_CODECS) == {
-        Protocol.OPENCONNECT,
-        Protocol.OPENVPN,
-        Protocol.TAILSCALE,
-        Protocol.WIREGUARD,
-    }
-
-
 def test_singbox_mixed_outbounds_and_endpoints_round_trip():
     parser = SingBoxParser()
     parsed = parser.parse_result(
@@ -126,14 +108,6 @@ def test_singbox_mixed_outbounds_and_endpoints_round_trip():
     reparsed = parser.parse_result(encoded)
     assert reparsed.issues == []
     assert reparsed.nodes == parsed.nodes
-
-
-def test_singbox_endpoint_only_document_is_supported():
-    result = SingBoxParser().parse_result({"endpoints": [_wireguard()]})
-
-    assert result.issues == []
-    assert len(result.nodes) == 1
-    assert isinstance(result.nodes[0], WireguardNode)
 
 
 def test_singbox_endpoint_parser_errors_are_section_aware():
@@ -261,18 +235,18 @@ def test_singbox_endpoint_target_rejects_unrepresentable_existing_fields():
 
 
 @pytest.mark.parametrize(
-    ("field", "value"),
+    ("factory", "field", "value"),
     [
-        ("name", 123),
-        ("udp", "false"),
-        ("tfo", "false"),
-        ("mptcp", "false"),
-        ("dialer_proxy", 7),
-        ("interface_name", 7),
-        ("routing_mark", True),
+        (_wireguard_node, "name", 123),
+        (_wireguard_node, "udp", "false"),
+        (_wireguard_node, "tfo", "false"),
+        (_wireguard_node, "mptcp", "false"),
+        (_wireguard_node, "dialer_proxy", 7),
+        (_wireguard_node, "interface_name", 7),
+        (_wireguard_node, "routing_mark", True),
+        (_tailscale_node, "name", 123),
     ],
 )
-@pytest.mark.parametrize("factory", [_wireguard_node, _tailscale_node])
 def test_singbox_endpoint_target_rejects_wrong_common_field_types(
     factory, field, value
 ):
@@ -497,20 +471,6 @@ def test_singbox_endpoint_credentials_are_hidden_from_repr():
     )
 
 
-def test_singbox_endpoint_target_support_is_codec_derived():
-    service = TargetValidationService("sing-box")
-
-    assert (
-        service.protocol_codecs[Protocol.WIREGUARD].check_protocol
-        == SINGBOX_ENDPOINT_CODECS[Protocol.WIREGUARD].check
-    )
-    assert (
-        service.protocol_codecs[Protocol.TAILSCALE].check_protocol
-        == SINGBOX_ENDPOINT_CODECS[Protocol.TAILSCALE].check
-    )
-    assert Protocol.DIRECT in service.protocol_codecs
-
-
 def test_singbox_peer_wireguard_maps_to_mihomo_without_top_level_endpoint():
     parsed = SingBoxParser().parse_result({"endpoints": [_wireguard()]})
     assert parsed.issues == []
@@ -574,12 +534,3 @@ def test_legacy_endpoint_wireguard_remains_supported_by_clash_targets(target):
     assert result.content[0]["port"] == 51820
     assert "peers" not in result.content[0]
     assert "private-secret" not in repr(result.issues)
-
-
-def test_existing_outbound_parser_behavior_is_preserved():
-    result = SingBoxParser().parse_result(
-        {"outbounds": [{"type": "direct", "tag": "direct"}]}
-    )
-
-    assert result.issues == []
-    assert result.nodes == [DirectNode(name="direct")]

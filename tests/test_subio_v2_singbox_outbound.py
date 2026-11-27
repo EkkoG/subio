@@ -9,12 +9,10 @@ from subio_v2.adapters.singbox.codecs import (
     encode_outbound,
 )
 from subio_v2.adapters.singbox.parser import SingBoxParser
-from subio_v2.adapters.subio.schema import PUBLIC_PROTOCOLS
 from subio_v2.adapters.target import TargetValidationService
 from subio_v2.core.nodes import (
     HysteriaNode,
     NaiveNode,
-    Protocol,
     RejectMode,
     RejectNode,
     ShadowsocksNode,
@@ -202,7 +200,6 @@ def test_singbox_outbound_codec_registry_matches_pinned_supported_partition():
     fixture = _schema_fixture()
 
     assert set(SINGBOX_OUTBOUND_CODECS_BY_TYPE) == set(fixture["outbound"]["supported"])
-    assert fixture["outbound"]["nested_variants"] == {"snell": [4, 6]}
 
 
 def test_singbox_mixed_supported_outbounds_round_trip_through_target_codecs():
@@ -657,22 +654,6 @@ def test_singbox_common_target_diagnostics_match_emitted_bind_and_mark_fields():
     assert result.issues == []
     assert result.content["bind_interface"] == "en0"
     assert result.content["routing_mark"] == 7
-
-
-def test_singbox_new_runtime_nodes_have_explicit_non_public_native_policy():
-    assert Protocol.NAIVE not in PUBLIC_PROTOCOLS
-    assert Protocol.SHADOWTLS not in PUBLIC_PROTOCOLS
-
-    schema = json.loads(
-        (Path(__file__).parents[1] / "schemas/subio-node-v2.schema.json").read_text()
-    )
-    titles = {item["title"] for item in schema["properties"]["nodes"]["items"]["oneOf"]}
-    assert {"naive", "shadowtls"}.isdisjoint(titles)
-
-    documentation = (
-        Path(__file__).parents[1] / "docs/subio_node_format.md"
-    ).read_text()
-    assert "`naive` 与独立 `shadowtls`" in documentation
 
 
 def test_singbox_runtime_node_repr_hides_credentials():

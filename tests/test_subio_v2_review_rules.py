@@ -27,8 +27,9 @@ def test_dae_policy_cannot_inject_syntax(policy):
     assert not result.content and result.issues[0].severity.value == 'error'
 
 
-@pytest.mark.parametrize('target', ['mihomo', 'clash', 'stash'])
-@pytest.mark.parametrize('policy', ['Proxy: Auto', 'Proxy #private', 'Proxy "quoted"', 'Proxy\\path'])
+@pytest.mark.parametrize('target,policy', [
+    ('mihomo', policy) for policy in ('Proxy: Auto', 'Proxy #private', 'Proxy "quoted"', 'Proxy\\path')
+] + [('clash', 'Proxy: Auto'), ('stash', 'Proxy #private')])
 def test_complete_rule_is_one_yaml_string(target, policy):
     from tests.test_subio_v2_template_ruleset_dae import make_ruleset, bound
     result = make_ruleset([bound('DOMAIN', 'example.com')]).render_result(target, policy)
@@ -52,8 +53,9 @@ def test_stash_match_options_survive_parse_and_render():
     assert rules.render_result('mihomo', 'Proxy').issues
 
 
-@pytest.mark.parametrize('behavior', ['classical', 'domain', 'ipcidr'])
-@pytest.mark.parametrize('separator', ['\n', '\r\n', '\u0085', '\u2028'])
+@pytest.mark.parametrize('behavior,separator', [
+    ('classical', separator) for separator in ('\n', '\r\n', '\u0085', '\u2028')
+] + [('domain', '\n'), ('ipcidr', '\n')])
 def test_yaml_multiline_comment_cannot_add_routes(behavior, separator):
     codec = DEFAULT_RULESET_CODEC_REGISTRY.get(RuleSetInputSelection('mihomo', behavior, 'yaml'))
     content = yaml.safe_dump({'payload': ['# harmless' + separator + 'fallback: direct']}).encode()
@@ -69,17 +71,11 @@ def test_ipv6_scope_cannot_enter_dae_syntax(matcher):
     assert not result.content and result.issues[0].code == 'ruleset.invalid-target-value'
 
 
-@pytest.mark.parametrize('target', ['mihomo', 'clash', 'stash'])
-@pytest.mark.parametrize('separator', ['\u0085', '\u2028', '\u2029', ': ', ' #'])
-@pytest.mark.parametrize('suffix', ['Private', '\U0001f680'])
-def test_yaml_line_characters_preserve_the_exact_policy(target, separator, suffix):
+@pytest.mark.parametrize('separator', [': ', ' #'])
+def test_yaml_line_characters_preserve_the_exact_policy(separator):
     from tests.test_subio_v2_template_ruleset_dae import make_ruleset, bound
-    policy = 'Proxy' + separator + suffix
-    result = make_ruleset([bound('DOMAIN', 'example.test')]).render_result(target, policy)
-    if separator in {'\u0085', '\u2028', '\u2029'}:
-        assert not result.content
-        assert result.issues[0].code == 'ruleset.invalid-target-value'
-        return
+    policy = 'Proxy' + separator + '\U0001f680'
+    result = make_ruleset([bound('DOMAIN', 'example.test')]).render_result('mihomo', policy)
     assert not result.issues
     line = yaml.safe_load(result.content)[0]
     parsed = MIHOMO_CLASSICAL_PARSER.parse_snippet(

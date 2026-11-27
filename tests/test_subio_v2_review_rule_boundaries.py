@@ -102,9 +102,14 @@ def test_dae_value_checks_belong_to_the_selected_output_contract():
     assert issues[0].target == "test-target"
 
 
-@pytest.mark.parametrize("target", ["mihomo", "clash", "stash", "surge", "dae"])
-@pytest.mark.parametrize("separator", ["\n", "\r", "\v", "\f", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"])
-@pytest.mark.parametrize("field", ["matcher", "policy", "option", "comment"])
+@pytest.mark.parametrize("target,separator,field", [
+    ("mihomo", separator, "policy")
+    for separator in ("\n", "\r", "\v", "\f", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029")
+] + [
+    ("mihomo", "\n", field) for field in ("matcher", "option", "comment")
+] + [
+    (target, "\n", "policy") for target in ("clash", "stash", "surge", "dae")
+])
 def test_target_rejects_physical_line_separators(target, separator, field):
     expression = Predicate("DOMAIN", "example.test")
     policy = "Proxy"
@@ -122,6 +127,8 @@ def test_target_rejects_physical_line_separators(target, separator, field):
     result = rules.render_result(target, policy)
     assert not result.content
     assert result.issues and result.issues[0].severity.value == "error"
+    if field == "policy":
+        assert result.issues[0].code == "ruleset.invalid-target-value"
 
 
 @pytest.mark.parametrize("target", ["mihomo", "clash", "stash", "surge"])

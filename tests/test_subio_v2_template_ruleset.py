@@ -145,22 +145,6 @@ def test_ruleset_callable_context_conflict_fails(tmp_path):
         )
 
 
-def test_ruleset_render_surge_transformations():
-    rs = make_ruleset(
-        "r",
-        [
-            bound("MATCH"),
-            bound("DST-PORT", "80"),
-            bound("IP-CIDR", "1.1.1.0/24", ("no-resolve",)),
-        ],
-    )
-    surge_rules = rs.render("surge", "DIRECT")
-    # MATCH -> FINAL, DST-PORT -> DEST-PORT, keep no-resolve for IP-CIDR
-    assert "FINAL,DIRECT" in surge_rules
-    assert "DEST-PORT,80,DIRECT" in surge_rules
-    assert "IP-CIDR,1.1.1.0/24,DIRECT,no-resolve" in surge_rules
-
-
 def test_singbox_ruleset_callable_renders_client_route_rule_json(tmp_path):
     (tmp_path / "rules.json.j2").write_text(
         '{"route":{"rules":{{ rs1("proxy") }}}}'

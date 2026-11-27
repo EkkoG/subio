@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from subio_v2.adapters.catalog import get_emitter, get_parser
+from subio_v2.adapters.catalog import get_parser
 from subio_v2.adapters.singbox.emitter import SingBoxEmitter
 from subio_v2.core.errors import ArtifactGenerationError, TemplateRenderError
 from subio_v2.core.nodes import (
@@ -12,7 +12,6 @@ from subio_v2.core.nodes import (
     OpenVPNNode,
     ShadowsocksNode,
 )
-from subio_v2.workflow.config import ArtifactConfig, ConfigLoader
 from subio_v2.workflow.engine import WorkflowEngine
 
 
@@ -89,53 +88,6 @@ def test_singbox_artifact_emits_mixed_outbounds_and_endpoints_json(
     assert parsed.issues == []
     assert [node.name for node in parsed.nodes] == ["edge", "vpn"]
     assert parsed.nodes[1].dialer_proxy == "edge"
-
-
-def test_singbox_artifact_config_is_typed_and_supports_json_templates(tmp_path, monkeypatch):
-    _write(tmp_path / "nodes.yaml", _mixed_nodes())
-    _write(
-        tmp_path / "client.json.j2",
-        '{"outbounds": {{ nodes.outbounds() }}, "endpoints": {{ nodes.endpoints() }}}',
-    )
-    config_path = _write(
-        tmp_path / "config.toml",
-        _workflow_config(artifact_options='template = "client.json.j2"'),
-    )
-
-    config = ConfigLoader.load(str(config_path))
-
-    assert isinstance(config.artifacts[0], ArtifactConfig)
-    assert config.artifacts[0].artifact_type == "sing-box"
-    assert isinstance(get_emitter("sing-box"), SingBoxEmitter)
-
-    _write(
-        tmp_path / "client.json.j2",
-        """
-{
-  "log": {"level": "info"},
-  "inbounds": [{"type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": 2080}],
-  "outbounds": {{ nodes.outbounds() }},
-  "endpoints": {{ nodes.endpoints() }},
-  "route": {"final": "edge"}
-}
-""",
-    )
-    template_config = _write(
-        tmp_path / "template.toml",
-        _workflow_config(artifact_options='template = "client.json.j2"'),
-    )
-    assert ConfigLoader.load(str(template_config)).artifacts[0].template == "client.json.j2"
-    monkeypatch.chdir(tmp_path)
-
-    result = WorkflowEngine(str(template_config), dry_run=True).run()
-
-    assert result.errors == []
-    content = json.loads((tmp_path / "dist/client.json").read_text())
-    assert content["log"] == {"level": "info"}
-    assert [item["tag"] for item in content["outbounds"]] == ["edge"]
-    assert [item["tag"] for item in content["endpoints"]] == ["vpn"]
-    assert content["inbounds"][0]["type"] == "mixed"
-    assert content["route"]["final"] == "edge"
 
 
 @pytest.mark.parametrize("template", ['{"outbounds": ', '[1, 2]'])

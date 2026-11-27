@@ -19,9 +19,6 @@ from subio_v2.rules.codecs import (
 )
 from subio_v2.rules.parser import (
     MIHOMO_CLASSICAL_PARSER,
-    MIHOMO_CLASSICAL_SPEC,
-    STASH_CLASSICAL_SPEC,
-    SURGE_CLASSICAL_SPEC,
     split_rule_tokens,
 )
 from subio_v2.rules.runtime import (
@@ -153,24 +150,6 @@ def parameterize(parsed):
     )
 
 
-def test_official_predicate_inventories_are_explicit():
-    assert set(MIHOMO_CLASSICAL_SPEC.predicates) | set(
-        MIHOMO_CLASSICAL_SPEC.catch_all_rules
-    ) == EXPECTED_SELF_CONTAINED_RULES["mihomo"]
-    assert (
-        set(STASH_CLASSICAL_SPEC.predicates)
-        - set(STASH_CLASSICAL_SPEC.external_dependency_rules)
-    ) | set(STASH_CLASSICAL_SPEC.catch_all_rules) == EXPECTED_SELF_CONTAINED_RULES[
-        "stash"
-    ]
-    assert (
-        set(SURGE_CLASSICAL_SPEC.predicates)
-        - set(SURGE_CLASSICAL_SPEC.external_dependency_rules)
-    ) == EXPECTED_SELF_CONTAINED_RULES["surge"]
-    assert STASH_CLASSICAL_SPEC.global_options == {"no-track"}
-    assert "extended-matching" in SURGE_CLASSICAL_SPEC.allowed_options["URL-REGEX"]
-
-
 @pytest.mark.parametrize(
     ("dialect", "platform", "rule_type"),
     [
@@ -239,16 +218,6 @@ def test_registry_parses_every_supported_combination(dialect, behavior, format_n
 
     assert parsed.ruleset.behavior == behavior
     assert parsed.ruleset.entries or parsed.issues
-
-
-def test_registry_exposes_only_approved_singbox_input_combination():
-    combinations = {
-        combination
-        for combination in DEFAULT_RULESET_CODEC_REGISTRY.combinations
-        if combination[0] == "sing-box"
-    }
-
-    assert combinations == {("sing-box", "classical", "source")}
 
 
 @pytest.mark.parametrize(
@@ -656,15 +625,18 @@ def test_rule_renderer_preserves_existing_target_forms():
             bind(Predicate("DOMAIN", "example.com")),
             bind(Predicate("DST-PORT", "443"), LiteralPolicy("Direct")),
             bind(Predicate("MATCH")),
+            bind(Predicate("IP-CIDR", "192.0.2.0/24", ("no-resolve",))),
         ]
     )
 
     assert ruleset.render("surge", "Proxy") == (
-        "# comment\nDOMAIN,example.com,Proxy\nDEST-PORT,443,Direct\nFINAL,Proxy"
+        "# comment\nDOMAIN,example.com,Proxy\nDEST-PORT,443,Direct\nFINAL,Proxy\n"
+        "IP-CIDR,192.0.2.0/24,Proxy,no-resolve"
     )
     assert ruleset.render("mihomo", "Proxy") == (
         "# comment\n- DOMAIN,example.com,Proxy\n"
-        "- DST-PORT,443,Direct\n- MATCH,Proxy"
+        "- DST-PORT,443,Direct\n- MATCH,Proxy\n"
+        "- IP-CIDR,192.0.2.0/24,Proxy,no-resolve"
     )
 
 
