@@ -367,13 +367,33 @@ def test_singbox_known_unsupported_field_selection_is_deterministic():
         r"([A-Za-z]{2}){500}",
         r"(ordinary|groups)+",
         r"[a:]",
+        r"(?:foo)",
+        r"(?i)foo",
+        r"(?i:foo)",
+        r"(?m)(?s)(?U)(?-i)foo",
+        r"(?imsU-imsU:foo)",
+        r"(?P<name>foo)",
+        r"word\b",
+        r"word\B",
+        r"foo\z",
+        r"[[:alpha:]]+",
+        r"[[:alpha:][:digit:]]+",
+        r"\p{Han}+",
+        r"[\P{Han}\pL]+",
+        r"\PL+",
+        r"a{2,}",
+        r"(a{0002}){600}",
+        r"(a{1,02}){600}",
+        "a{٢}",
+        "a{１}",
+        r"a{,3}",
         r"(a\{0002\}){600}",
         r"\{٢\}",
         r"(a\{٢\}){600}",
         r"\{literal\}",
     ],
 )
-def test_singbox_accepts_conservative_go_re2_regex_subset(pattern):
+def test_singbox_accepts_supported_go_re2_regex_syntax(pattern):
     parsed = _parse(
         {
             "version": 1,
@@ -389,26 +409,30 @@ def test_singbox_accepts_conservative_go_re2_regex_subset(pattern):
     ("field", "pattern"),
     [("domain_regex", pattern) for pattern in [
         "[",
+        "(",
+        "foo\\",
+        "[z-a]",
+        "[[:alpha:]",
+        "[[:unknown:]]",
         r"(?=foo)foo",
-        r"(?:foo)",
+        r"(?!foo)foo",
+        r"(?<=foo)bar",
+        r"(?<!foo)bar",
+        r"(?>foo)",
+        r"(?(1)foo|bar)",
+        r"(?#foo)",
         r"(foo)\1",
         r"foo\Z",
         r"a++",
+        r"a*+",
+        r"a?+",
         r"a{1,2}+",
         r"a{1001}",
+        r"a{2,1}",
+        "a" * 4097,
         r"(a{2}){600}",
         r"(a{2}){600,}",
         r"((a{5}){10}){21}",
-        r"(a{0002}){600}",
-        r"(a{1,02}){600}",
-        "a{٢}",
-        "a{１}",
-        "(a{٢}){600}",
-        "(a{１}){600}",
-        r"([[:alpha:]{2}]){600}",
-        r"a{,3}",
-        r"word\b",
-        r"word\B",
         r"a\u0062",
     ]] + [
         ("process_path_regex", r"(?=foo)foo"),
@@ -432,7 +456,7 @@ def test_singbox_rejects_regex_outside_supported_go_re2_subset(field, pattern):
     assert [issue.field for issue in parsed.issues] == [f"rule 1.{field}"]
 
 
-def test_singbox_deep_regex_grouping_is_a_stable_unsupported_issue():
+def test_singbox_accepts_deep_regex_grouping_without_python_recursion():
     pattern = "(" * 500 + "a" + ")" * 500
 
     parsed = _parse(
@@ -445,22 +469,20 @@ def test_singbox_deep_regex_grouping_is_a_stable_unsupported_issue():
         }
     )
 
-    assert parsed.ruleset.entries == (
-        Predicate("DOMAIN", "kept.example", source_line=2),
-    )
-    assert len(parsed.issues) == 1
-    assert parsed.issues[0].code == "ruleset.unsupported-source-rule"
-    assert parsed.issues[0].field == "rule 1.domain_regex"
+    assert len(parsed.ruleset.entries) == 2
+    assert parsed.issues == ()
 
 
 @pytest.mark.parametrize(
-    ("field", "pattern"),
+    ("field", "pattern", "accepted"),
     [
-        ("domain_regex", r"(a{0002}){600}"),
-        ("process_path_regex", r"([[:alpha:]{2}]){600}"),
+        ("domain_regex", r"(?:foo)\b", True),
+        ("process_path_regex", r"(?i:[[:alpha:]]+)\z", True),
+        ("domain_regex", r"a{1001}", False),
+        ("process_path_regex", r"a{2,1}", False),
     ],
 )
-def test_singbox_ambiguous_nested_regex_rejects_parent_atomically(field, pattern):
+def test_singbox_nested_regex_validates_parent_atomically(field, pattern, accepted):
     parsed = _parse(
         {
             "version": 1,
@@ -477,6 +499,12 @@ def test_singbox_ambiguous_nested_regex_rejects_parent_atomically(field, pattern
             ],
         }
     )
+
+    if accepted:
+        assert len(parsed.ruleset.entries) == 2
+        assert isinstance(parsed.ruleset.entries[0], LogicalExpression)
+        assert parsed.issues == ()
+        return
 
     assert parsed.ruleset.entries == (
         Predicate("DOMAIN", "kept.example", source_line=2),

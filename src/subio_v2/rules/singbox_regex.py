@@ -1,14 +1,19 @@
-"""Conservative Go/RE2 regex subset validation for sing-box rule expressions."""
+"""Validate the supported Go/RE2 syntax without compiling user patterns."""
 
 from __future__ import annotations
 
 import re
+import string
 
 MAX_REGEX_LENGTH = 4096
-
-_RE2_ALPHA_ESCAPES = frozenset("AdDsSwWafnrtvx")
-_RE2_ESCAPED_PUNCTUATION = frozenset(r"\\.*+?()[]{}|^$-")
-_COUNTED_REPETITION_RE = re.compile(r"\{([0-9]+)(?:,([0-9]*))?\}")
+_REPEAT = re.compile(r"\{(0|[1-9][0-9]*)(?:,(0|[1-9][0-9]*|))?\}")
+_GROUP = re.compile(r"\(\?(?:P?<[A-Za-z0-9_]+>|[imsU]*(?:-[imsU]+)?([:)]))")
+_PROPERTY = re.compile(r"[pP](?:\{\^?[A-Za-z][A-Za-z0-9_]*\}|[A-Za-z])")
+_HEX = re.compile(r"x(?:([0-9A-Fa-f]{2})|\{([0-9A-Fa-f]+)\})")
+_POSIX = re.compile(
+    r"\[:\^?(?:alnum|alpha|ascii|blank|cntrl|digit|graph|lower|print|punct|space|upper|word|xdigit):\]"
+)
+_LITERAL_ESCAPES = dict(zip("afnrtv", "\a\f\n\r\t\v", strict=True))
 
 
 class UnsupportedRegexError(ValueError):
@@ -18,205 +23,103 @@ class UnsupportedRegexError(ValueError):
         self.message = message
 
 
-def _raise_unsupported_regex(path: str) -> None:
-    raise UnsupportedRegexError(
-        path,
-        f"Sing-box Source {path} uses regular-expression syntax outside the "
-        "supported Go RE2-compatible subset",
-    )
+def _escape(pattern: str, index: int, in_class: bool) -> tuple[int, str | None]:
+    escaped = pattern[index : index + 1]
+    if escaped and escaped in string.punctuation + " ":
+        return index + 1, escaped
+    if escaped in _LITERAL_ESCAPES:
+        return index + 1, _LITERAL_ESCAPES[escaped]
+    if escaped and escaped in ("dDsSwW" if in_class else "dDsSwWAbBz"):
+        return index + 1, None
+    if match := _PROPERTY.match(pattern, index):
+        return match.end(), None
+    if match := _HEX.match(pattern, index):
+        return match.end(), chr(int(match[1] or match[2], 16))
+    raise ValueError
+
+
+def _class_end(pattern: str, index: int) -> int:
+    index += pattern[index : index + 1] == "^"
+    first = True
+    while index < len(pattern):
+        if not first and pattern[index] == "]":
+            return index + 1
+        first = False
+        if match := _POSIX.match(pattern, index):
+            index = match.end()
+            continue
+        if pattern.startswith("[:", index) and ":]" in pattern[index + 2 :]:
+            raise ValueError
+        index, start = _class_atom(pattern, index)
+        if (
+            start is not None
+            and pattern[index : index + 1] == "-"
+            and pattern[index + 1 : index + 2] not in {"", "]"}
+        ):
+            index, end = _class_atom(pattern, index + 1)
+            if end is None or end < start:
+                raise ValueError
+    raise ValueError
+
+
+def _class_atom(pattern: str, index: int) -> tuple[int, str | None]:
+    if pattern[index] == "\\":
+        return _escape(pattern, index + 1, in_class=True)
+    return index + 1, pattern[index]
 
 
 def validate_re2_subset(pattern: str, path: str) -> None:
-    if len(pattern) > MAX_REGEX_LENGTH:
-        _raise_unsupported_regex(path)
-    # Keep only syntax with the same structural meaning in Python and Go RE2.
-    _reject_ambiguous_re2_syntax(pattern, path)
     try:
-        re.compile(pattern)
-    except (re.error, RecursionError, MemoryError, OverflowError) as exc:
+        if len(pattern) > MAX_REGEX_LENGTH:
+            raise ValueError
+        groups = [1]
+        atom = 0
+        index = 0
+        while index < len(pattern):
+            character = pattern[index]
+            index += 1
+            repeat = _REPEAT.match(pattern, index - 1) if character == "{" else None
+            if repeat or character in "*+?":
+                if not atom:
+                    raise ValueError
+                if repeat:
+                    minimum = int(repeat[1])
+                    maximum = int(repeat[2] or repeat[1])
+                    if minimum > maximum or atom * maximum > 1000:
+                        raise ValueError
+                    index = repeat.end()
+                    groups[-1] = max(groups[-1], atom * maximum)
+                index += pattern[index : index + 1] == "?"
+                atom = 0
+                continue
+            if character == "(":
+                if pattern[index : index + 1] == "?":
+                    match = _GROUP.match(pattern, index - 1)
+                    if not match:
+                        raise ValueError
+                    index = match.end()
+                    if match[1] == ")":
+                        continue
+                groups.append(1)
+                atom = 0
+            elif character == ")":
+                if len(groups) == 1:
+                    raise ValueError
+                atom = groups.pop()
+                groups[-1] = max(groups[-1], atom)
+            elif character == "|":
+                atom = 0
+            else:
+                if character == "[":
+                    index = _class_end(pattern, index)
+                elif character == "\\":
+                    index, _ = _escape(pattern, index, in_class=False)
+                atom = 1
+        if len(groups) != 1:
+            raise ValueError
+    except (ValueError, OverflowError):
         raise UnsupportedRegexError(
             path,
-            f"Sing-box Source {path} contains an invalid regular expression",
-        ) from exc
-
-    class_end = 0
-    index = 0
-    while index < len(pattern):
-        character = pattern[index]
-        if character == "\\":
-            if index + 1 >= len(pattern):
-                raise UnsupportedRegexError(
-                    path,
-                    f"Sing-box Source {path} contains an invalid regular expression",
-                )
-            escaped = pattern[index + 1]
-            if escaped.isdigit() or escaped == "Z":
-                _raise_unsupported_regex(path)
-            if escaped.isalpha() and escaped not in _RE2_ALPHA_ESCAPES:
-                _raise_unsupported_regex(path)
-            if not escaped.isalnum() and escaped not in _RE2_ESCAPED_PUNCTUATION:
-                _raise_unsupported_regex(path)
-            index += 2
-            continue
-        if index < class_end:
-            index += 1
-            continue
-        if character == "[":
-            class_end = _character_class_end(pattern, index)
-            index += 1
-            continue
-        if pattern.startswith("(?", index):
-            _raise_unsupported_regex(path)
-        if character in "*+?" and pattern[index + 1 : index + 2] == "+":
-            _raise_unsupported_regex(path)
-        if character == "{":
-            repetition = _COUNTED_REPETITION_RE.match(pattern, index)
-            if repetition is None:
-                _raise_unsupported_regex(path)
-            bounds = [
-                int(bound) for bound in repetition.groups() if bound not in {None, ""}
-            ]
-            if any(bound > 1000 for bound in bounds):
-                _raise_unsupported_regex(path)
-            if pattern[repetition.end() : repetition.end() + 1] == "+":
-                _raise_unsupported_regex(path)
-            index = repetition.end()
-            continue
-        if character == "}":
-            _raise_unsupported_regex(path)
-        index += 1
-
-    _validate_repeat_expansion(pattern, path)
-
-
-def _reject_ambiguous_re2_syntax(pattern: str, path: str) -> None:
-    index = 0
-    while index < len(pattern):
-        character = pattern[index]
-        if character == "\\":
-            index += 2
-            continue
-        if character == "[":
-            class_end = _character_class_end(pattern, index)
-            if "[:" in pattern[index + 1 : class_end]:
-                _raise_unsupported_regex(path)
-            index = class_end
-            continue
-        if character == "{":
-            closing = pattern.find("}", index + 1)
-            if closing != -1 and any(
-                digit.isdecimal() and not digit.isascii()
-                for digit in pattern[index + 1 : closing]
-            ):
-                _raise_unsupported_regex(path)
-            repetition = _COUNTED_REPETITION_RE.match(pattern, index)
-            if repetition is not None and any(
-                _has_leading_zero(bound)
-                for bound in repetition.groups()
-                if bound not in {None, ""}
-            ):
-                _raise_unsupported_regex(path)
-            if repetition is not None:
-                index = repetition.end()
-                continue
-        index += 1
-
-
-def _has_leading_zero(value: str) -> bool:
-    return len(value) > 1 and value.startswith("0")
-
-
-def _validate_repeat_expansion(pattern: str, path: str) -> None:
-    group_repeated = [0]
-    pending_cost: int | None = None
-    pending_repeated = False
-    can_repeat = False
-    index = 0
-
-    def flush_pending() -> None:
-        nonlocal pending_cost, pending_repeated
-        if pending_cost is not None and pending_repeated:
-            group_repeated[-1] += pending_cost
-        pending_cost = None
-        pending_repeated = False
-
-    while index < len(pattern):
-        character = pattern[index]
-        if character == "\\":
-            flush_pending()
-            pending_cost = 1
-            can_repeat = True
-            index += 2
-            continue
-        if character == "[":
-            flush_pending()
-            pending_cost = 1
-            can_repeat = True
-            index = _character_class_end(pattern, index)
-            continue
-        if character == "(":
-            flush_pending()
-            can_repeat = False
-            group_repeated.append(0)
-            index += 1
-            continue
-        if character == ")":
-            flush_pending()
-            repeated = group_repeated.pop()
-            pending_cost = repeated if repeated > 0 else 1
-            pending_repeated = repeated > 0
-            can_repeat = True
-            index += 1
-            continue
-        if character == "|":
-            flush_pending()
-            can_repeat = False
-            index += 1
-            continue
-        if character in "*+?":
-            if pending_cost is None or not can_repeat:
-                _raise_unsupported_regex(path)
-            can_repeat = False
-            index += 1
-            if pattern[index : index + 1] == "?":
-                index += 1
-            continue
-        if character == "{":
-            repetition = _COUNTED_REPETITION_RE.match(pattern, index)
-            if repetition is None or pending_cost is None or not can_repeat:
-                _raise_unsupported_regex(path)
-            minimum_text, maximum_text = repetition.groups()
-            multiplier = (
-                int(minimum_text) if maximum_text in {None, ""} else int(maximum_text)
-            )
-            if pending_cost * multiplier > 1000:
-                _raise_unsupported_regex(path)
-            pending_cost *= multiplier
-            pending_repeated = True
-            can_repeat = False
-            index = repetition.end()
-            if pattern[index : index + 1] == "?":
-                index += 1
-            continue
-
-        flush_pending()
-        pending_cost = 1
-        can_repeat = True
-        index += 1
-
-
-def _character_class_end(pattern: str, start: int) -> int:
-    index = start + 1
-    if pattern[index : index + 1] == "^":
-        index += 1
-    if pattern[index : index + 1] == "]":
-        index += 1
-    while index < len(pattern):
-        character = pattern[index]
-        if character == "\\":
-            index += 2
-            continue
-        if character == "]":
-            return index + 1
-        index += 1
-    return len(pattern)
+            f"Sing-box Source {path} uses regular-expression syntax outside the "
+            "supported Go RE2-compatible subset",
+        ) from None

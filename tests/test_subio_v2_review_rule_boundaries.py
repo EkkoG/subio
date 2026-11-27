@@ -196,7 +196,7 @@ def test_singbox_source_enforces_logic_depth_and_handles_deep_json():
         )
 
 
-def test_singbox_renders_uppercase_mihomo_network_and_rejects_concatenated_repeat_explosion():
+def test_singbox_renders_uppercase_mihomo_network():
     codec = DEFAULT_RULESET_CODEC_REGISTRY.get(
         RuleSetInputSelection("mihomo", "classical", "text")
     )
@@ -211,18 +211,20 @@ def test_singbox_renders_uppercase_mihomo_network_and_rejects_concatenated_repea
         {"network": "tcp", "action": "route", "outbound": "Proxy"}
     ]
 
-    sb_codec = DEFAULT_RULESET_CODEC_REGISTRY.get(
+
+def test_singbox_accepts_adjacent_repeats_within_go_nested_limit():
+    codec = DEFAULT_RULESET_CODEC_REGISTRY.get(
         RuleSetInputSelection("sing-box", "classical", "source")
     )
-    bad = sb_codec.parse(
+    parsed = codec.parse(
         name="re2",
         content=json.dumps(
             {"version": 5, "rules": [{"domain_regex": "(a{500}b{500}){2}"}]}
         ).encode(),
         context=DialectContext("sing-box", "source"),
     )
-    assert bad.issues
-    assert not bad.ruleset.entries
+    assert not parsed.issues
+    assert len(parsed.ruleset.entries) == 1
 
 
 def test_yaml_ruleset_rejects_aliases_and_structured_comments():

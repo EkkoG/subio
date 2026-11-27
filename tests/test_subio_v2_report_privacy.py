@@ -1,5 +1,6 @@
 import json
 import sys
+import traceback
 
 import pytest
 
@@ -30,7 +31,7 @@ def test_parser_diagnostics_do_not_echo_input_values(field):
 
 
 def test_recursive_port_diagnostic_keeps_sibling_without_password():
-    parsed = get_parser("mihomo").parse_result('''proxies:
+    parsed = get_parser("mihomo", source_kind="local").parse_result('''proxies:
   - &bad {name: bad, type: ss, server: s, password: PRIVATE_CANARY, port: *bad}
   - {name: good, type: direct}
 ''')
@@ -52,7 +53,7 @@ def test_diagnostic_metadata_cannot_stringify_private_containers(family, field, 
     document = 'proxies:\n  - &bad\n' + ''.join(
         f'    {key}: {item}\n' for key, item in fields.items()
     ) + '  - {name: good, type: ss, server: example.test, port: 443, cipher: aes-128-gcm, password: p}\n'
-    parsed = get_parser(family, source_kind='remote').parse_result(document)
+    parsed = get_parser(family, source_kind='local').parse_result(document)
     assert [node.name for node in parsed.nodes] == ['good']
     issue = parsed.issues[0]
     assert (issue.code, issue.field, issue.stage) == ('parse.node', 'proxies[0]', 'parse')
@@ -64,6 +65,20 @@ def test_diagnostic_metadata_cannot_stringify_private_containers(family, field, 
     assert report['issues'][0]['source'] == 'source'
     for output_format in ('json', 'text'):
         assert 'PRIVATE_CANARY' not in render_report(report, output_format)
+
+
+@pytest.mark.parametrize("source_kind", ["remote", "unknown"])
+def test_untrusted_clash_yaml_aliases_are_rejected_without_echoing_canary(source_kind):
+    document = """proxies:
+  - &node {name: example, type: socks5, server: example.test, port: 1080}
+  - {<<: *node, password: PRIVATE_CANARY}
+"""
+
+    with pytest.raises(
+        ValueError, match=r"YAML parse error \(ComposerError\); line=3;"
+    ) as error:
+        get_parser("mihomo", source_kind=source_kind).parse_result(document)
+    assert "PRIVATE_CANARY" not in "".join(traceback.format_exception(error.value))
 
 
 @pytest.mark.parametrize('command', [['check'], ['inspect', 'artifacts']])

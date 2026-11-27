@@ -3,6 +3,7 @@ from collections.abc import Mapping
 from typing import Any, Dict
 
 import yaml
+from yaml.events import AliasEvent
 
 import subio_v2.adapters.clash_family.codecs as clash_registry
 from subio_v2.adapters.catalog import normalize_format
@@ -13,6 +14,15 @@ from subio_v2.core.nodes import SourcePassthroughNode
 from subio_v2.core.parameters import ParameterValue, bind_document_parameters
 from subio_v2.core.records import NodeRecord
 from subio_v2.core.results import ConversionIssue, IssueSeverity, ParseResult
+
+
+class _NoAliasSafeLoader(yaml.SafeLoader):
+    def compose_node(self, parent, index):
+        if self.check_event(AliasEvent):
+            raise yaml.composer.ComposerError(
+                None, None, "YAML aliases are not allowed", self.peek_event().start_mark
+            )
+        return super().compose_node(parent, index)
 
 
 class ClashParser:
@@ -29,13 +39,17 @@ class ClashParser:
         self.source_kind = source_kind
 
     def parse_result(self, content: Any) -> ParseResult:
-        return self.parse_document(self.decode_source(content))
+        return self.parse_document(
+            self.decode_source(content, allow_aliases=self.source_kind == "local")
+        )
 
     @staticmethod
-    def decode_source(content: Any) -> Any:
+    def decode_source(content: Any, *, allow_aliases: bool = True) -> Any:
         if isinstance(content, str):
             try:
-                return yaml.safe_load(content)
+                if allow_aliases:
+                    return yaml.safe_load(content)
+                return yaml.load(content, Loader=_NoAliasSafeLoader)
             except Exception as e:
                 # YAML constructors also raise built-in errors that can expose input values.
                 mark = getattr(e, "problem_mark", None)
@@ -44,7 +58,7 @@ class ClashParser:
                 )
                 raise ValueError(
                     f"YAML parse error ({type(e).__name__}){location}"
-                ) from e
+                ) from None
         elif isinstance(content, dict):
             return content
         else:

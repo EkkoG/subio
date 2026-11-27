@@ -68,6 +68,52 @@ def test_unknown_source_authority_follows_remote_security_policy():
     assert any(issue.code == "security.local-credential-blocked" for issue in result.issues)
 
 
+def test_remote_shadowsocks_kcptun_key_is_not_treated_as_pem_credential():
+    document = {
+        "proxies": [
+            {
+                "name": "kcptun",
+                "type": "ss",
+                "server": "example.test",
+                "port": 443,
+                "cipher": "aes-128-gcm",
+                "password": "p",
+                "plugin": "kcptun",
+                "plugin-opts": {"key": "shared-secret", "crypt": "aes"},
+            },
+            {
+                "name": "client-key",
+                "type": "ss",
+                "server": "example.test",
+                "port": 443,
+                "cipher": "aes-128-gcm",
+                "password": "p",
+                "plugin": "kcptun",
+                "plugin-opts": {"client-key": PATH},
+            },
+            {
+                "name": "key-path",
+                "type": "ss",
+                "server": "example.test",
+                "port": 443,
+                "cipher": "aes-128-gcm",
+                "password": "p",
+                "plugin": "kcptun",
+                "plugin-opts": {"key-path": PATH},
+            },
+        ]
+    }
+
+    result = get_parser("mihomo", source_kind="remote").parse_result(document)
+
+    assert [node.name for node in result.nodes] == ["kcptun"]
+    assert result.nodes[0].plugin_opts == {"key": "shared-secret", "crypt": "aes"}
+    assert {issue.field for issue in result.issues} == {
+        "plugin_opts.client-key", "plugin_opts.key-path",
+    }
+    assert all(issue.code == "security.local-credential-blocked" for issue in result.issues)
+
+
 @pytest.mark.parametrize("format_name", ["mihomo", "stash", "subio"])
 @pytest.mark.parametrize("source_kind", ["remote", "unknown", "local"])
 def test_user_override_cannot_add_local_key_reference(format_name, source_kind):
