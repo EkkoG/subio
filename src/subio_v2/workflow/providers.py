@@ -47,7 +47,18 @@ class PreparedProvider:
 
     def bind(self, parameters: Mapping[str, ParameterValue]) -> ProviderLoadResult:
         if self._static is not None:
-            return copy.deepcopy(self._static)
+            # Issues, metadata, summaries, and known_node_names hold frozen values;
+            # only node lists/objects require per-request mutable copies.
+            return ProviderLoadResult(
+                providers={
+                    name: [copy.deepcopy(node) for node in items]
+                    for name, items in self._static.providers.items()
+                },
+                issues={name: list(items) for name, items in self._static.issues.items()},
+                metadata=dict(self._static.metadata),
+                summaries=dict(self._static.summaries),
+                known_node_names=dict(self._static.known_node_names),
+            )
         parser = get_parser(
             self.config.provider_type,
             source_kind="local",

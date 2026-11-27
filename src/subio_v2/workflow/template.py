@@ -62,6 +62,20 @@ class _CapturedTemplateLoader(jinja2.BaseLoader):
         return super().load(environment, name, globals)
 
 
+_MAX_CAPTURED_TEMPLATES = 512
+_MAX_CAPTURED_TEMPLATE_BYTES = 16 * 1024 * 1024
+_FALLBACK_EXCLUDED_DIRS = frozenset({"dist", "provider", "snippet", "vendor", "__pycache__"})
+
+
+def _is_excluded_fallback_template(name: str, excluded_names: frozenset[str]) -> bool:
+    parts = name.split("/")
+    if any(part.startswith(".") for part in parts):
+        return True
+    if len(parts) > 1 and parts[0] in _FALLBACK_EXCLUDED_DIRS:
+        return True
+    return name in excluded_names
+
+
 @dataclass(frozen=True)
 class PreparedTemplates:
     _sources: Mapping[str, str | None] = field(repr=False)
@@ -69,8 +83,16 @@ class PreparedTemplates:
     failed_roots: frozenset[str]
 
     @classmethod
-    def capture(cls, template_dir: str, roots: set[str]) -> "PreparedTemplates":
-        renderer = TemplateRenderer(template_dir)
+    def capture(
+        cls,
+        template_dir: str,
+        roots: set[str],
+        *,
+        fallback_root: bool = False,
+        excluded_names: frozenset[str] = frozenset(),
+    ) -> "PreparedTemplates":
+        effective_dir = template_dir or "."
+        renderer = TemplateRenderer(effective_dir)
         loader = renderer.env.loader
         sources: dict[str, str | None] = {}
         compiled: dict[str, CodeType] = {}
@@ -81,17 +103,33 @@ class PreparedTemplates:
                 root_names[name] = _template_name(name)
             except jinja2.TemplateNotFound:
                 failed_roots.add(name)
+        explicit_roots = set(root_names.values())
         # FileSystemLoader deliberately does not traverse directory symlinks.
-        discovered = {_template_name(name) for name in loader.list_templates()}
-        for name in sorted(discovered | set(root_names.values())):
+        discovered = {
+            _template_name(name)
+            for name in loader.list_templates()
+            if not fallback_root
+            or _template_name(name) in explicit_roots
+            or not _is_excluded_fallback_template(_template_name(name), excluded_names)
+        }
+        names = sorted(discovered | explicit_roots)
+        if len(names) > _MAX_CAPTURED_TEMPLATES:
+            raise TemplateRenderError("Template directory exceeds maximum template count")
+        total_bytes = 0
+        for name in names:
             try:
-                sources[name] = loader.get_source(renderer.env, name)[0]
+                source = loader.get_source(renderer.env, name)[0]
             except jinja2.TemplateNotFound:
                 if name in discovered:
                     sources[name] = None
             except Exception:
                 sources[name] = None
-        for name in sorted(set(root_names.values())):
+            else:
+                total_bytes += len(source.encode("utf-8"))
+                if total_bytes > _MAX_CAPTURED_TEMPLATE_BYTES:
+                    raise TemplateRenderError("Captured templates exceed size limit")
+                sources[name] = source
+        for name in sorted(explicit_roots):
             try:
                 compiled[name] = renderer.env.compile(sources[name], name=name)
             except Exception:
@@ -117,7 +155,7 @@ class TemplateRenderer:
             # PyYAML wraps and continuation lines break YAML (flow sequence must be
             # sufficiently indented or end with ]).
             if isinstance(value, list):
-                return yaml.dump(
+                return yaml.safe_dump(
                     _plain_data(value),
                     allow_unicode=True,
                     sort_keys=False,
@@ -136,7 +174,7 @@ class TemplateRenderer:
 
     def _register_base_filters(self):
         def to_yaml_filter(value):
-            return yaml.dump(_plain_data(value), allow_unicode=True, sort_keys=False).strip()
+            return yaml.safe_dump(_plain_data(value), allow_unicode=True, sort_keys=False).strip()
 
         self.env.filters["to_yaml"] = to_yaml_filter
         builtin_tojson = self.env.filters["tojson"]

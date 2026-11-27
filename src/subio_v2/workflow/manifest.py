@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from subio_v2.core.errors import ArtifactGenerationError
-from subio_v2.infrastructure.files import filename_aliases, set_private_permissions
+from subio_v2.infrastructure.files import atomic_write_bytes, filename_aliases
 from subio_v2.workflow.artifacts import ArtifactSummary
 from subio_v2.workflow.providers import ProviderSummary
 
@@ -122,24 +122,8 @@ def managed_orphans(
 
 
 def write_manifest(dist_dir: Path, manifest: dict[str, Any]) -> None:
-    dist_dir.mkdir(parents=True, exist_ok=True)
-    target = dist_dir / MANIFEST_NAME
-    fd, temporary = tempfile.mkstemp(
-        prefix=".subio-manifest-", suffix=".tmp", dir=dist_dir
-    )
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as output:
-            set_private_permissions(output.fileno(), temporary)
-            json.dump(manifest, output, ensure_ascii=False, indent=2, sort_keys=True)
-            output.write("\n")
-            output.flush()
-            os.fsync(output.fileno())
-        os.replace(temporary, target)
-    finally:
-        try:
-            os.unlink(temporary)
-        except FileNotFoundError:
-            pass
+    payload = (json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode("utf-8")
+    atomic_write_bytes(dist_dir / MANIFEST_NAME, payload, prefix=".subio-manifest-")
 
 
 def apply_manifest(
@@ -169,7 +153,6 @@ def apply_manifest(
             )
             os.close(fd)
             temporary = Path(temporary_name)
-            temporary.unlink()
             moved.append((temporary, target))
             os.replace(target, temporary)
         manifest = build_manifest(config_path, summaries, provider_summaries)
@@ -188,6 +171,9 @@ def apply_manifest(
                     restored.add(temporary)
                 except OSError as exc:
                     rollback_errors.append(exc)
+            elif temporary.exists() and target.exists():
+                # os.replace did not happen yet; drop the unused empty placeholder.
+                restored.add(temporary)
         if rollback_errors:
             raise ArtifactGenerationError(
                 "Failed to rollback managed artifact cleanup"

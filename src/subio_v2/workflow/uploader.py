@@ -8,7 +8,11 @@ from pathlib import Path
 from typing import Any
 
 from subio_v2.core.errors import UploadError
-from subio_v2.infrastructure.files import filename_aliases, set_private_permissions
+from subio_v2.infrastructure.files import (
+    atomic_write_bytes,
+    filename_aliases,
+    validate_safe_filename,
+)
 from subio_v2.infrastructure.logging import logger
 from subio_v2.workflow.artifacts import ArtifactUploadRequest
 from subio_v2.workflow.config import ArtifactConfig, UploadConfig, UploaderConfig
@@ -80,21 +84,24 @@ class GistBatchUploader:
         if not isinstance(file_name, str) or not file_name:
             raise UploadError("Upload filename is missing")
 
-        safe_filename = os.path.basename(file_name)
-        if safe_filename != file_name or safe_filename in {".", ".."}:
-            raise UploadError(f"Invalid upload filename: {file_name}")
         try:
-            aliases = filename_aliases(Path(tempfile.gettempdir()), [".git", safe_filename])
-        except (OSError, ValueError) as exc:
-            raise UploadError(f"Cannot validate upload filename ({type(exc).__name__})") from exc
-        if aliases[safe_filename] == ".git":
+            safe_filename = validate_safe_filename(file_name)
+        except ValueError:
+            raise UploadError(f"Invalid upload filename: {file_name}") from None
+        lowercase_filename = safe_filename.lower()
+        if lowercase_filename == ".git":
             raise UploadError("Upload filename conflicts with Git metadata")
-
         clean = self.clean_gist or uploader.clean
         if gist_id not in self._pending:
             self._pending[gist_id] = {"token": token, "files": {}, "clean": clean}
 
         pending = self._pending[gist_id]
+        for existing_name in pending["files"]:
+            if existing_name != safe_filename and existing_name.lower() == lowercase_filename:
+                raise UploadError(
+                    f"Upload filename '{safe_filename}' conflicts with '{existing_name}' in Gist {gist_id}"
+                )
+
         if pending["token"] != token:
             raise UploadError(f"Conflicting credentials configured for Gist {gist_id}")
         if pending["clean"] != clean:
@@ -151,7 +158,10 @@ class GistBatchUploader:
                 capture_output=True,
                 text=True,
                 env=env,
+                timeout=120,
             )
+        except subprocess.TimeoutExpired as exc:
+            raise UploadError("Git command timed out") from exc
         except subprocess.CalledProcessError as exc:
             detail = _redact((exc.stderr or exc.stdout or str(exc)).strip(), token)
             raise UploadError(f"Git command failed: {detail}") from exc
@@ -189,6 +199,24 @@ class GistBatchUploader:
 
             self._run_git(["git", "clone", clone_url, repo_dir], git_env, token)
 
+            try:
+                aliases = filename_aliases(Path(repo_dir), [".git", *file_names])
+            except (OSError, ValueError) as exc:
+                raise UploadError(
+                    f"Cannot validate upload filename ({type(exc).__name__})"
+                ) from exc
+            seen_aliases = {aliases[".git"]: ".git"}
+            for filename in file_names:
+                alias = aliases[filename]
+                existing_name = seen_aliases.get(alias)
+                if existing_name == ".git":
+                    raise UploadError("Upload filename conflicts with Git metadata")
+                if existing_name is not None:
+                    raise UploadError(
+                        f"Upload filename '{filename}' conflicts with '{existing_name}' in Gist {gist_id}"
+                    )
+                seen_aliases[alias] = filename
+
             if clean:
                 logger.dim(f"[Upload] Cleaning existing files in Gist {gist_id}")
                 for item in os.listdir(repo_dir):
@@ -204,17 +232,12 @@ class GistBatchUploader:
                 file_path = os.path.join(repo_dir, filename)
                 if os.path.isdir(file_path) and not os.path.islink(file_path):
                     raise UploadError("Upload target is a directory")
-                fd, temporary = tempfile.mkstemp(prefix=".subio-upload-", dir=repo_dir)
-                try:
-                    with os.fdopen(fd, "w", encoding="utf-8") as output:
-                        set_private_permissions(output.fileno(), temporary)
-                        output.write(content)
-                    os.replace(temporary, file_path)
-                finally:
-                    try:
-                        os.unlink(temporary)
-                    except FileNotFoundError:
-                        pass
+                atomic_write_bytes(
+                    file_path,
+                    content.encode("utf-8"),
+                    prefix=".subio-upload-",
+                    suffix="",
+                )
 
             if clean:
                 self._run_git(["git", "-C", repo_dir, "add", "-u"], git_env, token)

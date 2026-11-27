@@ -83,11 +83,11 @@ class WorkflowEngine:
         # Parsers and emitters are constructed by their registries.
 
         # Template Renderer
-        config_dir = os.path.dirname(self.config_path)
+        config_dir = os.path.dirname(os.path.abspath(self.config_path))
         template_dir = os.path.join(config_dir, "template")
         snippet_dir = os.path.join(config_dir, "snippet")
 
-        if not os.path.exists(template_dir):
+        if not os.path.isdir(template_dir):
             # Fallback or just use config dir
             template_dir = config_dir
         self.renderer = TemplateRenderer(template_dir)
@@ -114,16 +114,25 @@ class WorkflowEngine:
             )
             generated = [draft.filename for draft in artifact_result.drafts]
             queued_uploads = self.batch_uploader.pending_uploads()
+            dist_dir = Path("dist")
+            if self.write_manifest and self.clean_dist:
+                from subio_v2.workflow.manifest import managed_orphans, read_manifest
+
+                managed_orphans(
+                    dist_dir,
+                    read_manifest(dist_dir),
+                    {summary.filename for summary in artifact_result.summaries},
+                )
             self._commit_artifacts(artifact_result.drafts)
-            self.batch_uploader.flush()
             if self.write_manifest:
                 apply_manifest(
                     self.config_path,
                     artifact_result.summaries,
                     preparation.provider_result.summaries,
-                    dist_dir=Path("dist"),
+                    dist_dir=dist_dir,
                     clean=self.clean_dist,
                 )
+            self.batch_uploader.flush()
         except BaseException:
             self.batch_uploader.abort()
             raise

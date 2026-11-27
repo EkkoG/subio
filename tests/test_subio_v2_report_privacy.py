@@ -148,3 +148,61 @@ def test_reports_and_logs_share_known_secret_redaction(tmp_path, monkeypatch, ca
     assert "<redacted>" in output.out
     logger.info("LOGGER_RESTORED")
     assert "LOGGER_RESTORED" in capsys.readouterr().out
+
+
+def test_integer_and_boolean_param_defaults_do_not_corrupt_report_digests(tmp_path, monkeypatch, capsys):
+    (tmp_path / "nodes.yaml").write_text(
+        "proxies:\n  - {name: n1, type: socks5, server: example.test, port: 1080}\n",
+        encoding="utf-8",
+    )
+    config = tmp_path / "config.toml"
+    config.write_text(
+        """
+[[provider]]
+name = "p"
+type = "mihomo"
+file = "nodes.yaml"
+
+[[artifact]]
+name = "out.yaml"
+type = "mihomo"
+providers = ["p"]
+[artifact.params.count]
+type = "integer"
+default = 1
+[artifact.params.flag]
+type = "boolean"
+default = false
+""",
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["subio", "check", str(config), "--format", "json"])
+    assert main() == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["status"] == "ok"
+    assert "<redacted>" not in payload["artifacts"][0]["sha256"]
+    assert len(payload["artifacts"][0]["sha256"]) == 64
+
+
+def test_template_to_yaml_uses_safe_dump_and_dist_status_rejects_symlinks(tmp_path):
+    from subio_v2.core.errors import ArtifactGenerationError, TemplateRenderError
+    from subio_v2.workflow.report import _dist_status
+    from subio_v2.workflow.template import TemplateRenderer
+
+    (tmp_path / "t.j2").write_text("{{ obj | to_yaml }}", encoding="utf-8")
+    renderer = TemplateRenderer(str(tmp_path))
+
+    class CustomObj:
+        pass
+
+    with pytest.raises(TemplateRenderError):
+        renderer.render_result("t.j2", {"obj": CustomObj()})
+
+    outside = tmp_path / "outside.txt"
+    outside.write_text("secret", encoding="utf-8")
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "link.yaml").symlink_to(outside)
+    with pytest.raises(ArtifactGenerationError, match="symbolic link"):
+        _dist_status(dist, "link.yaml", "0" * 64)

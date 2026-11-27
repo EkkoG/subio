@@ -46,35 +46,42 @@ def exclude(data: List[Any], regex: str) -> List[Any]:
 
 # ============== 地区过滤器 ==============
 
+_HK_RE = re.compile(r"香港|Hong\s*Kong|(?<![a-zA-Z])HK(?![a-zA-Z])", re.IGNORECASE)
+_TW_RE = re.compile(r"台湾|Taiwan|(?<![a-zA-Z])TW(?![a-zA-Z])", re.IGNORECASE)
+_SG_RE = re.compile(r"新加坡|Singapore|(?<![a-zA-Z])SG(?![a-zA-Z])", re.IGNORECASE)
+_JP_RE = re.compile(r"日本|Japan|(?<![a-zA-Z])JP(?![a-zA-Z])", re.IGNORECASE)
+_KR_RE = re.compile(r"韩国|Korea|(?<![a-zA-Z])KR(?![a-zA-Z])", re.IGNORECASE)
+_US_RE = re.compile(r"美国|United\s*States|(?<![a-zA-Z])USA?(?![a-zA-Z])", re.IGNORECASE)
+
 
 def hk_filter(data: List[Any]) -> List[Any]:
     """香港"""
-    return regex_filter(data, r"香港|Hong\s*Kong|(?<![a-zA-Z])HK(?![a-zA-Z])")
+    return [item for item in data if _HK_RE.search(_get_name(item))]
 
 
 def tw_filter(data: List[Any]) -> List[Any]:
     """台湾"""
-    return regex_filter(data, r"台湾|Taiwan|(?<![a-zA-Z])TW(?![a-zA-Z])")
+    return [item for item in data if _TW_RE.search(_get_name(item))]
 
 
 def sg_filter(data: List[Any]) -> List[Any]:
     """新加坡"""
-    return regex_filter(data, r"新加坡|Singapore|(?<![a-zA-Z])SG(?![a-zA-Z])")
+    return [item for item in data if _SG_RE.search(_get_name(item))]
 
 
 def jp_filter(data: List[Any]) -> List[Any]:
     """日本"""
-    return regex_filter(data, r"日本|Japan|(?<![a-zA-Z])JP(?![a-zA-Z])")
+    return [item for item in data if _JP_RE.search(_get_name(item))]
 
 
 def kr_filter(data: List[Any]) -> List[Any]:
     """韩国"""
-    return regex_filter(data, r"韩国|Korea|(?<![a-zA-Z])KR(?![a-zA-Z])")
+    return [item for item in data if _KR_RE.search(_get_name(item))]
 
 
 def us_filter(data: List[Any]) -> List[Any]:
     """美国"""
-    return regex_filter(data, r"美国|United\s*States|(?<![a-zA-Z])USA?(?![a-zA-Z])")
+    return [item for item in data if _US_RE.search(_get_name(item))]
 
 
 # ============== 工厂函数（返回过滤器）==============

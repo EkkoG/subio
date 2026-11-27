@@ -77,6 +77,8 @@ class ArtifactGenerationService:
         parameter_pairs: tuple[tuple[str, str], ...] | None = None,
         prepared_providers: Mapping[str, PreparedProvider] | None = None,
         provider_node_names: Mapping[str, frozenset[str]] | None = None,
+        selector_engine: SelectorEngine | None = None,
+        compute_digests: bool = True,
     ):
         self.config = config
         self.providers = providers
@@ -88,7 +90,12 @@ class ArtifactGenerationService:
         self.parameter_pairs = parameter_pairs
         self.prepared_providers = prepared_providers or {}
         self.provider_node_names = provider_node_names or {}
-        self.selector_engine = SelectorEngine(config.selectors)
+        self.selector_engine = (
+            selector_engine
+            if selector_engine is not None
+            else SelectorEngine(config.selectors)
+        )
+        self.compute_digests = compute_digests
 
     def generate(self) -> ArtifactGenerationResult:
         drafts: list[ArtifactDraft] = []
@@ -295,6 +302,7 @@ class ArtifactGenerationService:
             if artifact_config.upload
             else None
         )
+        encoded = draft.content.encode("utf-8") if self.compute_digests else b""
         summary = ArtifactSummary(
             name=name,
             artifact_type=artifact_type,
@@ -302,8 +310,10 @@ class ArtifactGenerationService:
             user=username,
             input_nodes=len(nodes),
             supported_nodes=len(emission.supported_nodes),
-            content_bytes=len(draft.content.encode("utf-8")),
-            content_sha256=hashlib.sha256(draft.content.encode("utf-8")).hexdigest(),
+            content_bytes=len(encoded),
+            content_sha256=(
+                hashlib.sha256(encoded).hexdigest() if self.compute_digests else ""
+            ),
             issue_codes=tuple(sorted({issue.code for issue in artifact_issues})),
             parameterized_providers=tuple(provider_summaries),
         )

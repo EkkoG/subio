@@ -10,6 +10,7 @@ from typing import Any
 
 from subio_v2.core.results import ConversionIssue, IssueSeverity
 from subio_v2.core.errors import ArtifactGenerationError
+from subio_v2.infrastructure.files import filename_aliases
 from subio_v2.infrastructure.remote import RemoteMetadata
 from subio_v2.infrastructure.logging import logger
 from subio_v2.workflow.artifacts import ArtifactGenerationResult
@@ -47,12 +48,18 @@ def _dist_status(dist_dir: Path | None, filename: str, digest: str) -> str:
         return "not-compared"
     target = dist_dir / filename
     try:
+        if target.is_symlink():
+            raise ArtifactGenerationError(
+                "Refusing to compare generated artifact through a symbolic link"
+            )
         if not target.is_file():
             return "new"
         hasher = hashlib.sha256()
         with target.open("rb") as source:
             for chunk in iter(lambda: source.read(1024 * 1024), b""):
                 hasher.update(chunk)
+    except ArtifactGenerationError:
+        raise
     except OSError as exc:
         raise ArtifactGenerationError(
             f"Cannot compare generated artifact ({type(exc).__name__})"
@@ -164,12 +171,26 @@ def build_report(
         if previous is not None:
             managed = set(previous.get("artifacts", {}))
             current = {artifact["filename"] for artifact in artifacts}
-            report["orphan_files"] = sorted(managed - current - {MANIFEST_NAME})
+            if dist_dir.is_dir() and managed:
+                try:
+                    aliases = filename_aliases(dist_dir, [MANIFEST_NAME, *managed, *current])
+                    active = {aliases[name] for name in (MANIFEST_NAME, *current)}
+                    report["orphan_files"] = sorted(
+                        name for name in managed if aliases[name] not in active
+                    )
+                except (OSError, ValueError):
+                    report["orphan_files"] = sorted(managed - current - {MANIFEST_NAME})
+            else:
+                report["orphan_files"] = sorted(managed - current - {MANIFEST_NAME})
         else:
             report["orphan_files"] = []
     if fatal_error:
-        report["error"] = fatal_error
-    return logger.redact(report)
+        report["error"] = logger.redact(fatal_error)
+    for item in report["issues"]:
+        for key in ("node", "source", "message", "suggestion"):
+            if isinstance(item.get(key), str):
+                item[key] = logger.redact(item[key])
+    return report
 
 
 def _stale_issue(kind: str, name: str) -> ConversionIssue:

@@ -6,6 +6,7 @@ import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
+from typing import TYPE_CHECKING
 
 from subio_v2.core.errors import ConfigError
 from subio_v2.core.parameters import ParameterValue
@@ -29,6 +30,9 @@ from subio_v2.workflow.providers import (
 )
 from subio_v2.workflow.template import PreparedTemplates
 
+if TYPE_CHECKING:
+    from subio_v2.workflow.selectors import SelectorEngine
+
 
 @dataclass(frozen=True)
 class PreparationFailure:
@@ -49,10 +53,16 @@ class PreparedArtifact:
     _rulesets: RuleSetStore = field(repr=False)
     _templates: PreparedTemplates = field(repr=False)
     subscription_user_info: Mapping[str, int] = field(init=False)
+    _selector_engine: "SelectorEngine | None" = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
+        from subio_v2.workflow.selectors import SelectorEngine
+
         object.__setattr__(
             self, "subscription_user_info", _aggregate_subscription_user_info(self._providers)
+        )
+        object.__setattr__(
+            self, "_selector_engine", SelectorEngine(self._config.selectors)
         )
 
     def render(
@@ -101,6 +111,8 @@ class PreparedArtifact:
             config.age_public_key,
             parameters=parameters,
             provider_node_names=providers.known_node_names,
+            selector_engine=self._selector_engine,
+            compute_digests=False,
         ).generate()
         return PreparedRenderResult(providers, result)
 
@@ -182,7 +194,9 @@ def prepare_resources(
     candidates: dict[str, PreparedArtifact] = {}
     failures: dict[str, PreparationFailure] = {}
     try:
-        config_dir = os.path.dirname(config_path)
+        resolved_config = os.path.abspath(config_path)
+        config_dir = os.path.dirname(resolved_config)
+        config_basename = os.path.basename(resolved_config)
         if service_logger:
             service_logger.debug("Preparing shared rulesets and snippets")
         try:
@@ -224,8 +238,10 @@ def prepare_resources(
                     if service_logger:
                         service_logger.debug(f"Provider #{index} prepared ({time.monotonic() - started:.3f}s)")
         template_dir = os.path.join(config_dir, "template")
-        if not os.path.exists(template_dir):
+        fallback_root = False
+        if not os.path.isdir(template_dir):
             template_dir = config_dir
+            fallback_root = True
         roots = {item.template for item in config.artifacts if item.template}
         templates = PreparedTemplates(
             MappingProxyType({}), MappingProxyType({}), frozenset()
@@ -234,7 +250,12 @@ def prepare_resources(
             if service_logger:
                 service_logger.debug(f"Capturing templates for {len(roots)} configured roots")
             try:
-                templates = PreparedTemplates.capture(template_dir, roots)
+                templates = PreparedTemplates.capture(
+                    template_dir,
+                    roots,
+                    fallback_root=fallback_root,
+                    excluded_names=frozenset({config_basename}),
+                )
             except Exception as exc:
                 templates = None
                 if service_logger:

@@ -23,6 +23,7 @@ from starlette.responses import JSONResponse, Response
 from subio_v2.core.errors import ArtifactGenerationError, ConfigParseError, TemplateRenderError
 from subio_v2.core.parameters import MissingParameterError
 from subio_v2.core.results import IssueSeverity
+from subio_v2.infrastructure.files import validate_safe_filename
 from subio_v2.infrastructure.logging import LOG_LEVELS, Logger, logger
 from subio_v2.infrastructure.remote import RemoteLoadError
 from subio_v2.workflow.config import ConfigLoader
@@ -98,15 +99,23 @@ def _decode(value: bytes, *, form: bool = False) -> str:
         raise ParameterError("Invalid request encoding") from None
 
 
-def _request_parts(scope) -> tuple[str, list[tuple[str, str]]]:
-    raw_path = scope.get("raw_path", scope["path"].encode("utf-8"))
+def _request_parts(scope) -> tuple[str | None, list[tuple[str, str]]]:
+    raw_path = scope.get("raw_path")
+    if raw_path is None:
+        raw_path = scope["path"].encode("utf-8")
     query = scope.get("query_string", b"")
     if len(raw_path) + len(query) > 8192:
         raise ParameterLimitError("Request exceeds size limit")
     fields = query.split(b"&") if query else []
     if len(fields) > 33:
         raise ParameterLimitError("Request exceeds field limit")
-    path = _decode(raw_path)
+    prefix = b"/subscription/"
+    if raw_path.startswith(prefix):
+        segment = _decode(raw_path[len(prefix) :])
+        path: str | None = None if "/" in segment else "/subscription/" + segment
+    else:
+        _decode(raw_path)
+        path = None
     pairs = []
     for field in fields:
         name, _, value = field.partition(b"=")
@@ -139,12 +148,23 @@ class _RenderService:
         self._token = token.encode("ascii")
         self.config_path = config_path
         self.config = ConfigLoader.load(config_path)
+        from subio_v2.adapters.catalog import get_emitter
+
         self.routes = {}
-        for item in self.config.artifacts:
+        self._route_indices = {}
+        for index, item in enumerate(self.config.artifacts, 1):
+            if get_emitter(item.artifact_type) is None:
+                raise ServerConfigurationError(
+                    f"Artifact #{index} has unsupported output type"
+                )
             for file_name, _ in item.output_names():
-                if "/" in file_name or "\\" in file_name or file_name in {".", ".."}:
-                    raise ServerConfigurationError("Subscription names must be filenames")
-                self.routes["/subscription/" + file_name] = item
+                try:
+                    validate_safe_filename(file_name, allow_control=True)
+                except ValueError:
+                    raise ServerConfigurationError("Subscription names must be filenames") from None
+                route = "/subscription/" + file_name
+                self.routes[route] = item
+                self._route_indices[route] = index
         self._slots = threading.BoundedSemaphore(4)
         self._executor = None
         self._refresh_executor = None
@@ -271,9 +291,14 @@ class _RenderService:
                 await asyncio.wait_for(self._stop.wait(), timeout=self._refresh_interval)
             except TimeoutError:
                 if not self._stop.is_set():
-                    await self._refresh()
+                    try:
+                        await self._refresh()
+                    except Exception as exc:
+                        _service_logger.error(
+                            f"Background refresh failed unexpectedly: {type(exc).__name__}"
+                        )
 
-    def _render(self, file_name, artifact, parameters, snapshot) -> Response:
+    def _render(self, file_name, artifact, index, parameters, snapshot) -> Response:
         try:
             result = snapshot.artifact.render(file_name, parameters).artifact_result
             drafts = result.drafts
@@ -283,7 +308,6 @@ class _RenderService:
                 issue.code for issue in result.issues if issue.severity == IssueSeverity.ERROR
             )
             if counts:
-                index = self.config.artifacts.index(artifact) + 1
                 summary = ", ".join(f"{code}={count}" for code, count in sorted(counts.items()))
                 _service_logger.warning(
                     f"Render completed with conversion errors (200), artifact #{index}: "
@@ -306,7 +330,6 @@ class _RenderService:
                             headers=headers)
         except Exception as exc:
             status = _failure_status(exc)
-            index = self.config.artifacts.index(artifact) + 1
             if status == 422:
                 counts = Counter(
                     issue.code for issue in exc.issues if issue.severity == IssueSeverity.ERROR
@@ -364,10 +387,10 @@ class _RenderService:
             authenticated = False
         if not authenticated:
             return _error(401)
-        artifact = self.routes.get(path)
+        artifact = self.routes.get(path) if path is not None else None
         if artifact is None:
             return _error(404)
-        index = self.config.artifacts.index(artifact) + 1
+        index = self._route_indices[path]
         _service_logger.debug(f"Selected artifact #{index}")
         if scope["method"] not in {"GET", "HEAD"}:
             return _error(405)
@@ -379,8 +402,8 @@ class _RenderService:
             return _error(413)
         except ParameterError:
             return _error(400)
-        if self._executor is None:
-            return _error(500)
+        if self._executor is None or (self._stop is not None and self._stop.is_set()):
+            return _error(503, code="not_ready")
         file_name = path.removeprefix("/subscription/")
         snapshot = self._snapshots.get(file_name)
         if snapshot is None:
@@ -394,7 +417,7 @@ class _RenderService:
             return _error(503)
         try:
             future = asyncio.get_running_loop().run_in_executor(
-                self._executor, self._render, file_name, artifact, parameters, snapshot
+                self._executor, self._render, file_name, artifact, index, parameters, snapshot
             )
         except BaseException:
             self._slots.release()
@@ -449,6 +472,7 @@ def serve(
         return 1
     framework_logs = [logging.getLogger(name) for name in ("uvicorn", "uvicorn.error", "uvicorn.access", "starlette")]
     previous = [item.disabled for item in framework_logs]
+    app = None
     with logger.silenced(), _service_logger.at_level(log_level):
         try:
             for item in framework_logs:
@@ -486,7 +510,7 @@ def serve(
                     failure += f", column {exc.column}"
             failure += "; check configuration syntax"
         except SystemExit as exc:
-            if app.state.render_service.startup_failure:
+            if app is not None and app.state.render_service.startup_failure:
                 failure = app.state.render_service.startup_failure
             elif exc.code is None or exc.code == 0:
                 return 0

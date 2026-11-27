@@ -4,9 +4,22 @@ from typing import Any
 
 from subio_v2.adapters.catalog import get_format, resolve_format
 from subio_v2.core.errors import ConfigError
+from subio_v2.infrastructure import age
 from subio_v2.infrastructure.logging import logger
 from subio_v2.workflow.parameters import parse_parameter_specs
 from subio_v2.workflow.selectors import validate_selector_graph
+
+
+def _validate_age_key(value: Any, *, field_name: str, is_secret: bool) -> None:
+    if value is None:
+        raise ConfigError(f"{field_name} must be a string, not null")
+    if not isinstance(value, str):
+        raise ConfigError(f"{field_name} must be a string")
+    if not value:
+        return
+    err = age.verify_secret_key(value) if is_secret else age.verify_public_key(value)
+    if err:
+        raise ConfigError(f"Invalid {field_name}: {err}")
 
 
 class ConfigValidator:
@@ -19,6 +32,18 @@ class ConfigValidator:
                 raise ConfigError(f"Config section '{key}' must not be null")
         if not isinstance(config.get("allow_conversion_errors", False), bool):
             raise ConfigError("'allow_conversion_errors' must be a boolean")
+        if "age_secret_key" in config:
+            _validate_age_key(
+                config["age_secret_key"],
+                field_name="global age_secret_key",
+                is_secret=True,
+            )
+        if "age_public_key" in config:
+            _validate_age_key(
+                config["age_public_key"],
+                field_name="global age_public_key",
+                is_secret=False,
+            )
         cls._validate_options(config.get("options"), "Config options")
         cls._validate_filters(config.get("filters"), "Config filters")
         cls._validate_selectors(config.get("selectors"))
@@ -36,7 +61,7 @@ class ConfigValidator:
                 raise ConfigError("Every 'ruleset' entry must have a name")
             cls._record_unique_name("ruleset", name, position, ruleset_positions)
             url = entry.get("url")
-            if not isinstance(url, str) or not url:
+            if not isinstance(url, str) or not url.strip():
                 raise ConfigError(f"Ruleset '{name}' must define a URL")
             for key in ("type", "behavior", "format", "user_agent"):
                 value = entry.get(key)
@@ -44,6 +69,8 @@ class ConfigValidator:
                     raise ConfigError(f"Ruleset '{name}' {key} must be a string")
                 if value is not None and not isinstance(value, str):
                     raise ConfigError(f"Ruleset '{name}' {key} must be a string")
+                if key == "user_agent" and isinstance(value, str) and not value.strip():
+                    raise ConfigError(f"Ruleset '{name}' {key} must be a non-empty string")
 
         for section in ("provider", "artifact", "uploader"):
             entries = config.get(section, [])
@@ -130,6 +157,20 @@ class ConfigValidator:
             raise ConfigError(
                 f"Provider '{name}' must define exactly one of 'url' or 'file'"
             )
+        if has_url and (not isinstance(entry["url"], str) or not entry["url"].strip()):
+            raise ConfigError(f"Provider '{name}' url must be a non-empty string")
+        if has_file and (not isinstance(entry["file"], str) or not entry["file"].strip()):
+            raise ConfigError(f"Provider '{name}' file must be a non-empty string")
+        for key in ("user_agent", "dialer_proxy"):
+            value = entry.get(key)
+            if value is not None and (not isinstance(value, str) or not value.strip()):
+                raise ConfigError(f"Provider '{name}' {key} must be a non-empty string")
+        if "age_secret_key" in entry:
+            _validate_age_key(
+                entry["age_secret_key"],
+                field_name=f"provider '{name}' age_secret_key",
+                is_secret=True,
+            )
         parameterized = entry.get("parameterized", False)
         if type(parameterized) is not bool:
             raise ConfigError("Provider parameterized must be a boolean")
@@ -137,7 +178,7 @@ class ConfigValidator:
             spec = get_format(provider_type)
             if not has_file or spec is None or not spec.parameterized_input:
                 raise ConfigError("Parameterized providers require a supported local file format")
-            if not isinstance(entry["file"], str) or not entry["file"]:
+            if not isinstance(entry["file"], str) or not entry["file"].strip():
                 raise ConfigError("Parameterized provider file must be a non-empty string")
         allow_unsafe_external = entry.get("allow_unsafe_external", False)
         if not isinstance(allow_unsafe_external, bool):
@@ -178,6 +219,17 @@ class ConfigValidator:
             raise ConfigError(
                 f"Artifact '{name}' type 'sing-box-ruleset' was removed; "
                 "use type 'sing-box' with a JSON template"
+            )
+        artifact_spec = get_format(artifact_type)
+        if artifact_spec is not None and artifact_spec.emitter_factory is None:
+            raise ConfigError(
+                f"Artifact '{name}' has unsupported output type '{artifact_type}'"
+            )
+        if "age_public_key" in entry:
+            _validate_age_key(
+                entry["age_public_key"],
+                field_name=f"artifact '{name}' age_public_key",
+                is_secret=False,
             )
         if artifact_type == "sing-box" and not template:
             raise ConfigError(

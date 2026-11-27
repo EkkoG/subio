@@ -1230,3 +1230,60 @@ def test_serve_handles_server_exit_codes_without_echoing_them(tmp_path, monkeypa
     assert server.serve(str(path)) == (0 if code in (None, 0) else 1)
     captured = capsys.readouterr()
     assert TOKEN not in captured.out + captured.err and SECRET not in captured.out + captured.err
+
+
+def test_default_relative_config_captures_helpers_and_excludes_sensitive_files(tmp_path, monkeypatch):
+    path, _ = _fixture(tmp_path)
+    (tmp_path / "helper.j2").write_text("helper: ok\n")
+    (tmp_path / "client.j2").write_text(
+        "{% include 'helper.j2' %}proxies:\n{{ nodes.render() | indent(2, true) }}\n"
+    )
+    (tmp_path / ".env").write_text("SECRET_ENV=topsecret\n")
+    (tmp_path / "provider").mkdir()
+    (tmp_path / "provider" / "secret.yaml").write_text("password: hidden\n")
+    monkeypatch.chdir(tmp_path)
+    app = server.create_app("config.json")
+    with TestClient(app) as client:
+        response = client.get("/subscription/out.yaml?" + _query())
+        assert response.status_code == 200
+        assert "helper: ok" in response.text
+        snapshot = _service(app)._snapshots["out.yaml"]
+        captured_names = set(snapshot.artifact._templates._sources)
+        assert "helper.j2" in captured_names
+        assert ".env" not in captured_names
+        assert "config.json" not in captured_names
+        assert "provider/secret.yaml" not in captured_names
+
+
+def test_request_parts_handles_none_raw_path_and_blocks_encoded_prefix_slash():
+    path, pairs = server._request_parts(
+        {"path": "/subscription/out.yaml", "raw_path": None, "query_string": b"token=abc"}
+    )
+    assert path == "/subscription/out.yaml"
+    assert pairs == [("token", "abc")]
+
+    path2, _ = server._request_parts(
+        {"path": "/subscription/out.yaml", "raw_path": b"/subscription%2Fout.yaml", "query_string": b""}
+    )
+    assert path2 is None
+
+    path3, _ = server._request_parts(
+        {"path": "/subscription/a/b", "raw_path": b"/subscription/a%2Fb", "query_string": b""}
+    )
+    assert path3 is None
+
+
+def test_config_validator_rejects_null_age_key_and_unsupported_artifact_type(tmp_path):
+    from subio_v2.core.errors import ConfigError
+
+    path, data = _fixture(tmp_path)
+    data["age_public_key"] = None
+    _save(path, data)
+    with pytest.raises(ConfigError, match="age_public_key"):
+        server.create_app(str(path))
+
+    path, data = _fixture(tmp_path)
+    data["artifact"][0]["type"] = "subio"
+    _save(path, data)
+    with pytest.raises(ConfigError, match="unsupported output type"):
+        server.create_app(str(path))
