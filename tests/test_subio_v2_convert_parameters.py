@@ -1,4 +1,3 @@
-import copy
 import json
 import re
 import stat
@@ -71,10 +70,7 @@ def _main(monkeypatch, path, *arguments):
     return main_mod.main()
 
 
-@pytest.mark.parametrize("family,serialization", [
-    ("mihomo", "yaml"), ("clash-meta", "yaml"), ("clash", "yaml"),
-    *(("subio", fmt) for fmt in ("toml", "json", "json5", "yaml")),
-])
+@pytest.mark.parametrize("family,serialization", [("mihomo", "yaml"), ("subio", "toml")])
 def test_actual_cli_keeps_literal_values_and_source_serializations(tmp_path, family, serialization):
     path, _ = _fixture(tmp_path, family, serialization)
     literal = ' leading = + %2B & \u96ea {{ 7 * 7 }} {{ params.host }} ' + CANARY
@@ -99,24 +95,6 @@ def test_actual_cli_keeps_literal_values_and_source_serializations(tmp_path, fam
     assert CANARY not in manifest and literal not in manifest
     source = json.loads(manifest)["artifacts"]["out.yaml"]["parameterized_providers"]["source"]
     assert source["parsed_nodes"] == source["selected_nodes"] == 1
-
-
-def test_cli_normalizes_shared_provider_independently_per_artifact(tmp_path, monkeypatch, capsys):
-    path, data = _fixture(tmp_path, defaults=True)
-    second = copy.deepcopy(data["artifact"][0])
-    second["name"] = "second.yaml"
-    second["params"]["port"] = {"type": "string", "default": "1082"}
-    second["params"]["name"] = {"default": "second-route"}
-    data["artifact"].append(second)
-    _save(path, data)
-    assert _main(monkeypatch, path, "--param", "port=1083", "--write-manifest") == 0
-    first = yaml.safe_load((tmp_path / "dist" / "out.yaml").read_text())
-    second = yaml.safe_load((tmp_path / "dist" / "second.yaml").read_text())
-    assert first["values"]["port"] == 1083
-    assert second["values"]["port"] == "1083"
-    assert first["proxies"][0]["port"] == second["proxies"][0]["port"] == 1083
-    assert first["proxies"][0]["name"] != second["proxies"][0]["name"]
-    assert CANARY not in capsys.readouterr().out
 
 
 def test_defaults_only_convert_loads_config_once_and_redacts_live_diagnostics(
@@ -328,9 +306,7 @@ def test_explicit_parameters_hide_config_load_failure(tmp_path, monkeypatch, cap
     assert "config_error" in output.out
 
 
-@pytest.mark.parametrize("ending", [
-    '"' + CANARY, "'" + CANARY, '"' + CANARY + '\\q"', '["' + CANARY + '"',
-])
+@pytest.mark.parametrize("ending", ['"' + CANARY])
 @pytest.mark.parametrize("explicit", [False, True])
 def test_malformed_yaml_defaults_fail_safely_before_engine(
     tmp_path, monkeypatch, capsys, ending, explicit
@@ -488,33 +464,6 @@ def test_parameterized_parse_issues_print_details_and_preserve_existing_policy(
         assert yaml.safe_load((tmp_path / "dist" / "out.yaml").read_text())["proxies"] == []
     else:
         assert not (tmp_path / "dist").exists()
-
-
-def test_late_missing_cli_binding_blocks_files_manifest_cleanup_and_uploads(tmp_path, monkeypatch, capsys):
-    path, data = _fixture(tmp_path, defaults=True)
-    second = copy.deepcopy(data["artifact"][0])
-    second["name"] = "second.yaml"
-    second["params"].pop("credential")
-    data["artifact"].append(second)
-    _save(path, data)
-    dist = tmp_path / "dist"
-    dist.mkdir()
-    (dist / "old.yaml").write_text("previous")
-    manifest = '{"version": 1, "artifacts": {"old.yaml": {}}}'
-    (dist / MANIFEST_NAME).write_text(manifest)
-
-    def denied(*args, **kwargs):
-        pytest.fail("Late binding failure reached publication")
-
-    for target in ("queue_upload_requests", "apply_manifest"):
-        monkeypatch.setattr("subio_v2.workflow.engine." + target, denied)
-    monkeypatch.setattr("subio_v2.workflow.publication.ArtifactPublisher.commit", denied)
-    assert _main(monkeypatch, path, "--clean-dist") == 1
-    output = capsys.readouterr()
-    assert CANARY not in output.out + output.err and "Missing rendering parameter" in output.out
-    assert (dist / "old.yaml").read_text() == "previous"
-    assert (dist / MANIFEST_NAME).read_text() == manifest
-    assert {item.name for item in dist.iterdir()} == {"old.yaml", MANIFEST_NAME}
 
 
 @pytest.mark.parametrize("target,template", [

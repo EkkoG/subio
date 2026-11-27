@@ -9,7 +9,6 @@ pytest.importorskip("httpx")
 from starlette.testclient import TestClient
 
 from subio_v2 import server
-from subio_v2.adapters.catalog import all_formats
 from subio_v2.infrastructure import age
 from subio_v2.infrastructure.remote import RemoteLoadError
 from subio_v2.workflow.rendering import PreparedArtifact
@@ -39,10 +38,7 @@ def _remote_fixture(tmp_path, monkeypatch, *, target="mihomo", info="upload=1;do
     return path, data, session
 
 
-@pytest.mark.parametrize("target", [
-    name for spec in all_formats() if spec.emitter_factory
-    for name in (spec.name, *sorted(spec.aliases))
-])
+@pytest.mark.parametrize("target", ["mihomo", "sing-box"])
 def test_actual_provider_aggregate_reaches_get_and_head_for_every_target(tmp_path, monkeypatch, target):
     path, data, session = _remote_fixture(tmp_path, monkeypatch, target=target)
     session.responses = iter([

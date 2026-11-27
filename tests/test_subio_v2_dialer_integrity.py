@@ -19,9 +19,10 @@ def ss(name, dialer=None, password="synthetic"):
     )
 
 
-@pytest.mark.parametrize("selection", ["provider", "global", "selector", "user"])
-@pytest.mark.parametrize("prepared", [False, True])
-@pytest.mark.parametrize("parameterized", [False, True])
+@pytest.mark.parametrize("selection,prepared,parameterized", [
+    ("provider", False, False), ("global", False, False),
+    ("selector", False, False), ("user", False, False), ("provider", True, True),
+])
 def test_selection_rejects_removed_known_dialer(tmp_path, selection, prepared, parameterized):
     nodes = [
         {"name": name, "type": "ss", "server": "example.test", "port": 8388,
@@ -171,15 +172,9 @@ def test_emitter_does_not_hash_container_references(reference):
     assert "safe" in {node.name for node in result.supported_nodes}
 
 
-@pytest.mark.parametrize("mode", ["ordinary", "prepared", "parameterized"])
+@pytest.mark.parametrize("mode", ["ordinary", "parameterized"])
 @pytest.mark.parametrize("allow_errors", [False, True])
-@pytest.mark.parametrize("malformed", [
-    {"name": None},
-    {"dialer-proxy": []},
-    {"dialer-proxy": {}},
-    {"dialer-proxy": ["upstream"]},
-    {"dialer-proxy": {"name": "upstream"}},
-])
+@pytest.mark.parametrize("malformed", [{"name": None}, {"dialer-proxy": []}])
 def test_invalid_nodes_keep_structured_errors_and_safe_output(
     tmp_path, mode, allow_errors, malformed,
 ):

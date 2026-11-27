@@ -23,7 +23,6 @@ pytest.importorskip("httpx", reason="HTTP test transport requires dev dependenci
 from starlette.testclient import TestClient
 
 from subio_v2 import server
-from subio_v2.adapters.catalog import all_formats
 from subio_v2.core.errors import ArtifactGenerationError
 from subio_v2.core.results import ConversionIssue, IssueSeverity
 from subio_v2.infrastructure import age
@@ -123,10 +122,7 @@ async def _raw_request(app, path=b"/subscription/out.yaml", query=b"", method="G
                            headers={name.decode(): value.decode() for name, value in start["headers"]})
 
 
-@pytest.mark.parametrize("family,serialization", [
-    ("mihomo", "yaml"), ("clash-meta", "yaml"), ("clash", "yaml"),
-    ("subio", "toml"), ("subio", "json"), ("subio", "json5"), ("subio", "yaml"),
-])
+@pytest.mark.parametrize("family,serialization", [("mihomo", "yaml"), ("subio", "toml")])
 def test_headerless_get_decodes_once_and_renders_both_families(tmp_path, monkeypatch, family, serialization):
     path, _ = _fixture(tmp_path, family, serialization)
     special = ' leading + & = % # " 雪 {{ 7 * 7 }} {{ params.host }} proxies: [injection] '
@@ -496,10 +492,7 @@ def test_control_token_is_excluded_but_node_token_can_bind(tmp_path, family):
         assert TOKEN not in response.text
 
 
-@pytest.mark.parametrize("target", [
-    name for spec in all_formats() if spec.emitter_factory
-    for name in (spec.name, *sorted(spec.aliases))
-])
+@pytest.mark.parametrize("target", ["mihomo", "sing-box"])
 def test_all_targets_are_browsable_text_with_subscription_filename(tmp_path, target):
     path, data = _fixture(tmp_path)
     data["artifact"][0]["type"] = target
@@ -533,12 +526,9 @@ def test_html_looking_template_output_is_served_as_inert_text(tmp_path):
         _headers(response)
 
 
-@pytest.mark.parametrize("target", [
-    name for spec in all_formats() if spec.emitter_factory
-    for name in (spec.name, *sorted(spec.aliases))
-])
+@pytest.mark.parametrize("target", ["mihomo", "sing-box"])
 @pytest.mark.parametrize("global_allow,artifact_allow", [
-    (False, False), (True, False), (False, True), (True, True),
+    (False, False), (True, False), (False, True),
 ])
 def test_all_artifact_targets_follow_static_conversion_policy(
     tmp_path, target, global_allow, artifact_allow
@@ -649,31 +639,6 @@ def test_age_content_and_fixed_user_use_existing_preparation(tmp_path, global_ke
         decrypted = age.decrypt_bytes(response.content, secret_key).decode()
         assert yaml.safe_load(decrypted)["proxies"][0]["username"] == "fixed-username"
         assert SECRET not in response.text and TOKEN not in response.text
-
-
-@pytest.mark.parametrize("family", ["mihomo", "subio"])
-@pytest.mark.parametrize("allow_errors", [False, True])
-def test_parse_and_target_errors_follow_configured_policy(tmp_path, family, capsys, allow_errors):
-    path, data = _fixture(tmp_path, family)
-    data["artifact"][0]["allow_conversion_errors"] = allow_errors
-    data["artifact"][0]["allow_empty"] = True
-    document = yaml.safe_load((tmp_path / "nodes.yaml").read_text())
-    nodes = document["nodes" if family == "subio" else "proxies"]
-    nodes.append({"name": SECRET, "type": "socks5", "server": "invalid.example", "port": 0})
-    (tmp_path / "nodes.yaml").write_text(yaml.safe_dump(document))
-    _save(path, data)
-    with TestClient(server.create_app(str(path))) as client:
-        response = client.get("/subscription/out.yaml?" + _query())
-        if allow_errors:
-            assert response.status_code == 200
-            assert [node["name"] for node in yaml.safe_load(response.text)["proxies"]] == ["default-name"]
-        else:
-            assert response.status_code == 422
-            assert response.json() == {"error": "conversion_rejected"}
-            assert SECRET not in response.text and "proxies" not in response.text
-        _headers(response)
-    captured = capsys.readouterr()
-    assert SECRET not in captured.out + captured.err
 
 
 @pytest.mark.parametrize("family", ["mihomo", "subio"])

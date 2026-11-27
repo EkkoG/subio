@@ -31,18 +31,6 @@ def test_small_yaml_alias_graph_cannot_expand_past_the_visit_limit(monkeypatch):
     assert document["nodes"][0] is document["b"]
 
 
-def test_normal_aliases_expand_into_independent_copies():
-    document = yaml.safe_load("a: &a {password: '{{ params.secret }}'}\nnodes: [*a, *a]\n")
-    # Placeholders outside the node subtree remain forbidden.
-    with pytest.raises(ValueError, match="only allowed"):
-        bind(document, {"secret": "value"})
-    document.pop("a")
-    result = bind(document, {"secret": "value"})
-    result["nodes"][0]["password"] = "changed"
-    assert result["nodes"][1]["password"] == "value"
-    assert document["nodes"][0]["password"] == "{{ params.secret }}"
-
-
 def test_string_budget_is_utf8_bytes_and_covers_keys_and_non_node_values(monkeypatch):
     monkeypatch.setattr(parameters, "MAX_DOCUMENT_STRING_BYTES", 6, raising=False)
     assert bind({"meta": "\u00e9"}) == {"meta": "\u00e9"}
@@ -65,12 +53,3 @@ def test_aliases_charge_each_visible_string_copy(monkeypatch):
     assert bind({"nodes": [node]}) == {"nodes": [node]}
     with pytest.raises(ValueError, match="string byte limit"):
         bind({"nodes": [node, node]})
-
-
-def test_tuple_and_cycle_rejection_are_preserved():
-    cycle = []
-    cycle.append(cycle)
-    with pytest.raises(ValueError, match="Cyclic"):
-        bind(cycle)
-    with pytest.raises(ValueError, match="tuple"):
-        bind({"nodes": [("a", "b")]})

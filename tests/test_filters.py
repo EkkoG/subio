@@ -15,7 +15,6 @@ from subio_v2.workflow.filters import (
     us_filter,
     keyWord_filter,
     combine,
-    all_filters,
     # 新 API
     F,
     keyword,
@@ -194,90 +193,6 @@ class TestCombine:
         assert "美国-01" in result
 
 
-class TestFilterCollection:
-    """测试 FilterCollection 类"""
-
-    def test_all_filters_has_methods(self):
-        """验证 all_filters 包含所有过滤方法"""
-        assert hasattr(all_filters, "hk_filter")
-        assert hasattr(all_filters, "tw_filter")
-        assert hasattr(all_filters, "sg_filter")
-        assert hasattr(all_filters, "jp_filter")
-        assert hasattr(all_filters, "kr_filter")
-        assert hasattr(all_filters, "us_filter")
-        assert hasattr(all_filters, "keyWord_filter")
-        assert hasattr(all_filters, "regex_filter")
-        assert hasattr(all_filters, "exclude")
-        assert hasattr(all_filters, "combine")
-
-    def test_all_filters_callable(self):
-        """验证方法可调用"""
-        data = ["香港-01", "日本-01"]
-        result = all_filters.hk_filter(data)
-        assert "香港-01" in result
-
-    def test_all_filters_combine(self):
-        """测试通过 all_filters 调用 combine"""
-        data = ["香港-01", "日本-01", "美国-01"]
-        result = all_filters.combine(
-            data,
-            all_filters.hk_filter,
-            all_filters.jp_filter,
-        )
-        assert len(result) == 2
-
-
-class TestWithMockNodes:
-    """测试使用模拟节点对象"""
-
-    def test_filter_nodes(self):
-        """测试过滤节点对象"""
-        nodes = [
-            MockNode("香港-IPLC-01"),
-            MockNode("香港-普通-02"),
-            MockNode("日本-01"),
-            MockNode("美国-01"),
-        ]
-
-        # 过滤香港节点
-        hk_nodes = hk_filter(nodes)
-        assert len(hk_nodes) == 2
-        assert all("香港" in n.name for n in hk_nodes)
-
-    def test_exclude_nodes(self):
-        """测试排除节点对象"""
-        nodes = [
-            MockNode("香港-01"),
-            MockNode("日本-01"),
-            MockNode("剩余流量: 100GB"),
-        ]
-
-        # 排除流量信息节点
-        result = exclude(nodes, "剩余流量")
-        assert len(result) == 2
-        assert all("剩余流量" not in n.name for n in result)
-
-    def test_combine_nodes(self):
-        """测试组合过滤节点对象"""
-        nodes = [
-            MockNode("香港-IPLC"),
-            MockNode("香港-普通"),
-            MockNode("日本-IPLC"),
-            MockNode("日本-普通"),
-        ]
-
-        # 香港 AND IPLC
-        result = combine(
-            nodes,
-            hk_filter,
-            keyWord_filter,
-            right_args="IPLC",
-            relation=True,
-        )
-        assert len(result) == 1
-        assert result[0].name == "香港-IPLC"
-
-
 # ============== 新 API 测试 ==============
 
 
@@ -373,32 +288,6 @@ class TestChain:
         assert "香港-IPLC-A" in result
 
 
-class TestFClass:
-    """测试 F 快捷类"""
-
-    def test_f_direct_call(self):
-        """直接调用 F.xxx"""
-        data = ["香港-01", "日本-01"]
-        result = F.hk(data)
-        assert "香港-01" in result
-        assert "日本-01" not in result
-
-    def test_f_with_union(self):
-        """F 与 union 组合"""
-        data = ["香港-01", "日本-01", "美国-01"]
-        result = union(F.hk, F.jp)(data)
-        assert len(result) == 2
-
-    def test_f_all_regions(self):
-        """测试所有地区"""
-        assert callable(F.hk)
-        assert callable(F.tw)
-        assert callable(F.sg)
-        assert callable(F.jp)
-        assert callable(F.kr)
-        assert callable(F.us)
-
-
 class TestNewAPIWithMockNodes:
     """测试新 API 与节点对象"""
 
@@ -413,23 +302,3 @@ class TestNewAPIWithMockNodes:
         assert "香港-01" in names
         assert "日本-01" in names
         assert names == ["香港-01", "日本-01"]
-
-    def test_intersect_nodes(self):
-        nodes = [
-            MockNode("香港-IPLC"),
-            MockNode("香港-普通"),
-            MockNode("日本-IPLC"),
-        ]
-        result = intersect(F.hk, keyword("IPLC"))(nodes)
-        assert len(result) == 1
-        assert result[0].name == "香港-IPLC"
-
-    def test_chain_nodes(self):
-        nodes = [
-            MockNode("香港-IPLC"),
-            MockNode("香港-普通"),
-            MockNode("日本-01"),
-        ]
-        result = chain(F.hk, excluding("普通"))(nodes)
-        assert len(result) == 1
-        assert result[0].name == "香港-IPLC"

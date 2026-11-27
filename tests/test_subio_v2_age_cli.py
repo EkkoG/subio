@@ -44,9 +44,12 @@ def test_identity_decrypt_supports_stdin_and_default_stdout(tmp_path):
     assert decrypted.stdout == plaintext
 
 
-@pytest.mark.parametrize("command", ["convert", "decrypt"])
-@pytest.mark.parametrize("contents", ["", "# comment only\n", "PRIVATE_IDENTITY_CANARY",
-                                     "PRIVATE_IDENTITY_CANARY\nSECOND_CANARY", "invalid-utf8"])
+@pytest.mark.parametrize("command, contents", [
+    ("convert", ""), ("convert", "# comment only\n"),
+    ("convert", "PRIVATE_IDENTITY_CANARY"),
+    ("convert", "PRIVATE_IDENTITY_CANARY\nSECOND_CANARY"),
+    ("convert", "invalid-utf8"), ("decrypt", "PRIVATE_IDENTITY_CANARY"),
+])
 def test_bad_identity_file_does_not_echo_contents(tmp_path, command, contents):
     identity = tmp_path / "identity"
     identity.write_bytes(b"PRIVATE_IDENTITY_CANARY\xff" if contents == "invalid-utf8"

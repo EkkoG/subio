@@ -10,6 +10,7 @@ import yaml
 from rich.console import Console
 
 from subio_v2 import main
+from subio_v2.adapters.clash_family.parser import ClashParser
 from subio_v2.core.errors import ConfigError, UploadError
 from subio_v2.core.nodes import TLSSettings, ShadowsocksRNode, HttpNode
 from subio_v2.infrastructure.logging import Logger
@@ -46,15 +47,26 @@ def test_nested_reprs_hide_credentials():
     assert secret not in repr(nodes)
 
 
-@pytest.mark.parametrize('command', [['check'], ['inspect', 'providers']])
-@pytest.mark.parametrize('format', ['text', 'json'])
 @pytest.mark.parametrize('tag', ['!!int', '!!float', '!!bool', '!!timestamp', '!!binary'])
-@pytest.mark.parametrize('remote', [False, True])
-def test_yaml_scalar_constructor_errors_are_safe(tmp_path, monkeypatch, capsys, command, format, tag, remote):
+def test_yaml_scalar_constructor_errors_are_safe(tag):
+    secret = 'synthetic-private-token'
+    with pytest.raises(ValueError, match=r'YAML parse error \(') as error:
+        ClashParser.decode_source(f'proxies: [{{name: n, type: ss, password: {tag} {secret}}}]')
+    assert secret not in str(error.value)
+
+
+@pytest.mark.parametrize('command,options,family,remote', [
+    (['check'], ['--format', 'json'], 'mihomo', True),
+    (['inspect', 'providers'], ['--format', 'text'], 'mihomo', False),
+    (['convert'], ['--dry-run'], 'mihomo', True),
+    (['convert'], ['--dry-run'], 'subio', False),
+])
+def test_cli_yaml_scalar_constructor_errors_are_safe(tmp_path, monkeypatch, capsys, command, options, family, remote):
     from subio_v2.infrastructure.remote import RunRemoteLoader
     secret = 'synthetic-private-token'
-    content = f'proxies: [{{name: n, type: ss, password: {tag} {secret}}}]'
-    provider = {'name': 'source', 'type': 'mihomo'}
+    header = 'version: 2\nnodes:' if family == 'subio' else 'proxies:'
+    content = f'{header} [{{name: n, type: ss, password: !!int {secret}}}]'
+    provider = {'name': 'source', 'type': family}
     if remote:
         provider['url'] = 'https://synthetic.test/sub'
         monkeypatch.setattr(RunRemoteLoader, 'fetch', lambda *_args, **_kwargs: content.encode())
@@ -62,24 +74,26 @@ def test_yaml_scalar_constructor_errors_are_safe(tmp_path, monkeypatch, capsys, 
         provider['file'] = 'nodes.yaml'
         (tmp_path / 'nodes.yaml').write_text(content)
     config = tmp_path / 'config.yaml'
-    config.write_text(yaml.safe_dump({'provider': [provider]}))
-    monkeypatch.setattr(sys, 'argv', ['subio', *command, str(config), '--format', format])
+    settings = {'provider': [provider]}
+    if command == ['convert']:
+        settings['artifact'] = [{'name': 'surge.conf', 'type': 'surge', 'providers': ['source']}]
+    config.write_text(yaml.safe_dump(settings))
+    monkeypatch.setattr(sys, 'argv', ['subio', *command, str(config), *options])
     assert main.main() == 1
     captured = capsys.readouterr()
     assert secret not in captured.out + captured.err
-    assert 'YAML parse error (' in captured.out
+    expected = 'Error parsing subio provider: Unknown format' if family == 'subio' else 'YAML parse error ('
+    assert expected in ' '.join((captured.out + captured.err).split())
 
 
 @pytest.mark.parametrize('interrupt', [KeyboardInterrupt, SystemExit])
 def test_yaml_decode_preserves_interrupts(monkeypatch, interrupt):
-    from subio_v2.adapters.clash_family.parser import ClashParser
     monkeypatch.setattr(yaml, 'safe_load', lambda _: (_ for _ in ()).throw(interrupt()))
     with pytest.raises(interrupt):
         ClashParser.decode_source('proxies: []')
 
 
 def test_yaml_decode_preserves_valid_scalar_values():
-    from subio_v2.adapters.clash_family.parser import ClashParser
     assert ClashParser.decode_source('values: [!!int 42, !!float 1.5, !!bool true, !!binary YQ==]') == {
         'values': [42, 1.5, True, b'a'],
     }

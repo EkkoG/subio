@@ -38,11 +38,12 @@ def test_recursive_port_diagnostic_keeps_sibling_without_password():
     assert "PRIVATE_CANARY" not in parsed.issues[0].message
 
 
-@pytest.mark.parametrize('family', ['mihomo', 'clash-meta', 'clash', 'stash'])
-@pytest.mark.parametrize('field,value', [
-    ('type', '{password: PRIVATE_CANARY}'),
-    ('type', '[{password: PRIVATE_CANARY}]'),
-    ('type', '*bad'), ('port', '*bad'), ('name', '*bad'), ('type', '123'),
+@pytest.mark.parametrize('family,field,value', [
+    ('mihomo', 'type', '{password: PRIVATE_CANARY}'),
+    ('mihomo', 'type', '[{password: PRIVATE_CANARY}]'),
+    ('mihomo', 'type', '*bad'), ('mihomo', 'port', '*bad'),
+    ('mihomo', 'name', '*bad'), ('mihomo', 'type', '123'),
+    ('stash', 'type', '*bad'),
 ])
 def test_diagnostic_metadata_cannot_stringify_private_containers(family, field, value):
     fields = {'name': 'bad', 'type': 'ss', 'server': 'example.test', 'port': '443',

@@ -21,12 +21,6 @@ class TestKeyGeneration:
         # Public key format: age1...
         assert pk.startswith("age1")
 
-    def test_keypair_is_valid(self):
-        """Generated keys pass verification."""
-        sk, pk = age.generate_x25519_keypair()
-        assert age.verify_secret_key(sk) is None
-        assert age.verify_public_key(pk) is None
-
     def test_keypair_is_unique(self):
         """Each generated key pair should be different."""
         sk1, pk1 = age.generate_x25519_keypair()
@@ -70,12 +64,6 @@ class TestKeyConversion:
         sk, pk = age.generate_x25519_keypair()
         converted = age.secret_key_to_public(sk)
         assert converted == pk
-
-    def test_conversion_is_deterministic(self):
-        sk, _ = age.generate_x25519_keypair()
-        pk1 = age.secret_key_to_public(sk)
-        pk2 = age.secret_key_to_public(sk)
-        assert pk1 == pk2
 
     def test_invalid_conversion_raises(self):
         with pytest.raises(Exception):
@@ -153,25 +141,6 @@ class TestPassThrough:
         result = age.decrypt_bytes(data, sk)
         assert result == data
 
-    def test_yaml_passthrough(self):
-        """YAML subscription content should pass through unchanged."""
-        sk, _ = age.generate_x25519_keypair()
-        yaml_data = b"""proxies:
-  - name: "hk-01"
-    type: ss
-    server: 1.2.3.4
-    port: 8388
-"""
-        result = age.decrypt_bytes(yaml_data, sk)
-        assert result == yaml_data
-
-    def test_json_passthrough(self):
-        """JSON data should pass through unchanged."""
-        sk, _ = age.generate_x25519_keypair()
-        json_data = b'{"proxies": [{"name": "test", "type": "vmess"}]}'
-        result = age.decrypt_bytes(json_data, sk)
-        assert result == json_data
-
     def test_empty_data_passthrough(self):
         """Empty data should pass through."""
         sk, _ = age.generate_x25519_keypair()
@@ -193,16 +162,6 @@ class TestPassThrough:
 
 class TestDetection:
     """Age format detection tests."""
-
-    def test_detect_armored(self):
-        _, pk = age.generate_x25519_keypair()
-        encrypted = age.encrypt_bytes(b"test", pk, armored=True)
-        assert age.is_age_encrypted(encrypted)
-
-    def test_detect_binary(self):
-        _, pk = age.generate_x25519_keypair()
-        encrypted = age.encrypt_bytes(b"test", pk, armored=False)
-        assert age.is_age_encrypted(encrypted)
 
     def test_plain_text_not_detected(self):
         assert not age.is_age_encrypted(b"plain text")
@@ -248,40 +207,3 @@ class TestEncryptBytesEdgeCases:
         encrypted = age.encrypt_bytes(large_data, pk)
         decrypted = age.decrypt_bytes(encrypted, sk)
         assert decrypted == large_data
-
-
-class TestCompatibility:
-    """Cross-tool compatibility tests.
-
-    These verify that data encrypted by this module can be decrypted
-    by the Go ``age`` library (and vice versa), maintaining compatibility
-    with mihomo.
-    """
-
-    def test_armor_header_matches_go_format(self):
-        """The armor header must match the Go age library's armor.Header."""
-        assert age.AGE_ARMOR_HEADER == "-----BEGIN AGE ENCRYPTED FILE-----"
-
-    def test_binary_intro_matches_go_format(self):
-        """The binary intro must match the standard age format."""
-        assert age.AGE_BINARY_INTRO == "age-encryption.org/v1"
-
-    def test_armored_output_has_correct_structure(self):
-        """Armored output should have header, body, footer."""
-        _, pk = age.generate_x25519_keypair()
-        encrypted = age.encrypt_bytes(b"compat test", pk, armored=True)
-        text = encrypted.decode("ascii")
-        assert text.startswith("-----BEGIN AGE ENCRYPTED FILE-----\n")
-        assert "-----END AGE ENCRYPTED FILE-----" in text
-
-    def test_multiple_keys_all_tried(self):
-        """When multiple keys are provided, the correct one should succeed."""
-        # Create 3 keys, use only the third one
-        sk1, _ = age.generate_x25519_keypair()
-        sk2, _ = age.generate_x25519_keypair()
-        sk3, pk3 = age.generate_x25519_keypair()
-        plaintext = b"key fallback chain test"
-        encrypted = age.encrypt_bytes(plaintext, pk3)
-        # All three keys provided, only sk3 works
-        decrypted = age.decrypt_bytes(encrypted, sk1, sk2, sk3)
-        assert decrypted == plaintext

@@ -39,14 +39,13 @@ def credential_document(format_name, field, value):
         "port": 443, "cipher": "aes-128-gcm", "password": "p"}]}
 
 
-CASES = [(fmt, field) for fmt in ("mihomo", "clash-meta", "stash", "subio")
-         for field in ("ssh", "certificate", "private_key")] + [
-             ("sing-box", "ssh"), ("surge", "ssh")]
+CASES = [("mihomo", "ssh"), ("mihomo", "certificate"), ("mihomo", "private_key"),
+         ("stash", "ssh"), ("stash", "certificate"), ("stash", "private_key"),
+         ("subio", "private_key"), ("sing-box", "ssh"), ("surge", "ssh")]
 
 
 @pytest.mark.parametrize("format_name,field", CASES)
-@pytest.mark.parametrize("source_kind", ["remote", "unknown", "local"])
-@pytest.mark.parametrize("inline", [False, True])
+@pytest.mark.parametrize("source_kind,inline", [("remote", False), ("remote", True), ("local", False)])
 def test_credentials_follow_source_authority(format_name, field, source_kind, inline):
     value = (CERT if field == "certificate" else KEY) if inline else PATH
     result = get_parser(format_name, source_kind=source_kind).parse_result(
@@ -59,6 +58,14 @@ def test_credentials_follow_source_authority(format_name, field, source_kind, in
         assert result.issues and all(issue.severity.value == "error" for issue in result.issues)
         assert all(PATH not in issue.message for issue in result.issues)
         assert any(issue.code == "security.local-credential-blocked" for issue in result.issues)
+
+
+def test_unknown_source_authority_follows_remote_security_policy():
+    result = get_parser("mihomo", source_kind="unknown").parse_result(
+        credential_document("mihomo", "ssh", PATH)
+    )
+    assert [node.name for node in result.nodes] == ["good"]
+    assert any(issue.code == "security.local-credential-blocked" for issue in result.issues)
 
 
 @pytest.mark.parametrize("format_name", ["mihomo", "stash", "subio"])

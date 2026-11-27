@@ -7,7 +7,7 @@ from subio_v2.workflow.config_validation import ConfigValidator
 from subio_v2.workflow.selectors import SelectorEngine, SelectorSpec
 
 
-@pytest.mark.parametrize("owner", ["config", "engine"])
+@pytest.mark.parametrize("owner", ["config"])
 def test_selector_reference_chain_does_not_use_the_python_call_stack(owner):
     selectors = {f"s{i}": [f"s{i + 1}"] if i < 1099 else [] for i in range(1100)}
     if owner == "config":

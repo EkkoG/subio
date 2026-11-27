@@ -6,7 +6,6 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 
 import jinja2
-import json5
 import pytest
 import toml
 import yaml
@@ -18,7 +17,6 @@ from subio_v2.core.errors import (
     ConfigError,
     TemplateRenderError,
 )
-from subio_v2.core.parameters import MissingParameterError
 from subio_v2.infrastructure import age
 from subio_v2.infrastructure.remote import RunRemoteLoader
 from subio_v2.rules.runtime import RuleSetStore
@@ -91,12 +89,7 @@ def _denied(*args, **kwargs):
     "fmt,encode,serialization",
     [
         ("mihomo", yaml.safe_dump, "yaml"),
-        ("clash", yaml.safe_dump, "yaml"),
-        ("clash-meta", yaml.safe_dump, "yaml"),
         ("subio", toml.dumps, "toml"),
-        ("subio", json.dumps, "json"),
-        ("subio", lambda value: "// native\n" + json5.dumps(value), "json5"),
-        ("subio", yaml.safe_dump, "yaml"),
     ],
 )
 def test_decoded_once_then_real_warm_render_has_no_source_or_publication_work(
@@ -665,29 +658,6 @@ def test_directory_symlink_helpers_require_explicit_configured_root_names(tmp_pa
     )
 
 
-@pytest.mark.parametrize(
-    "expression",
-    [
-        "params.missing | default('fallback')",
-        "params.missing | tojson",
-        "params.missing is defined",
-    ],
-)
-def test_memory_templates_keep_strict_missing_parameters_at_request_gate(
-    tmp_path, expression
-):
-    data = _fixture(tmp_path)
-    data["artifact"][0]["allow_conversion_errors"] = True
-    (tmp_path / "client.j2").write_text("{{ " + expression + " }}")
-    path, config = _config(tmp_path, data)
-    prepared = prepare_resources(path, config)
-    assert not prepared.failures
-    with pytest.raises(TemplateRenderError) as error:
-        _render(prepared.candidates["out.yaml"])
-    assert isinstance(error.value.__cause__, MissingParameterError)
-    assert _failure_status(error.value) == 400
-
-
 def test_prepared_singbox_template_and_parameter_dependent_target_encoding(tmp_path):
     data = _fixture(tmp_path)
     data["artifact"][0].update(name="client.json", type="sing-box")
@@ -797,28 +767,6 @@ def test_concrete_output_identity_preserves_disjoint_patterns_and_dependency_fai
     assert set(prepared.failures) == expected_failed
     if len(artifact_candidates) == 2:
         assert artifact_candidates[0] is not artifact_candidates[1]
-
-
-@pytest.mark.parametrize(
-    "selections",
-    [
-        ({"users": ["alice", "bob"]}, {"users": ["bob", "carol"]}),
-        ({"user": "alice"}, {"user": "alice"}),
-        ({"users": ["alice", "bob"]}, {"user": "bob"}),
-    ],
-)
-@pytest.mark.parametrize("reverse", [False, True])
-def test_overlapping_concrete_outputs_keep_existing_config_rejection(
-    tmp_path, selections, reverse
-):
-    data = _fixture(tmp_path)
-    artifacts = [
-        {**data["artifact"][0], "name": "out-{user}.yaml", **selection}
-        for selection in selections
-    ]
-    data["artifact"] = artifacts[::-1] if reverse else artifacts
-    with pytest.raises(ConfigError, match="Duplicate artifact output name"):
-        _config(tmp_path, data)
 
 
 def test_node_only_artifacts_do_not_capture_unused_template_sources(

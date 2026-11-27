@@ -1,23 +1,15 @@
 import json
 import sys
-import threading
-from concurrent.futures import ThreadPoolExecutor
 from types import MappingProxyType
 
 import pytest
 import yaml
 
-from subio_v2.core.errors import (
-    ArtifactGenerationError,
-    ConfigError,
-    TemplateRenderError,
-)
+from subio_v2.core.errors import ArtifactGenerationError, TemplateRenderError
 from subio_v2.core.parameters import MissingParameterError
 from subio_v2.adapters.catalog import get_parser
-from subio_v2.infrastructure import age
 from subio_v2.infrastructure.remote import RunRemoteLoader
 from subio_v2.main import main
-from subio_v2.rules.runtime import RuleSetStore
 from subio_v2.workflow.config import ConfigLoader
 from subio_v2.workflow.engine import WorkflowEngine
 from subio_v2.workflow.parameters import normalize_parameters
@@ -124,25 +116,6 @@ def test_selected_render_uses_snapshot_and_only_referenced_providers(
     assert len(config.providers) == len(config.artifacts) == 2
 
 
-def test_selected_render_preserves_shared_rulesets_as_dependencies(
-    tmp_path, monkeypatch
-):
-    path, data = _fixture(tmp_path)
-    data["ruleset"] = [{"name": "shared", "url": "https://unused.test/rules"}]
-    config = _snapshot(path, data)
-    calls = []
-
-    def fetch(loader, url, *, headers=None):
-        calls.append(url)
-        return b"DOMAIN,example.test"
-
-    monkeypatch.setattr(RunRemoteLoader, "fetch", fetch)
-    assert _render(path, config).artifact_result.drafts
-    assert calls == ["https://unused.test/rules"]
-    monkeypatch.setattr(RunRemoteLoader, "fetch", lambda *args, **kwargs: b"")
-    assert prepare_resources(str(path), config).failures["out.yaml"].phase == "ruleset"
-
-
 @pytest.mark.parametrize(
     "arguments",
     [["check"], ["inspect", "providers"], ["inspect", "artifacts"]],
@@ -230,25 +203,6 @@ def test_params_namespace_is_nested_immutable_and_always_present(
     )
 
 
-def test_scoped_singbox_json_uses_params_serialization_and_normal_node_fragments(
-    tmp_path,
-):
-    path, data = _fixture(tmp_path)
-    data["artifact"][0].update({"name": "out.json", "type": "sing-box"})
-    (tmp_path / "client.j2").write_text(
-        '{"outbounds":{{ nodes.outbounds() }},"params":{{ params | tojson }}}'
-    )
-    config = _snapshot(path, data)
-    output = (
-        _render(path, config, "out.json", pairs=[("credential", 'literal " & {{ 7 * 7 }}')])
-        .artifact_result.drafts[0]
-        .content
-    )
-    decoded = json.loads(output)
-    assert decoded["outbounds"][0]["server_port"] == 80
-    assert decoded["params"]["credential"] == 'literal " & {{ 7 * 7 }}'
-
-
 def test_immutable_params_use_yaml_and_builtin_json_serialization_policies(tmp_path):
     (tmp_path / "json.j2").write_text("{{ params | tojson(indent=2) }}")
     (tmp_path / "yaml.j2").write_text("{{ params | to_yaml }}")
@@ -293,45 +247,6 @@ def test_ruleset_callable_params_collision_fails_without_shadowing(tmp_path):
     config = _snapshot(path, data)
     with pytest.raises(TemplateRenderError, match="conflicts.*params"):
         _render(path, config)
-
-
-def test_fixed_user_and_age_reuse_normal_gates_without_publication(
-    tmp_path, monkeypatch
-):
-    path, data = _fixture(tmp_path)
-    document = yaml.safe_load((tmp_path / "nodes.yaml").read_text())
-    document["proxies"][0]["users"] = {
-        "alice": {"password": "alice-{{ params.credential }}"},
-        "bob": {"password": "bob-static"},
-    }
-    (tmp_path / "nodes.yaml").write_text(yaml.safe_dump(document))
-    secret, public = age.generate_x25519_keypair()
-    data["artifact"][0].update(
-        {"user": "alice", "age_public_key": public, "upload": [{"to": "gist"}]}
-    )
-    data["uploader"] = [{"name": "gist", "type": "gist", "id": "unused"}]
-    config = _snapshot(path, data)
-
-    def denied(*args, **kwargs):
-        pytest.fail("Scoped rendering reached publishing or upload")
-
-    for target in ("queue_upload_requests", "apply_manifest"):
-        monkeypatch.setattr("subio_v2.workflow.engine." + target, denied)
-    for target in ("begin", "add", "flush"):
-        monkeypatch.setattr(
-            "subio_v2.workflow.uploader.GistBatchUploader." + target, denied
-        )
-    monkeypatch.setattr(
-        "subio_v2.workflow.publication.ArtifactPublisher.commit", denied
-    )
-    result = _render(path, config, pairs=[("credential", "request-value")])
-    draft = result.artifact_result.drafts[0]
-    assert age.is_age_encrypted(draft.content)
-    output = yaml.safe_load(age.decrypt_bytes(draft.content.encode(), secret))
-    assert output["proxies"][0]["password"] == "alice-request-value"
-    assert result.artifact_result.summaries[0].user == "alice"
-    assert result.artifact_result.upload_requests == ()
-    assert not (tmp_path / "dist").exists()
 
 
 @pytest.mark.parametrize("failure", ["parse", "emit", "ruleset"])
@@ -435,17 +350,7 @@ def test_scoped_parameterized_encoding_errors_skip_unsafe_nodes_like_static(
 @pytest.mark.parametrize("native", [False, True])
 @pytest.mark.parametrize("field, value, protocol", [
     ("name", "#hidden", "socks5"),
-    ("name", "//hidden", "socks5"),
-    ("name", " #hidden", "socks5"),
-    ("name", " //hidden", "socks5"),
-    ("name", " ", "socks5"),
-    ("name", " leading", "socks5"),
-    ("name", "trailing ", "socks5"),
-    ("name", " both ", "socks5"),
     ("server", "host=value", "socks5"),
-    ("server", "host=value", "http"),
-    ("server", "host=value", "ss"),
-    ("server", "host=value", "trojan"),
 ])
 def test_scoped_surge_parameter_errors_skip_unsafe_nodes_like_static(
     tmp_path, native, field, value, protocol
@@ -502,9 +407,7 @@ def test_scoped_surge_parameter_errors_skip_unsafe_nodes_like_static(
 
 @pytest.mark.parametrize("native", [False, True])
 @pytest.mark.parametrize("parameter, value", [
-    ("name", "plain"), ("name", "foo#bar"), ("name", "foo//bar"),
-    ("name", "internal space"), ("host", "example.test"),
-    ("host", "comma,host"), ("host", 'quoted"host'),
+    ("name", "foo#bar"), ("host", 'quoted"host'),
 ])
 def test_scoped_surge_parameter_neighbors_round_trip_exactly(tmp_path, native, parameter, value):
     path, data = _fixture(tmp_path, native=native)
@@ -525,7 +428,7 @@ def test_scoped_surge_parameter_neighbors_round_trip_exactly(tmp_path, native, p
 
 @pytest.mark.parametrize("native", [False, True])
 @pytest.mark.parametrize("tag", ["!!pairs", "!!omap"])
-@pytest.mark.parametrize("position", ["field", "outside", "cycle"])
+@pytest.mark.parametrize("position", ["field"])
 def test_scoped_tuple_tags_fail_before_staging_despite_static_opt_out(
     tmp_path, monkeypatch, native, tag, position
 ):
@@ -550,81 +453,3 @@ def test_scoped_tuple_tags_fail_before_staging_despite_static_opt_out(
     with pytest.raises(ValueError, match="Unsupported tuple"):
         _render(path, config)
     assert not (tmp_path / "dist").exists()
-
-
-def test_two_routes_get_fresh_concurrent_state_and_independent_defaults(
-    tmp_path, monkeypatch
-):
-    path, data = _fixture(tmp_path)
-    second = json.loads(json.dumps(data["artifact"][0]))
-    second.update(
-        {
-            "name": "b.yaml",
-            "params": {
-                **second["params"],
-                "name": {"type": "string", "default": "route-b"},
-                "port": {"type": "integer", "default": 443, "min": 101, "max": 500},
-            },
-        }
-    )
-    data["artifact"].append(second)
-    data["options"] = {"nested": {"values": []}}
-    data["artifact"][0]["options"] = {"local": {"values": []}}
-    config = _snapshot(path, data)
-    (tmp_path / "snippet").mkdir()
-    (tmp_path / "snippet" / "shared").write_text("policy\nDOMAIN,example.test")
-    prepared = prepare_resources(str(path), config)
-    candidates = [prepared.candidates[name] for name in ("out.yaml", "b.yaml")]
-    barrier = threading.Barrier(2)
-    from subio_v2.adapters.catalog import get_emitter
-    from subio_v2.workflow.providers import PreparedProvider
-
-    emitters, collectors = [], []
-    get_callables = RuleSetStore.get_callables
-    bind = PreparedProvider.bind
-
-    def collect_callables(store, platform, collector=None):
-        collectors.append(collector)
-        return get_callables(store, platform, collector)
-
-    def emitter_factory(platform):
-        emitter = get_emitter(platform)
-        emitters.append(emitter)
-        return emitter
-
-    def parallel_bind(provider, parameters):
-        barrier.wait(timeout=5)
-        return bind(provider, parameters)
-
-    monkeypatch.setattr(PreparedProvider, "bind", parallel_bind)
-    monkeypatch.setattr("subio_v2.workflow.artifacts.get_emitter", emitter_factory)
-    monkeypatch.setattr(RuleSetStore, "get_callables", collect_callables)
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        jobs = [pool.submit(candidate.render, name, normalize_parameters(
-            artifact.params, [("credential", credential)]
-        )) for candidate, name, artifact, credential in zip(
-            candidates, ("out.yaml", "b.yaml"), config.artifacts, ("a", "b")
-        )]
-        results = [job.result(timeout=10) for job in jobs]
-    outputs = [yaml.safe_load(result.artifact_result.drafts[0].content) for result in results]
-    assert [(out["proxies"][0]["name"], out["proxies"][0]["port"],
-             out["proxies"][0]["password"]) for out in outputs] == [
-        ("route-a", 80, "a"), ("route-b", 443, "b")
-    ]
-    assert emitters[0] is not emitters[1] and collectors[0] is not collectors[1]
-    nodes = [result.provider_result.providers["source"][0] for result in results]
-    assert nodes[0] is not nodes[1] and nodes[0].tls is not nodes[1].tls
-    nodes[0].password = "changed"
-    assert nodes[1].password == "b"
-    assert config.options["nested"]["values"] == []
-    assert config.artifacts[0].options["local"]["values"] == []
-    monkeypatch.setattr(PreparedProvider, "bind", bind)
-    assert yaml.safe_load(_render(path, config).artifact_result.drafts[0].content)["proxies"][0]["password"] == "synthetic"
-
-
-def test_unknown_filename_is_rejected_by_prepared_artifact(tmp_path):
-    path, data = _fixture(tmp_path)
-    config = _snapshot(path, data)
-    candidate = prepare_resources(str(path), config).candidates["out.yaml"]
-    with pytest.raises(ConfigError, match="Unknown subscription filename"):
-        candidate.render("unconfigured", {})

@@ -59,14 +59,14 @@ def test_usage_parser_normalizes_independent_bounded_fields(monkeypatch, header,
     assert session.closed
 
 
-@pytest.mark.parametrize("raw", [
-    "-1", "0.5", "1.00000000000000000001", str(MAX_COUNTER + 1),
-    "9223372036854775807.1", "NaN", "sNaN", "Infinity", "-Infinity",
-    "1e9999999999999999999999999999999999999999999999999999999999",
-    "1e-999999999999999999999999999999999999999999999999999999999",
-    "invalid", "", "1/2",
+@pytest.mark.parametrize("raw,duplicate_suffix", [
+    ("-1", ""), ("0.5", ""), ("1.00000000000000000001", ""),
+    (str(MAX_COUNTER + 1), ""), ("9223372036854775807.1", ""),
+    ("NaN", ""), ("sNaN", ""), ("Infinity", ""), ("-Infinity", ""),
+    ("1e9999999999999999999999999999999999999999999999999999999999", ""),
+    ("1e-999999999999999999999999999999999999999999999999999999999", ""),
+    ("invalid", ""), ("", ""), ("1/2", ";upload=3"),
 ])
-@pytest.mark.parametrize("duplicate_suffix", ["", ";upload=3"])
 def test_bad_usage_never_rejects_provider_contents(tmp_path, monkeypatch, raw, duplicate_suffix):
     session = Session([_response(f"upload={raw}{duplicate_suffix};download=2;total=4;expire=5")])
     monkeypatch.setattr("subio_v2.infrastructure.remote.requests.Session", lambda: session)

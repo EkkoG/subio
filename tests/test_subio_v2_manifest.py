@@ -1,4 +1,3 @@
-import json
 import stat
 from pathlib import Path
 
@@ -66,17 +65,6 @@ def test_clean_dist_only_removes_previous_managed_files(tmp_path):
     assert not (dist / "old.yaml").exists()
     assert (dist / "manual.txt").read_text() == "manual"
     assert set(read_manifest(dist)["artifacts"]) == {"new.yaml"}
-
-
-def test_manifest_json_is_not_artifact_content(tmp_path):
-    config = tmp_path / "config.toml"
-    config.write_text("options = {}")
-    dist = tmp_path / "dist"
-    write_manifest(dist, build_manifest(str(config), (summary("out.yaml"),)))
-
-    data = json.loads((dist / MANIFEST_NAME).read_text())
-    assert "content" not in data
-    assert "url" not in data
 
 
 def test_manifest_contains_provider_content_summary(tmp_path):

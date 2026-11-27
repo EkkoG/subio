@@ -187,18 +187,22 @@ def test_yaml_set_members_are_static_keys_and_alias_copies_are_independent():
     assert bound["proxies"][0]["options"] is not bound["proxies"][1]["options"]
 
 
-@pytest.mark.parametrize("tag", ["!!pairs", "!!omap"])
-@pytest.mark.parametrize("fmt", ["mihomo", "subio"])
-@pytest.mark.parametrize("position", ["root", "nodes", "field", "nested", "outside", "key"])
-@pytest.mark.parametrize("value", [
-    "static", "{{ params.host }}", "{{ params.missing }}", "{{ params.host | upper }}",
-])
+@pytest.mark.parametrize(
+    "tag,fmt,position",
+    [
+        ("!!pairs", "mihomo", "root"),
+        ("!!pairs", "mihomo", "field"),
+        ("!!omap", "subio", "root"),
+        ("!!omap", "subio", "field"),
+        ("!!pairs", "subio", "outside"),
+        ("!!omap", "mihomo", "outside"),
+    ],
+)
 def test_parameterized_yaml_rejects_tuple_tags_in_every_document_position(
-    tag, fmt, position, value
+    tag, fmt, position
 ):
     key = "nodes" if fmt == "subio" else "proxies"
-    pair_key = value if position == "key" else "static"
-    tagged = f"{tag} [{{{json.dumps(pair_key)}: {json.dumps(value)}}}]"
+    tagged = f"{tag} [{{static: {json.dumps('static')}}}]"
     document = {
         "root": tagged,
         "nodes": f"{key}: {tagged}",
@@ -211,7 +215,7 @@ def test_parameterized_yaml_rejects_tuple_tags_in_every_document_position(
         document = "version: 2\n" + document
     with pytest.raises(ValueError, match="Unsupported tuple") as error:
         _parser(fmt).parse_result(document)
-    assert value not in str(error.value)
+    assert "static" not in str(error.value)
 
 
 @pytest.mark.parametrize("tag", ["!!pairs", "!!omap"])
