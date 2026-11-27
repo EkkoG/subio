@@ -183,20 +183,6 @@ class SurgeEmitter(BaseEmitter):
     def _encode_protocol(
         self, node: Node, protocol_emitter=None
     ) -> tuple[str, SurgeNodeAttachments]:
-        if node.shadow_tls.enabled and node.shadow_tls.version not in {2, 3}:
-            raise _SurgeEmissionError(
-                "Shadow TLS version must be 2 or 3",
-                field="shadow_tls.version",
-            )
-        if (
-            node.shadow_tls.enabled
-            and node.shadow_tls.version == 3
-            and not node.shadow_tls.server_name
-        ):
-            raise _SurgeEmissionError(
-                "Shadow TLS version 3 requires shadow-tls-sni",
-                field="shadow_tls.server_name",
-            )
         node_keystore_map: dict[int, str] = {}
         node_attachments = self._attachments_for_node(node, node_keystore_map)
         line = self._emit_node(node, node_keystore_map, protocol_emitter)

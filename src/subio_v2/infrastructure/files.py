@@ -1,5 +1,6 @@
 import os
 import tempfile
+import unicodedata
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -51,23 +52,9 @@ def atomic_write_bytes(
             pass
 
 
-def filename_aliases(directory: Path, names: Iterable[str]) -> dict[str, str]:
-    """Resolve filename equivalence with exclusive creates on the target filesystem."""
-    aliases = {}
-    representatives = {}
-    with tempfile.TemporaryDirectory(prefix=".subio-names-", dir=directory) as probe:
-        for name in names:
-            validate_safe_filename(name)
-            path = Path(probe) / name
-            if path.parent != Path(probe):
-                raise ValueError("Expected a single filename")
-            try:
-                fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-            except FileExistsError:
-                pass
-            else:
-                os.close(fd)
-            info = path.stat()
-            identity = (info.st_dev, info.st_ino)
-            aliases[name] = representatives.setdefault(identity, name)
-    return aliases
+def filename_aliases(directory: Path | None, names: Iterable[str]) -> dict[str, str]:
+    """Return portable filename keys without accessing the given directory."""
+    return {
+        name: unicodedata.normalize("NFC", validate_safe_filename(name)).casefold()
+        for name in names
+    }

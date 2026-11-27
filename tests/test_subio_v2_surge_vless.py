@@ -12,6 +12,7 @@ from subio_v2.adapters.surge.parser import SurgeParser
 from subio_v2.core.nodes import (
     Network,
     Protocol,
+    ShadowTLSSettings,
     TLSSettings,
     TransportSettings,
     VlessNode,
@@ -21,6 +22,33 @@ from subio_v2.core.nodes import (
 USER_ID = "2cae91b3-f85c-433b-88ee-a002b9ed6d61"
 PUBLIC_KEY = "dwrjY6KiAMPxKdlF7T4AWFXXBtsxeHCXtBQYeCOdZV4"
 BASE = f"node = vless, example.com, 443, username={USER_ID}"
+
+
+@pytest.mark.parametrize("network,field,value", [
+    (Network.GRPC, "grpc_mode", "unknown"),
+    (Network.GRPC, "grpc_authority", 42),
+    (Network.TCP, "grpc_authority", "edge.example.com"),
+])
+def test_surge_vless_invalid_grpc_parameter_emits_one_error(network, field, value):
+    node = VlessNode(
+        name="node", type=Protocol.VLESS, server="example.com", port=443,
+        uuid=USER_ID, tls=TLSSettings(enabled=True),
+        transport=TransportSettings(network=network, **{field: value}),
+    )
+    result = SurgeEmitter().emit_result([node])
+    assert result.supported_nodes == []
+    assert [issue.field for issue in result.errors] == [f"transport.{field}"]
+
+
+@pytest.mark.parametrize("version,field", [(1, "version"), (3, "server_name")])
+def test_surge_vless_emitter_keeps_shadow_tls_validation(version, field):
+    node = VlessNode(
+        name="node", type=Protocol.VLESS, server="example.com", port=443,
+        uuid=USER_ID, shadow_tls=ShadowTLSSettings(password="test", version=version),
+    )
+    result = SurgeEmitter().emit_result([node])
+    assert result.supported_nodes == []
+    assert [issue.field for issue in result.errors] == [f"shadow_tls.{field}"]
 
 
 def test_surge_vless_reality_vision_round_trip():

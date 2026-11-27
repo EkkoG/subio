@@ -5,6 +5,7 @@ from typing import Any
 from subio_v2.adapters.catalog import get_format, resolve_format
 from subio_v2.core.errors import ConfigError
 from subio_v2.infrastructure import age
+from subio_v2.infrastructure.files import validate_safe_filename
 from subio_v2.infrastructure.logging import logger
 from subio_v2.workflow.parameters import parse_parameter_specs
 from subio_v2.workflow.selectors import validate_selector_graph
@@ -65,11 +66,11 @@ class ConfigValidator:
                 raise ConfigError(f"Ruleset '{name}' must define a URL")
             for key in ("type", "behavior", "format", "user_agent"):
                 value = entry.get(key)
-                if key != "user_agent" and key in entry and not isinstance(value, str):
+                if key not in entry or (key == "user_agent" and value is None):
+                    continue
+                if not isinstance(value, str):
                     raise ConfigError(f"Ruleset '{name}' {key} must be a string")
-                if value is not None and not isinstance(value, str):
-                    raise ConfigError(f"Ruleset '{name}' {key} must be a string")
-                if key == "user_agent" and isinstance(value, str) and not value.strip():
+                if key == "user_agent" and not value.strip():
                     raise ConfigError(f"Ruleset '{name}' {key} must be a non-empty string")
 
         for section in ("provider", "artifact", "uploader"):
@@ -178,8 +179,6 @@ class ConfigValidator:
             spec = get_format(provider_type)
             if not has_file or spec is None or not spec.parameterized_input:
                 raise ConfigError("Parameterized providers require a supported local file format")
-            if not isinstance(entry["file"], str) or not entry["file"].strip():
-                raise ConfigError("Parameterized provider file must be a non-empty string")
         allow_unsafe_external = entry.get("allow_unsafe_external", False)
         if not isinstance(allow_unsafe_external, bool):
             raise ConfigError(
@@ -280,6 +279,10 @@ class ConfigValidator:
             output_name = (
                 name.replace("{user}", username) if username is not None else name
             )
+            try:
+                validate_safe_filename(output_name)
+            except ValueError as exc:
+                raise ConfigError(f"Invalid artifact filename {output_name!r}: {exc}") from exc
             previous = outputs.get(output_name)
             if previous is not None:
                 first_position, first_user = previous

@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import tempfile
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
@@ -134,60 +133,10 @@ def apply_manifest(
     dist_dir: Path,
     clean: bool,
 ) -> tuple[str, ...]:
-    previous = read_manifest(dist_dir)
     current = {summary.filename for summary in summaries}
-    orphaned = managed_orphans(dist_dir, previous, current) if clean else ()
-    moved: list[tuple[Path, Path]] = []
-    restored: set[Path] = set()
-    committed = False
-    manifest = None
-    try:
-        for filename in orphaned:
-            target = dist_dir / filename
-            if not target.exists():
-                continue
-            fd, temporary_name = tempfile.mkstemp(
-                prefix=".subio-clean-",
-                suffix=".tmp",
-                dir=dist_dir,
-            )
-            os.close(fd)
-            temporary = Path(temporary_name)
-            moved.append((temporary, target))
-            os.replace(target, temporary)
-        manifest = build_manifest(config_path, summaries, provider_summaries)
-        write_manifest(dist_dir, manifest)
-        committed = True
-    except BaseException:
-        # Publication may finish before write_manifest returns to this frame.
-        committed = manifest is not None and read_manifest(dist_dir) == manifest
-        if committed:
-            raise
-        rollback_errors: list[OSError] = []
-        for temporary, target in reversed(moved):
-            if temporary.exists() and not target.exists():
-                try:
-                    os.replace(temporary, target)
-                    restored.add(temporary)
-                except OSError as exc:
-                    rollback_errors.append(exc)
-            elif temporary.exists() and target.exists():
-                # os.replace did not happen yet; drop the unused empty placeholder.
-                restored.add(temporary)
-        if rollback_errors:
-            raise ArtifactGenerationError(
-                "Failed to rollback managed artifact cleanup"
-            ) from rollback_errors[0]
-        raise
-    finally:
-        for temporary, _ in moved:
-            if not committed and temporary not in restored:
-                continue
-            try:
-                temporary.unlink()
-            except FileNotFoundError:
-                pass
-            except OSError:
-                if not committed:
-                    raise
+    orphaned = managed_orphans(dist_dir, read_manifest(dist_dir), current) if clean else ()
+    manifest = build_manifest(config_path, summaries, provider_summaries)
+    write_manifest(dist_dir, manifest)
+    for filename in orphaned:
+        (dist_dir / filename).unlink(missing_ok=True)
     return orphaned

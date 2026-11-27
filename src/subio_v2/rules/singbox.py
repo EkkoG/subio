@@ -27,7 +27,6 @@ from subio_v2.rules.singbox_regex import (
     validate_re2_subset as _validate_re2_subset_impl,
 )
 
-_LINE_SEPARATORS = frozenset("\r\n\v\f\x1c\x1d\x1e\x85\u2028\u2029")
 
 _DEFAULT_FIELDS = frozenset(
     {
@@ -112,17 +111,10 @@ class SingBoxRouteRuleSerializer:
                     entry.expression, ruleset.source_context
                 )
                 outbound = resolve_policy(entry)
-                if (
-                    not isinstance(outbound, str)
-                    or not outbound
-                    or any(
-                        char in _LINE_SEPARATORS or not char.isprintable()
-                        for char in outbound
-                    )
-                ):
+                if not isinstance(outbound, str) or not outbound or not outbound.isprintable():
                     raise _UnsupportedTargetRule(
                         "ruleset.invalid-target-value",
-                        "Outbound tag must be a non-empty printable single-line string",
+                        "Outbound tag must be a non-empty printable string",
                     )
                 encoded["action"] = "route"
                 encoded["outbound"] = outbound

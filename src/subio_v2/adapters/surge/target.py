@@ -1,7 +1,6 @@
 """Surge contracts bind validation to the actual policy emitter."""
 
 from subio_v2.adapters.checks import (
-    grpc_parameters,
     ignored_fields,
     network_features,
     unsupported_grpc_parameters,
@@ -21,11 +20,11 @@ from subio_v2.core.results import IssueDraft, IssueSeverity
 
 def make_target(policy) -> TargetAdapter:
     def bind(codec):
-        grpc_check = (
-            grpc_parameters
-            if codec.protocol == Protocol.VLESS
-            else lambda node: unsupported_grpc_parameters(node, "surge")
-        )
+        def precheck(node):
+            issues = validate_surge_common(node) + check_policy_name(node)
+            if codec.protocol != Protocol.VLESS:
+                issues.extend(unsupported_grpc_parameters(node, "surge"))
+            return issues + codec.precheck(node)
 
         def check(node):
             return codec.check(node, codec.target_constraints)
@@ -35,10 +34,7 @@ def make_target(policy) -> TargetAdapter:
             check,
             lambda node, context: context._encode_protocol(node, codec.emitter),
             codec.target_constraints,
-            precheck=lambda node: validate_surge_common(node)
-            + check_policy_name(node)
-            + grpc_check(node)
-            + codec.precheck(node),
+            precheck=precheck,
             check_common=common,
         )
 

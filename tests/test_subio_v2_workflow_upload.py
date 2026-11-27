@@ -12,6 +12,17 @@ from subio_v2.workflow.config import (
 from subio_v2.workflow.uploader import GistBatchUploader, upload
 
 
+@pytest.mark.parametrize("first,second", [("A.txt", "a.txt"), ("\u00e9.txt", "e\u0301.txt")])
+def test_upload_queue_rejects_portable_filename_collisions(first, second):
+    batch = GistBatchUploader(dry_run=True)
+    uploader = UploaderConfig(name="gist", uploader_type="gist", id="abc123")
+    target = UploadConfig(target="gist")
+    batch.add("content", ArtifactConfig(name=first, artifact_type="surge"), target, uploader)
+    with pytest.raises(UploadError, match="conflicts"):
+        batch.add("content", ArtifactConfig(name=second, artifact_type="surge"), target, uploader)
+    assert batch.pending_uploads() == [f"abc123:{first}"]
+
+
 def test_upload_queues_to_gist_and_flush(monkeypatch):
     batch = GistBatchUploader(dry_run=True, clean_gist=True)
     artifact_conf = ArtifactConfig(

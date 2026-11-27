@@ -6,7 +6,6 @@ from subio_v2.core.errors import ConfigError
 from subio_v2.core.results import (
     WorkflowResult,
 )
-from subio_v2.infrastructure import age
 from subio_v2.infrastructure.logging import logger
 from subio_v2.infrastructure.remote import RemoteMetadata, RunRemoteLoader
 from subio_v2.rules.runtime import (
@@ -67,16 +66,6 @@ class WorkflowEngine:
         # Age encryption keys
         self.global_age_secret_key = self.config.age_secret_key
         self.global_age_public_key = self.config.age_public_key
-
-        if self.global_age_secret_key:
-            err = age.verify_secret_key(self.global_age_secret_key)
-            if err:
-                raise ConfigError(f"Invalid global age_secret_key: {err}")
-
-        if self.global_age_public_key:
-            err = age.verify_public_key(self.global_age_public_key)
-            if err:
-                raise ConfigError(f"Invalid global age_public_key: {err}")
 
         ConfigValidator.warn_platform_replacements(self.config)
 

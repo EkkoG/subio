@@ -139,9 +139,7 @@ class SelectorEngine:
         selected = [
             item
             for item in items
-            if self._matches_spec(
-                item, self._selectors.get(selector), set(), selector
-            )
+            if (selector is None or self._matches_named(item, selector))
             and self._matches_atomic(item, inline, include_patterns, exclude_patterns)
         ]
         if selector:
@@ -151,35 +149,20 @@ class SelectorEngine:
                 selected = selected[: spec.limit]
         return selected
 
-    def _matches_spec(
-        self,
-        item: Any,
-        spec: SelectorSpec | None,
-        stack: set[str],
-        selector_name: str | None,
-    ) -> bool:
-        if spec is None:
-            return True
+    def _matches_named(self, item: Any, name: str) -> bool:
+        spec = self._selectors[name]
         if not self._matches_atomic(
-            item, spec, self._compiled.get(selector_name, ()),
-            self._compiled_exclude.get(selector_name, ()),
+            item, spec, self._compiled[name], self._compiled_exclude[name],
         ):
             return False
         for ref in spec.all_of:
-            if not self._matches_named(item, ref, stack):
+            if not self._matches_named(item, ref):
                 return False
         if spec.any_of and not any(
-            self._matches_named(item, ref, stack) for ref in spec.any_of
+            self._matches_named(item, ref) for ref in spec.any_of
         ):
             return False
-        return not any(self._matches_named(item, ref, stack) for ref in spec.not_of)
-
-    def _matches_named(self, item: Any, name: str, stack: set[str]) -> bool:
-        if name in stack:
-            raise ConfigError(f"Selector reference cycle includes {name!r}")
-        if name not in self._selectors:
-            raise ConfigError(f"Selector references unknown selector {name!r}")
-        return self._matches_spec(item, self._selectors[name], {*stack, name}, name)
+        return not any(self._matches_named(item, ref) for ref in spec.not_of)
 
     def _matches_atomic(
         self, item: Any, spec: SelectorSpec,

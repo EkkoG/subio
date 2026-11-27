@@ -178,29 +178,20 @@ def test_qr_requires_one_output_and_separate_output_files(tmp_path, monkeypatch,
     ("links.svg", "LINKS.svg"), ("caf\u00e9.svg", "cafe\u0301.svg"),
 ])
 @pytest.mark.parametrize("existing", [False, True])
-def test_qr_rejects_filesystem_filename_aliases(tmp_path, monkeypatch, capsys, names, existing):
+def test_qr_rejects_portable_filename_aliases(tmp_path, monkeypatch, capsys, names, existing):
     pytest.importorskip("qrcode")
-    probe = tmp_path / "probe"
-    probe.mkdir()
-    (probe / names[0]).touch()
-    equivalent = (probe / names[1]).exists()
     output, qr = (tmp_path / name for name in names)
     if existing:
         output.write_text("original content")
     result = _cli(tmp_path, monkeypatch, "--output", str(output), "--qr", str(qr))
     diagnostic = capsys.readouterr().out
-    if equivalent:
-        assert result == 1
-        assert "different files" in diagnostic
-        assert TOKEN not in diagnostic
-        if existing:
-            assert output.read_text() == "original content"
-        else:
-            assert not output.exists() and not qr.exists()
+    assert result == 1
+    assert "different files" in diagnostic
+    assert TOKEN not in diagnostic
+    if existing:
+        assert output.read_text() == "original content"
     else:
-        assert result == 0
-        assert "URL: https://example.test/" in output.read_text()
-        assert ElementTree.fromstring(qr.read_bytes()).tag == "{http://www.w3.org/2000/svg}svg"
+        assert not output.exists() and not qr.exists()
 
 
 @pytest.mark.parametrize("parent_names", [

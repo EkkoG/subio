@@ -9,7 +9,6 @@ from typing import Any
 
 from subio_v2.core.errors import UploadError
 from subio_v2.infrastructure.files import (
-    atomic_write_bytes,
     filename_aliases,
     validate_safe_filename,
 )
@@ -88,20 +87,13 @@ class GistBatchUploader:
             safe_filename = validate_safe_filename(file_name)
         except ValueError:
             raise UploadError(f"Invalid upload filename: {file_name}") from None
-        lowercase_filename = safe_filename.lower()
-        if lowercase_filename == ".git":
+        if safe_filename.casefold() == ".git":
             raise UploadError("Upload filename conflicts with Git metadata")
         clean = self.clean_gist or uploader.clean
         if gist_id not in self._pending:
             self._pending[gist_id] = {"token": token, "files": {}, "clean": clean}
 
         pending = self._pending[gist_id]
-        for existing_name in pending["files"]:
-            if existing_name != safe_filename and existing_name.lower() == lowercase_filename:
-                raise UploadError(
-                    f"Upload filename '{safe_filename}' conflicts with '{existing_name}' in Gist {gist_id}"
-                )
-
         if pending["token"] != token:
             raise UploadError(f"Conflicting credentials configured for Gist {gist_id}")
         if pending["clean"] != clean:
@@ -111,6 +103,8 @@ class GistBatchUploader:
             raise UploadError(
                 f"Multiple artifacts would overwrite '{safe_filename}' in Gist {gist_id}"
             )
+        if existing is None:
+            self._validate_batch_filenames(gist_id, [*pending["files"], safe_filename])
 
         pending["files"][safe_filename] = content
         logger.dim(f"[Upload] Queued {safe_filename} for Gist {gist_id}")
@@ -168,6 +162,24 @@ class GistBatchUploader:
         except OSError as exc:
             raise UploadError(f"Cannot start Git command ({type(exc).__name__})") from exc
 
+    @staticmethod
+    def _validate_batch_filenames(gist_id: str, file_names: list[str]) -> None:
+        try:
+            aliases = filename_aliases(None, [".git", *file_names])
+        except ValueError as exc:
+            raise UploadError(f"Invalid upload filename: {exc}") from exc
+        seen_aliases = {aliases[".git"]: ".git"}
+        for filename in file_names:
+            alias = aliases[filename]
+            existing_name = seen_aliases.get(alias)
+            if existing_name == ".git":
+                raise UploadError("Upload filename conflicts with Git metadata")
+            if existing_name is not None:
+                raise UploadError(
+                    f"Upload filename '{filename}' conflicts with '{existing_name}' in Gist {gist_id}"
+                )
+            seen_aliases[alias] = filename
+
     def _upload_batch(
         self, gist_id: str, token: str, files: dict[str, str], clean: bool = False
     ) -> None:
@@ -175,6 +187,7 @@ class GistBatchUploader:
             raise UploadError(f"Refusing to upload an empty file set to Gist {gist_id}")
 
         file_names = list(files)
+        self._validate_batch_filenames(gist_id, file_names)
         logger.step(
             f"Uploading {len(files)} file(s) to Gist {gist_id}: "
             f"{', '.join(file_names)}"
@@ -199,24 +212,6 @@ class GistBatchUploader:
 
             self._run_git(["git", "clone", clone_url, repo_dir], git_env, token)
 
-            try:
-                aliases = filename_aliases(Path(repo_dir), [".git", *file_names])
-            except (OSError, ValueError) as exc:
-                raise UploadError(
-                    f"Cannot validate upload filename ({type(exc).__name__})"
-                ) from exc
-            seen_aliases = {aliases[".git"]: ".git"}
-            for filename in file_names:
-                alias = aliases[filename]
-                existing_name = seen_aliases.get(alias)
-                if existing_name == ".git":
-                    raise UploadError("Upload filename conflicts with Git metadata")
-                if existing_name is not None:
-                    raise UploadError(
-                        f"Upload filename '{filename}' conflicts with '{existing_name}' in Gist {gist_id}"
-                    )
-                seen_aliases[alias] = filename
-
             if clean:
                 logger.dim(f"[Upload] Cleaning existing files in Gist {gist_id}")
                 for item in os.listdir(repo_dir):
@@ -229,15 +224,12 @@ class GistBatchUploader:
                         shutil.rmtree(item_path)
 
             for filename, content in files.items():
-                file_path = os.path.join(repo_dir, filename)
-                if os.path.isdir(file_path) and not os.path.islink(file_path):
+                target = Path(repo_dir) / filename
+                if target.is_symlink():
+                    target.unlink()
+                elif target.is_dir():
                     raise UploadError("Upload target is a directory")
-                atomic_write_bytes(
-                    file_path,
-                    content.encode("utf-8"),
-                    prefix=".subio-upload-",
-                    suffix="",
-                )
+                target.write_bytes(content.encode("utf-8"))
 
             if clean:
                 self._run_git(["git", "-C", repo_dir, "add", "-u"], git_env, token)

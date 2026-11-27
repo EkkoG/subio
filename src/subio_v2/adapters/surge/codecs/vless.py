@@ -5,6 +5,7 @@ import binascii
 import re
 from collections.abc import Mapping
 
+from subio_v2.adapters.checks import grpc_parameters
 from subio_v2.adapters.surge.codecs._base import (
     SurgeUdpBehavior,
     _spec,
@@ -170,19 +171,11 @@ def validate_vless(node: VlessNode) -> list[IssueDraft]:
                 code="conversion.automatic-udp",
             )
         )
-    for attr in ("grpc_mode", "grpc_authority", "grpc_service_name"):
-        value = getattr(transport, attr)
-        if value is not None and network != "grpc":
-            issues.append(
-                _error(
-                    "gRPC parameters require the gRPC transport", f"transport.{attr}"
-                )
-            )
-    if transport.grpc_mode is not None and (
-        not isinstance(transport.grpc_mode, str)
-        or transport.grpc_mode not in {"gun", "multi"}
-    ):
-        issues.append(_error("gRPC mode must be gun or multi", "transport.grpc_mode"))
+    issues.extend(grpc_parameters(node))
+    if transport.grpc_service_name is not None and network != "grpc":
+        issues.append(_error(
+            "gRPC parameters require the gRPC transport", "transport.grpc_service_name"
+        ))
     if tls.client_fingerprint:
         issues.append(
             IssueDraft(

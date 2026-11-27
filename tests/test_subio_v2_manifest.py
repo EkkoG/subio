@@ -1,5 +1,4 @@
 import stat
-from pathlib import Path
 
 import pytest
 
@@ -118,7 +117,7 @@ def test_clean_dist_rejects_symlink_managed_file(tmp_path):
         apply_manifest(str(config), (summary("new.yaml"),), dist_dir=dist, clean=True)
 
 
-def test_clean_dist_restores_files_when_manifest_write_fails(tmp_path, monkeypatch):
+def test_clean_dist_keeps_files_in_place_when_manifest_write_fails(tmp_path, monkeypatch):
     config = tmp_path / "config.toml"
     config.write_text("options = {}")
     dist = tmp_path / "dist"
@@ -128,6 +127,7 @@ def test_clean_dist_restores_files_when_manifest_write_fails(tmp_path, monkeypat
     write_manifest(dist, build_manifest(str(config), (summary("old.yaml"),)))
 
     def fail_write(*args, **kwargs):
+        assert old.read_text() == "old"
         raise OSError("manifest unavailable")
 
     monkeypatch.setattr("subio_v2.workflow.manifest.write_manifest", fail_write)
@@ -135,36 +135,17 @@ def test_clean_dist_restores_files_when_manifest_write_fails(tmp_path, monkeypat
         apply_manifest(str(config), (summary("new.yaml"),), dist_dir=dist, clean=True)
 
     assert old.read_text() == "old"
+    assert set(read_manifest(dist)["artifacts"]) == {"old.yaml"}
 
 
-def test_clean_dist_keeps_unrestored_temp_when_rollback_fails(tmp_path, monkeypatch):
+def test_clean_dist_ignores_missing_managed_file(tmp_path):
     config = tmp_path / "config.toml"
     config.write_text("options = {}")
     dist = tmp_path / "dist"
     dist.mkdir()
-    old = dist / "old.yaml"
-    old.write_text("old")
     write_manifest(dist, build_manifest(str(config), (summary("old.yaml"),)))
-
-    monkeypatch.setattr(
-        "subio_v2.workflow.manifest.write_manifest",
-        lambda *args, **kwargs: (_ for _ in ()).throw(OSError("manifest unavailable")),
-    )
-    original_replace = __import__("subio_v2.workflow.manifest", fromlist=["os"]).os.replace
-
-    def fail_restore(source, target):
-        if Path(target) == old:
-            raise OSError("restore unavailable")
-        return original_replace(source, target)
-
-    monkeypatch.setattr("subio_v2.workflow.manifest.os.replace", fail_restore)
-    with pytest.raises(ArtifactGenerationError, match="rollback"):
-        apply_manifest(str(config), (summary("new.yaml"),), dist_dir=dist, clean=True)
-
-    assert not old.exists()
-    temporary_files = list(dist.glob(".subio-clean-*.tmp"))
-    assert temporary_files
-    assert temporary_files[0].read_text() == "old"
+    assert apply_manifest(str(config), (), dist_dir=dist, clean=True) == ("old.yaml",)
+    assert read_manifest(dist)["artifacts"] == {}
 
 
 def test_workflow_writes_manifest_only_when_requested(tmp_path, monkeypatch):

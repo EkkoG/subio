@@ -19,10 +19,7 @@ class ArtifactPublisher:
             drafts = tuple(drafts)
             filenames = [draft.filename for draft in drafts]
             aliases = filename_aliases(dist_dir, [MANIFEST_NAME, *filenames])
-            if len(filenames) != len(set(filenames)) or any(
-                filename == MANIFEST_NAME or aliases[filename] != filename
-                for filename in filenames
-            ):
+            if len(set(aliases.values())) != len(filenames) + 1:
                 raise ArtifactGenerationError("Artifact filenames conflict with another output or the reserved manifest name")
             for draft in drafts:
                 filename, content = draft.filename, draft.content

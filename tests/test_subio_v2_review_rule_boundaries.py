@@ -271,7 +271,8 @@ def test_ipcidr_ruleset_rejects_missing_or_dotted_prefix_length(bad_cidr):
         )
 
 
-def test_ruleset_rejects_non_string_policy_and_singbox_empty_outbound():
+@pytest.mark.parametrize("outbound", ["", "bad\x00tag", "bad\u2028tag"])
+def test_ruleset_rejects_non_string_policy_and_invalid_singbox_outbound(outbound):
     rules = RuleSet(
         ParameterizedRuleSet(
             name="test",
@@ -282,6 +283,6 @@ def test_ruleset_rejects_non_string_policy_and_singbox_empty_outbound():
     )
     with pytest.raises(ValueError, match="must be a string"):
         rules.render_result("mihomo", None)
-    rendered = rules.render_result("sing-box", "")
+    rendered = rules.render_result("sing-box", outbound)
     assert rendered.issues
     assert rendered.issues[0].code == "ruleset.invalid-target-value"

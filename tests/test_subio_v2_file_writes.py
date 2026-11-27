@@ -5,12 +5,23 @@ from contextlib import closing
 import pytest
 
 from subio_v2.main import _atomic_write_bytes
+from subio_v2.infrastructure.files import filename_aliases
 from subio_v2.infrastructure.remote import RunRemoteLoader
 from subio_v2.workflow.artifacts import ArtifactDraft
 from subio_v2.workflow.manifest import apply_manifest, build_manifest, write_manifest, MANIFEST_NAME
 from subio_v2.workflow.publication import ArtifactPublisher
 from tests.test_subio_v2_manifest import summary
 from tests.test_subio_v2_remote_cache import Response, Session
+
+
+def test_filename_aliases_need_no_directory(tmp_path):
+    missing = tmp_path / "missing"
+    assert filename_aliases(missing, ["Stra\u00dfe", "STRASSE", "\u00e9", "e\u0301"]) == {
+        "Stra\u00dfe": "strasse", "STRASSE": "strasse", "\u00e9": "\u00e9", "e\u0301": "\u00e9",
+    }
+    assert not missing.exists()
+    with pytest.raises(ValueError, match="path separators"):
+        filename_aliases(missing, ["../out.yaml"])
 
 
 def test_missing_fchmod_preserves_all_write_owners(tmp_path, monkeypatch):

@@ -90,7 +90,13 @@ def test_check_compare_dist_reports_manifest_orphans(tmp_path, monkeypatch, caps
     dist = tmp_path / "dist"
     dist.mkdir()
     (dist / ".subio-manifest.json").write_text(
-        json.dumps({"version": 1, "artifacts": {"old.yaml": {}}})
+        json.dumps({"version": 1, "artifacts": {"old.yaml": {}, "OUT.YAML": {}}})
+    )
+    def reject_probe(*args, **kwargs):
+        raise AssertionError("Dist comparison must not create a probe directory")
+
+    monkeypatch.setattr(
+        "subio_v2.infrastructure.files.tempfile.TemporaryDirectory", reject_probe
     )
     monkeypatch.setattr(
         sys,
