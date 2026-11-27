@@ -15,10 +15,19 @@ class ProtocolSpec:
     required_fields: tuple[str, ...] = ()
     validator: Callable[[Node], list[NodeValidationError]] | None = None
     user_override_fields: frozenset[str] = frozenset()
-    terminal_native_user_override_fields: frozenset[str] = frozenset()
+    terminal_native_user_override_fields: frozenset[str] | None = None
     terminal_native_fields: frozenset[str] = frozenset()
     terminal_native_excluded_fields: frozenset[str] = frozenset()
     native_public: bool = True
+
+    def __post_init__(self) -> None:
+        if self.terminal_native_user_override_fields is None:
+            default = (
+                self.user_override_fields & (self.terminal_native_fields | {"server", "port"})
+                if (self.native_public and self.requires_endpoint)
+                else frozenset()
+            )
+            object.__setattr__(self, "terminal_native_user_override_fields", default)
 
     def validate(self, node: Node) -> list[NodeValidationError]:
         errors = [

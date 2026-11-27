@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from subio_v2.adapters.checks import check_allowed_option, check_reality, check_transport
 from subio_v2.adapters.clash_family.codecs._base import StructuredClashProtocolCodec
 from subio_v2.adapters.clash_family.codecs._dialects import stash_fields
 from subio_v2.adapters.clash_family.codecs._fields import (
@@ -9,7 +10,7 @@ from subio_v2.adapters.clash_family.codecs._fields import (
     tls_group,
     transport_group,
 )
-from subio_v2.core.nodes import Network, Node, Protocol, VlessNode
+from subio_v2.core.nodes import Node, Protocol, VlessNode
 from subio_v2.core.results import IssueDraft, IssueSeverity
 from subio_v2.protocols.values import (
     TRANSPORT_GRPC,
@@ -19,7 +20,7 @@ from subio_v2.protocols.values import (
     TRANSPORT_WS,
     TRANSPORT_XHTTP,
 )
-from subio_v2.protocols.vless import SPEC
+from subio_v2.protocols.specs import VLESS_SPEC as SPEC
 
 
 class VlessCodec(StructuredClashProtocolCodec):
@@ -92,54 +93,14 @@ class VlessCodec(StructuredClashProtocolCodec):
                     code="conversion.unsupported-platform-field",
                 )
             )
-        supported_transports = proto_caps.get("transports", set())
-        network = node.transport.network_value if node.transport else "tcp"
-        unknown_network = node.transport and not isinstance(
-            node.transport.network, Network
+        warnings.extend(check_transport(node, proto_caps, platform, allow_mihomo_unknown=True))
+        warnings.extend(
+            check_allowed_option(
+                node.flow, proto_caps, "flows",
+                label="Flow", field="flow", platform=platform, plural="flows",
+            )
         )
-        if (
-            supported_transports
-            and network not in supported_transports
-            and not (platform == "mihomo" and unknown_network and node.source_context is not None
-                     and node.source_context.dialect == platform)
-        ):
-            warnings.append(
-                IssueDraft(
-                    severity=IssueSeverity.ERROR,
-                    message=f"Transport '{network}' is not supported by {platform}",
-                    field="transport.network",
-                    suggestion=f"Supported transports: {', '.join(sorted(supported_transports))}",
-                )
-            )
-
-        if node.flow:
-            supported_flows = proto_caps.get("flows", set())
-            if node.flow not in supported_flows:
-                warnings.append(
-                    IssueDraft(
-                        severity=IssueSeverity.ERROR,
-                        message=f"Flow '{node.flow}' is not supported by {platform}",
-                        field="flow",
-                        suggestion=(
-                            f"Supported flows: {', '.join(sorted(supported_flows))}"
-                            if supported_flows
-                            else "No flows supported"
-                        ),
-                    )
-                )
-
-        if (
-            node.tls
-            and node.tls.reality_opts
-            and "reality" not in proto_caps.get("features", set())
-        ):
-            warnings.append(
-                IssueDraft(
-                    severity=IssueSeverity.ERROR,
-                    message=f"Reality is not supported by {platform}",
-                    field="reality",
-                )
-            )
+        warnings.extend(check_reality(node, proto_caps, platform))
         return warnings
 
 

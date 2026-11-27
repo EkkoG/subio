@@ -202,18 +202,18 @@ _ENDPOINT_COMMON_NODE_FIELDS = frozenset(
 )
 
 
-def _required_tag(data: dict[str, Any]) -> str:
+def _required_tag(data: dict[str, Any], *, kind: str = "endpoint") -> str:
     tag = data.get("tag")
     if not isinstance(tag, str) or not tag:
         raise SingBoxCodecError(
             "tag",
-            "Sing-box endpoint field 'tag' must be a non-empty string",
+            f"Sing-box {kind} field 'tag' must be a non-empty string",
             "parse.singbox.invalid-field",
         )
     return tag
 
 
-def _common_kwargs(data: dict[str, Any], *, udp: bool) -> dict[str, Any]:
+def _common_kwargs(data: dict[str, Any], *, udp: bool, kind: str = "endpoint") -> dict[str, Any]:
     routing_mark = data.get("routing_mark")
     if routing_mark is not None and type(routing_mark) is not int:
         raise SingBoxCodecError(
@@ -228,7 +228,7 @@ def _common_kwargs(data: dict[str, Any], *, udp: bool) -> dict[str, Any]:
             "parse.singbox.invalid-field",
         )
     return {
-        "name": _required_tag(data),
+        "name": _required_tag(data, kind=kind),
         "server": None,
         "port": None,
         "udp": udp,
@@ -242,17 +242,7 @@ def _common_kwargs(data: dict[str, Any], *, udp: bool) -> dict[str, Any]:
 
 def _string_or_list(data: dict[str, Any], key: str) -> list[str] | None:
     value = data.get(key)
-    if value is None:
-        return None
-    if isinstance(value, str):
-        return [value]
-    if isinstance(value, list) and all(isinstance(item, str) for item in value):
-        return list(value)
-    raise SingBoxCodecError(
-        key,
-        f"Sing-box field '{key}' must be a string or string array",
-        "parse.singbox.invalid-field",
-    )
+    return None if value is None else list(_string_list(value, key))
 
 
 def _required_string(data: dict[str, Any], key: str) -> str:

@@ -34,16 +34,6 @@ SPEC = ProtocolSpec(
             "private_key_passphrase",
         }
     ),
-    terminal_native_user_override_fields=frozenset(
-        {
-            "server",
-            "port",
-            "username",
-            "password",
-            "private_key",
-            "private_key_passphrase",
-        }
-    ),
     terminal_native_fields=frozenset(
         {
             "host_key",

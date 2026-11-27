@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 import types
-from dataclasses import dataclass, fields
+from dataclasses import MISSING, dataclass, fields
 from enum import StrEnum
 from pathlib import Path
 from typing import Any, Mapping, Union, get_args, get_origin, get_type_hints
@@ -295,7 +295,14 @@ def build_json_schema() -> dict[str, Any]:
     }
     for cls, allowed_fields in PUBLIC_NESTED_FIELDS.items():
         hints = get_type_hints(cls)
-        definitions[cls.__name__] = {
+        required = sorted(
+            item.name
+            for item in fields(cls)
+            if item.name in allowed_fields
+            and item.default is MISSING
+            and item.default_factory is MISSING
+        )
+        nested_schema: dict[str, Any] = {
             "type": "object",
             "additionalProperties": False,
             "properties": {
@@ -303,6 +310,9 @@ def build_json_schema() -> dict[str, Any]:
                 for name in sorted(allowed_fields)
             },
         }
+        if required:
+            nested_schema["required"] = required
+        definitions[cls.__name__] = nested_schema
     for name, spec in PUBLIC_MAPPING_SPECS.items():
         definitions[name] = _json_schema_for_mapping_spec(spec)
 
@@ -421,8 +431,10 @@ def _json_schema_for_type(expected: Any) -> dict[str, Any]:
 def _json_schema_for_users(
     protocol: Protocol, node_hints: dict[str, Any]
 ) -> dict[str, Any]:
+    definition = protocol_registry.get_definition(protocol)
+    owner = definition.node_class if definition is not None else BaseNode
     override_properties = {
-        name: _json_schema_for_type(node_hints[name])
+        name: _json_schema_for_field(owner, name, node_hints[name])
         for name in sorted(public_user_override_fields(protocol))
     }
     return {

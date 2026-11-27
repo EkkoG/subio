@@ -6,7 +6,7 @@ from subio_v2.adapters.clash_family.codecs._fields import (
     tls_group,
 )
 from subio_v2.core.nodes import Node, Protocol
-from subio_v2.protocols.juicity import SPEC
+from subio_v2.protocols.specs import JUICITY_SPEC as SPEC
 
 
 class JuicityCodec(StructuredClashProtocolCodec):

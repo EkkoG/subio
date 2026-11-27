@@ -11,7 +11,7 @@ from subio_v2.adapters.clash_family.codecs._fields import (
 )
 from subio_v2.core.nodes import Node, Protocol, TailscaleNode
 from subio_v2.core.results import IssueDraft, IssueSeverity
-from subio_v2.protocols.tailscale import SPEC
+from subio_v2.protocols.specs import TAILSCALE_SPEC as SPEC
 
 
 class TailscaleCodec(StructuredClashProtocolCodec):

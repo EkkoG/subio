@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from subio_v2.adapters.checks import check_tuic_version
 from subio_v2.adapters.surge.codecs._base import (
     SurgeUdpBehavior,
     _spec,
@@ -53,19 +54,7 @@ def _effective_version(node: TUICNode) -> int | None:
 def check_tuic(node: Node, proto_caps: dict) -> list[IssueDraft]:
     if not isinstance(node, TUICNode):
         return []
-    warnings: list[IssueDraft] = []
-    actual_version = _effective_version(node)
-    if actual_version:
-        supported_versions = proto_caps.get("versions", set())
-        if supported_versions and actual_version not in supported_versions:
-            warnings.append(
-                IssueDraft(
-                    severity=IssueSeverity.ERROR,
-                    message=f"TUIC version {actual_version} is not supported by surge",
-                    field="version",
-                    suggestion=f"Supported versions: {', '.join((str(v) for v in sorted(supported_versions)))}",
-                )
-            )
+    warnings = check_tuic_version(node, proto_caps, "surge")
     if node.dialer_proxy and node.ports:
         warnings.append(
             IssueDraft(

@@ -13,12 +13,25 @@ from subio_v2.core.results import IssueDraft, IssueSeverity
 
 
 def check_wireguard(node: Node, constraints: dict) -> list[IssueDraft]:
+    issues: list[IssueDraft] = []
+    if not isinstance(node, WireguardNode):
+        return issues
     if node.amnezia_wg_option:
-        return [IssueDraft(IssueSeverity.ERROR,
+        issues.append(IssueDraft(IssueSeverity.ERROR,
                            "Surge cannot represent AmneziaWG options",
                            "amnezia_wg_option",
-                           code="conversion.unsupported-platform-field")]
-    return []
+                           code="conversion.unsupported-platform-field"))
+    if isinstance(node.interface_ip, list):
+        issues.append(IssueDraft(IssueSeverity.ERROR,
+                           "Surge WireGuard self-ip must be a single address",
+                           "interface_ip",
+                           code="conversion.unsupported-platform-field"))
+    if isinstance(node.interface_ipv6, list):
+        issues.append(IssueDraft(IssueSeverity.ERROR,
+                           "Surge WireGuard self-ip-v6 must be a single address",
+                           "interface_ipv6",
+                           code="conversion.unsupported-platform-field"))
+    return issues
 
 
 def emit_wireguard(node: Node, _: dict[int, str]) -> list[str]:

@@ -10,7 +10,7 @@ from subio_v2.adapters.clash_family.codecs._fields import (
 )
 from subio_v2.core.nodes import HysteriaNode, Node, Protocol
 from subio_v2.core.results import IssueDraft, IssueSeverity
-from subio_v2.protocols.hysteria import SPEC
+from subio_v2.protocols.specs import HYSTERIA_SPEC as SPEC
 
 
 class HysteriaCodec(StructuredClashProtocolCodec):
@@ -56,8 +56,8 @@ class HysteriaCodec(StructuredClashProtocolCodec):
         scalar_field("ports", emit_policy=EmitPolicy.TRUTHY),
         scalar_field("protocol", "hysteria_protocol", emit_policy=EmitPolicy.TRUTHY),
         scalar_field("obfs-protocol", "obfs_protocol", emit_policy=EmitPolicy.TRUTHY),
-        scalar_field("up", default="", emit_policy=EmitPolicy.TRUTHY),
-        scalar_field("down", default="", emit_policy=EmitPolicy.TRUTHY),
+        scalar_field("up", emit_policy=EmitPolicy.TRUTHY),
+        scalar_field("down", emit_policy=EmitPolicy.TRUTHY),
         scalar_field("up-speed", "up_speed", emit_policy=EmitPolicy.NOT_NONE),
         scalar_field("down-speed", "down_speed", emit_policy=EmitPolicy.NOT_NONE),
         scalar_field("auth-str", "auth_str", emit_policy=EmitPolicy.TRUTHY),

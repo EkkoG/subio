@@ -83,7 +83,7 @@ def test_singbox_artifact_emits_mixed_outbounds_and_endpoints_json(
     assert content["outbounds"][0]["type"] == "shadowsocks"
     assert content["endpoints"][0]["type"] == "openvpn-client"
 
-    parser = get_parser("sing-box")
+    parser = get_parser("sing-box", source_kind="local")
     assert parser is not None
     parsed = parser.parse_result(raw_content)
     assert parsed.issues == []

@@ -7,8 +7,7 @@ import subio_v2.adapters.clash_family.codecs as clash_registry
 import subio_v2.protocols as registry
 from subio_v2.core.nodes import Protocol, ShadowsocksNode, VlessNode, VmessNode
 from subio_v2.protocols.shadowsocks import SPEC as SHADOWSOCKS_SPEC
-from subio_v2.protocols.vless import SPEC as VLESS_SPEC
-from subio_v2.protocols.vmess import SPEC as VMESS_SPEC
+from subio_v2.protocols.specs import VLESS_SPEC, VMESS_SPEC
 
 
 def test_representative_protocol_specs_are_local_and_authoritative():

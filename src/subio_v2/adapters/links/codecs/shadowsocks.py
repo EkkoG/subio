@@ -1,3 +1,4 @@
+from subio_v2.adapters.checks import check_allowed_option, check_cipher
 from subio_v2.core.results import IssueDraft, IssueSeverity
 import base64
 import urllib.parse
@@ -23,16 +24,31 @@ def build(node: Node) -> str:
             )
         plugin = [node.plugin]
         for key, value in (node.plugin_opts or {}).items():
-            if ";" in key or "=" in key or ";" in str(value):
+            if not isinstance(key, str) or not key or ";" in key or "=" in key:
                 raise LinkValueError(
                     "Plugin option is not representable in a share link",
                     field="plugin_opts",
                 )
             if isinstance(value, bool):
-                if value:
-                    plugin.append(key)
+                if not value:
+                    raise LinkValueError(
+                        "Boolean false plugin option is not representable in a share link",
+                        field="plugin_opts",
+                    )
+                plugin.append(key)
+            elif isinstance(value, (str, int, float)):
+                text = str(value)
+                if ";" in text:
+                    raise LinkValueError(
+                        "Plugin option is not representable in a share link",
+                        field="plugin_opts",
+                    )
+                plugin.append(f"{key}={text}")
             else:
-                plugin.append(f"{key}={value}")
+                raise LinkValueError(
+                    "Plugin option is not representable in a share link",
+                    field="plugin_opts",
+                )
         url += f"/?plugin={urllib.parse.quote(';'.join(plugin), safe='')}"
     return f"{url}#{quote_name(node.name)}"
 
@@ -105,29 +121,13 @@ def check(node: Node, proto_caps: dict, platform: str) -> list[IssueDraft]:
                 code="conversion.unsupported-platform-field",
             )
         )
-    supported_ciphers = proto_caps.get("ciphers", set())
-    if node.cipher and node.cipher not in supported_ciphers:
-        warnings.append(
-            IssueDraft(
-                severity=IssueSeverity.ERROR,
-                message=f"Cipher '{node.cipher}' is not supported by {platform}",
-                field="cipher",
-                suggestion=f"Supported ciphers: {', '.join(sorted(supported_ciphers))}",
-            )
+    warnings.extend(check_cipher(node.cipher, proto_caps, platform, with_suggestion=True))
+    warnings.extend(
+        check_allowed_option(
+            node.plugin, proto_caps, "plugins",
+            label="Plugin", field="plugin", platform=platform, plural="plugins",
         )
-    if node.plugin:
-        supported_plugins = proto_caps.get("plugins", set())
-        if node.plugin not in supported_plugins:
-            warnings.append(
-                IssueDraft(
-                    severity=IssueSeverity.ERROR,
-                    message=f"Plugin '{node.plugin}' is not supported by {platform}",
-                    field="plugin",
-                    suggestion=f"Supported plugins: {', '.join(sorted(supported_plugins))}"
-                    if supported_plugins
-                    else "No plugins supported",
-                )
-            )
+    )
     return warnings
 
 

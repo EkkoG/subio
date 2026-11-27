@@ -3,7 +3,7 @@ from __future__ import annotations
 import copy
 
 import subio_v2.protocols as protocol_registry
-from subio_v2.core.nodes import Node, SourcePassthroughNode
+from subio_v2.core.nodes import Node, SSHNode, SourcePassthroughNode
 
 _OPAQUE_USER_OVERRIDE_FIELDS = frozenset({"server", "port"})
 
@@ -43,6 +43,8 @@ def clone_node_for_user(node: Node, username: str) -> Node | None:
         ):
             raise ValueError(f"Invalid port override for user '{username}'")
         setattr(new_node, normalized_key, value)
+        if isinstance(new_node, SSHNode) and normalized_key == "private_key":
+            new_node.keystore_id = None
 
     new_node.users = None
     return new_node

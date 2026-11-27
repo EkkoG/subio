@@ -1,6 +1,6 @@
 import pytest
 
-from subio_v2.adapters.catalog import get_emitter, get_parser
+from subio_v2.adapters.catalog import get_emitter
 from subio_v2.adapters.surge.parser import SurgeParser
 from tests.test_subio_v2_review_fidelity import _wg
 

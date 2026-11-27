@@ -1,5 +1,11 @@
 from __future__ import annotations
 
+from subio_v2.adapters.checks import (
+    check_cipher,
+    check_reality,
+    check_smux,
+    check_transport,
+)
 from subio_v2.adapters.clash_family.codecs._base import StructuredClashProtocolCodec
 from subio_v2.adapters.clash_family.codecs._dialects import (
     VMESS_CIPHERS_STASH,
@@ -12,8 +18,8 @@ from subio_v2.adapters.clash_family.codecs._fields import (
     tls_group,
     transport_group,
 )
-from subio_v2.core.nodes import Network, Node, Protocol, VmessNode
-from subio_v2.core.results import IssueDraft, IssueSeverity
+from subio_v2.core.nodes import Node, Protocol, VmessNode
+from subio_v2.core.results import IssueDraft
 from subio_v2.protocols.values import (
     TRANSPORT_GRPC,
     TRANSPORT_H2,
@@ -22,7 +28,30 @@ from subio_v2.protocols.values import (
     TRANSPORT_WS,
     VMESS_CIPHERS,
 )
-from subio_v2.protocols.vmess import SPEC
+from subio_v2.protocols.specs import VMESS_SPEC as SPEC
+
+
+def _decode_alter_id(value: object) -> int:
+    if value is None:
+        return 0
+    if type(value) is bool:
+        raise ValueError("alterId must be an integer")
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        try:
+            return int(value)
+        except ValueError as exc:
+            raise ValueError("alterId must be an integer") from exc
+    raise ValueError("alterId must be an integer")
+
+
+def _decode_global_padding(value: object) -> bool:
+    if value is None:
+        return False
+    if type(value) is not bool:
+        raise ValueError("global-padding must be a boolean")
+    return value
 
 
 class VmessCodec(StructuredClashProtocolCodec):
@@ -71,7 +100,7 @@ class VmessCodec(StructuredClashProtocolCodec):
             "alterId",
             "alter_id",
             default=0,
-            decode=lambda value: int(value or 0),
+            decode=_decode_alter_id,
             emit_policy=EmitPolicy.ALWAYS,
         ),
         scalar_field("cipher", default="auto", emit_policy=EmitPolicy.ALWAYS),
@@ -79,7 +108,7 @@ class VmessCodec(StructuredClashProtocolCodec):
             "global-padding",
             "global_padding",
             default=False,
-            decode=bool,
+            decode=_decode_global_padding,
             emit_policy=EmitPolicy.TRUTHY,
         ),
         scalar_field(
@@ -101,62 +130,12 @@ class VmessCodec(StructuredClashProtocolCodec):
     def check(self, node: Node, proto_caps: dict, platform: str) -> list[IssueDraft]:
         if not isinstance(node, VmessNode):
             return []
-        warnings: list[IssueDraft] = []
-        supported_ciphers = proto_caps.get("ciphers", set())
-        if node.cipher and node.cipher not in supported_ciphers:
-            warnings.append(
-                IssueDraft(
-                    severity=IssueSeverity.ERROR,
-                    message=f"Cipher '{node.cipher}' is not supported by {platform}",
-                    field="cipher",
-                )
-            )
-
-        supported_transports = proto_caps.get("transports", set())
-        network = node.transport.network_value if node.transport else "tcp"
-        unknown_network = node.transport and not isinstance(
-            node.transport.network, Network
-        )
-        if (
-            supported_transports
-            and network not in supported_transports
-            and not (platform == "mihomo" and unknown_network and node.source_context is not None
-                     and node.source_context.dialect == platform)
-        ):
-            warnings.append(
-                IssueDraft(
-                    severity=IssueSeverity.ERROR,
-                    message=f"Transport '{network}' is not supported by {platform}",
-                    field="transport.network",
-                    suggestion=f"Supported transports: {', '.join(sorted(supported_transports))}",
-                )
-            )
-
-        if (
-            node.smux
-            and node.smux.enabled
-            and "smux" not in proto_caps.get("features", set())
-        ):
-            warnings.append(
-                IssueDraft(
-                    severity=IssueSeverity.WARNING,
-                    message=f"SMUX is not supported by {platform}, will be ignored",
-                    field="smux",
-                )
-            )
-        if (
-            node.tls
-            and node.tls.reality_opts
-            and "reality" not in proto_caps.get("features", set())
-        ):
-            warnings.append(
-                IssueDraft(
-                    severity=IssueSeverity.ERROR,
-                    message=f"Reality is not supported for VMess on {platform}",
-                    field="reality",
-                )
-            )
-        return warnings
+        return [
+            *check_cipher(node.cipher, proto_caps, platform),
+            *check_transport(node, proto_caps, platform, allow_mihomo_unknown=True),
+            *check_smux(node, proto_caps, platform),
+            *check_reality(node, proto_caps, platform, protocol_label="VMess"),
+        ]
 
 
 CODEC = VmessCodec()

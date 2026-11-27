@@ -316,7 +316,7 @@ class HttpNode(BaseNode):
 
 @dataclass
 class WireguardPeer:
-    server: str
+    server: str = field(repr=False)
     port: int
     public_key: str
     allowed_ips: List[str]

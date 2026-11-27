@@ -117,8 +117,6 @@ class TrustTunnelCodec(StructuredClashProtocolCodec):
             ("max_connections", node.max_connections),
             ("min_streams", node.min_streams),
             ("max_streams", node.max_streams),
-            ("client_fingerprint", node.tls.client_fingerprint),
-            ("verify_name", node.tls.verify_name),
             ("smux", node.smux.enabled),
         ):
             if value is not None and value is not False:
@@ -127,23 +125,6 @@ class TrustTunnelCodec(StructuredClashProtocolCodec):
                         severity=IssueSeverity.WARNING,
                         message=f"Trust Tunnel field '{field}' is Mihomo-only",
                         field=field,
-                        code="conversion.unconsumed-source-field",
-                    )
-                )
-        for field, value in (
-            ("ech_opts", node.tls.ech_opts),
-            ("certificate", node.tls.certificate),
-            ("private_key", node.tls.private_key),
-        ):
-            if value:
-                warnings.append(
-                    IssueDraft(
-                        severity=IssueSeverity.ERROR,
-                        message=(
-                            f"Trust Tunnel TLS field '{field}' cannot be "
-                            "represented by Stash"
-                        ),
-                        field=f"tls.{field}",
                         code="conversion.unconsumed-source-field",
                     )
                 )

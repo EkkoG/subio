@@ -26,9 +26,12 @@ class SingBoxParser:
 
     def parse_result(self, content: Any) -> ParseResult:
         if isinstance(content, str):
+            def _reject_constant(value: str) -> None:
+                raise ValueError(f"Invalid JSON constant: {value}")
+
             try:
-                data = json.loads(content)
-            except json.JSONDecodeError as exc:
+                data = json.loads(content, parse_constant=_reject_constant)
+            except (json.JSONDecodeError, ValueError, RecursionError) as exc:
                 raise ValueError(f"JSON parse error: {exc}") from exc
         elif isinstance(content, dict):
             data = content

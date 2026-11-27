@@ -33,7 +33,6 @@ from subio_v2.adapters.clash_family.codecs import (
 )
 from subio_v2.adapters.clash_family.codecs._base import (
     ClashProtocolCodec,
-    ClashTargetCodec,
 )
 from subio_v2.core.nodes import Protocol
 from subio_v2.protocols import get_definition
@@ -42,9 +41,8 @@ __all__ = [
     "all",
     "by_clash_type",
     "get",
+    "protocol_codecs_for",
     "register",
-    "target_codec",
-    "target_codecs_for",
 ]
 
 _CODECS: tuple[ClashProtocolCodec, ...] = (
@@ -104,16 +102,9 @@ def get(protocol: Protocol) -> ClashProtocolCodec | None:
     return _registry.get(protocol)
 
 
-def target_codec(target: str, protocol: Protocol) -> ClashTargetCodec | None:
-    codec = _registry.get(protocol)
-    if codec is None or not codec.supports_dialect(target):
-        return None
-    return ClashTargetCodec(target=target, protocol_codec=codec)
-
-
-def target_codecs_for(target: str) -> dict[Protocol, ClashTargetCodec]:
+def protocol_codecs_for(target: str) -> dict[Protocol, ClashProtocolCodec]:
     return {
-        protocol: ClashTargetCodec(target=target, protocol_codec=codec)
+        protocol: codec
         for protocol, codec in _registry.items()
         if codec.supports_dialect(target)
     }

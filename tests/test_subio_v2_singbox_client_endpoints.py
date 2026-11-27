@@ -49,9 +49,9 @@ def _openvpn() -> dict:
         "username": "alice",
         "password": "openvpn-secret",
         "tls": {
-            "certificate": "ca-secret",
-            "client_certificate": "client-cert-secret",
-            "client_key": "client-key-secret",
+            "certificate": "-----BEGIN CERTIFICATE-----\nca-secret\n-----END CERTIFICATE-----",
+            "client_certificate": "-----BEGIN CERTIFICATE-----\nclient-cert-secret\n-----END CERTIFICATE-----",
+            "client_key": "-----BEGIN PRIVATE KEY-----\nclient-key-secret\n-----END PRIVATE KEY-----",
         },
         "data_ciphers": ["AES-256-GCM", "CHACHA20-POLY1305"],
         "data_ciphers_fallback": "AES-128-GCM",
@@ -84,9 +84,9 @@ def _openvpn_node() -> OpenVPNNode:
         data_ciphers_fallback="AES-128-GCM",
         auth="SHA256",
         comp_lzo="adaptive",
-        ca="ca-secret",
-        certificate="client-cert-secret",
-        private_key="client-key-secret",
+        ca="-----BEGIN CERTIFICATE-----\nca-secret\n-----END CERTIFICATE-----",
+        certificate="-----BEGIN CERTIFICATE-----\nclient-cert-secret\n-----END CERTIFICATE-----",
+        private_key="-----BEGIN PRIVATE KEY-----\nclient-key-secret\n-----END PRIVATE KEY-----",
         username="alice",
         password="openvpn-secret",
         mtu=1420,
@@ -277,7 +277,7 @@ def test_openvpn_empty_tls_client_credentials_normalize_to_omitted_values():
     assert node.certificate is None
     assert node.private_key is None
     encoded = encode_endpoint(node)
-    assert encoded["tls"] == {"certificate": "ca-secret"}
+    assert encoded["tls"] == {"certificate": _openvpn()["tls"]["certificate"]}
     assert SingBoxParser().parse_result({"endpoints": [encoded]}).nodes == [node]
 
 

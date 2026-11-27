@@ -1,5 +1,10 @@
-from subio_v2.core.results import IssueDraft, IssueSeverity
-from subio_v2.adapters.checks import vless_security_requirements
+from subio_v2.core.results import IssueDraft
+from subio_v2.adapters.checks import (
+    check_allowed_option,
+    check_reality,
+    check_transport,
+    vless_security_requirements,
+)
 import urllib.parse
 
 from subio_v2.adapters.links.codecs._base import (
@@ -191,42 +196,14 @@ def check(node: Node, proto_caps: dict, platform: str) -> list[IssueDraft]:
     if not isinstance(node, VlessNode):
         return []
     warnings = vless_security_requirements(node)
-    supported_transports = proto_caps.get("transports", set())
-    network = node.transport.network_value if node.transport else "tcp"
-    if supported_transports and network not in supported_transports:
-        warnings.append(
-            IssueDraft(
-                severity=IssueSeverity.ERROR,
-                message=f"Transport '{network}' is not supported by {platform}",
-                field="transport.network",
-                suggestion=f"Supported transports: {', '.join(sorted(supported_transports))}",
-            )
+    warnings.extend(check_transport(node, proto_caps, platform))
+    warnings.extend(
+        check_allowed_option(
+            node.flow, proto_caps, "flows",
+            label="Flow", field="flow", platform=platform, plural="flows",
         )
-    if node.flow:
-        supported_flows = proto_caps.get("flows", set())
-        if node.flow not in supported_flows:
-            warnings.append(
-                IssueDraft(
-                    severity=IssueSeverity.ERROR,
-                    message=f"Flow '{node.flow}' is not supported by {platform}",
-                    field="flow",
-                    suggestion=f"Supported flows: {', '.join(sorted(supported_flows))}"
-                    if supported_flows
-                    else "No flows supported",
-                )
-            )
-    if (
-        node.tls
-        and node.tls.reality_opts
-        and ("reality" not in proto_caps.get("features", set()))
-    ):
-        warnings.append(
-            IssueDraft(
-                severity=IssueSeverity.ERROR,
-                message=f"Reality is not supported by {platform}",
-                field="reality",
-            )
-        )
+    )
+    warnings.extend(check_reality(node, proto_caps, platform))
     return warnings
 
 

@@ -391,3 +391,107 @@ proxies:
         "salamander-password=secret" in SurgeEmitter().emit_result([hysteria2]).content
     )
     assert V2RayNEmitter().check_node(vmess).supported is False
+
+
+def test_hysteria_mbps_and_http_variants_convert_to_singbox():
+    from subio_v2.adapters.catalog import get_emitter
+    from subio_v2.core.nodes import HttpNode, HttpVariant, TLSSettings
+
+    hy = ClashParser().parse_result(
+        {
+            "proxies": [
+                {
+                    "name": "hy-mbps",
+                    "type": "hysteria",
+                    "server": "hy.example.test",
+                    "port": 443,
+                    "up-speed": 10,
+                    "down-speed": 50,
+                    "auth-str": "secret",
+                }
+            ]
+        }
+    ).nodes[0]
+    assert hy.up is None and hy.down is None
+    sb_hy = get_emitter("sing-box").emit_result([hy])
+    assert not sb_hy.errors
+    assert sb_hy.content["outbounds"][0]["up_mbps"] == 10
+
+    http_node = HttpNode(
+        name="https-explicit",
+        server="proxy.example.test",
+        port=443,
+        udp=False,
+        variant=HttpVariant.HTTPS,
+        tls=TLSSettings(enabled=True),
+    )
+    sb_http = get_emitter("sing-box").emit_result([http_node])
+    assert not sb_http.errors
+    assert sb_http.content["outbounds"][0]["type"] == "http"
+
+
+def test_bool_versions_and_surge_wireguard_list_ip_do_not_bypass_or_crash():
+    from subio_v2.adapters.catalog import get_emitter
+    from subio_v2.core.nodes import (
+        HttpNode,
+        ShadowTLSNode,
+        SnellNode,
+        TLSSettings,
+        WireguardNode,
+    )
+
+    assert not SurgeEmitter().check_node(
+        SnellNode(name="s", server="example.test", port=443, psk="p", version=True)
+    ).supported
+    assert not ClashEmitter().check_node(
+        SnellNode(name="s", server="example.test", port=443, psk="p", version=True)
+    ).supported
+    assert not get_emitter("sing-box").check_node(
+        ShadowTLSNode(name="st", server="example.test", port=443, udp=False, version=True)
+    ).supported
+
+    wg_list = WireguardNode(
+        name="wg",
+        server="wg.example.test",
+        port=51820,
+        private_key="priv",
+        public_key="pub",
+        interface_ip=["10.0.0.2/32", "10.0.0.3/32"],
+    )
+    wg_emit = SurgeEmitter().emit_result([wg_list])
+    assert wg_emit.supported_nodes == []
+    assert any(issue.field == "interface_ip" for issue in wg_emit.errors)
+
+    plain_http = HttpNode(
+        name="plain",
+        server="example.test",
+        port=80,
+        tls=TLSSettings(enabled=False, server_name="leak.example.test", skip_cert_verify=True),
+    )
+    out = SurgeEmitter().emit_result([plain_http]).content
+    assert "sni=" not in out and "skip-cert-verify=" not in out
+
+
+def test_v2rayn_parser_handles_unpadded_base64_trojan_colon_password_and_validates_nodes():
+    import base64
+    from subio_v2.adapters.links.parser import V2RayNParser
+
+    raw = "trojan://user%3Apass:extra@example.test:443#t1\nvless://uuid@example.test#no-port\n"
+    encoded = base64.b64encode(raw.encode()).decode().rstrip("=")
+    parsed = V2RayNParser().parse_result(encoded)
+    assert len(parsed.nodes) == 1
+    assert parsed.nodes[0].name == "t1"
+    assert parsed.nodes[0].password == "user:pass:extra"
+    assert parsed.issues and any("port" in issue.field for issue in parsed.issues)
+
+
+def test_subio_schema_marks_wireguard_peer_required_fields():
+    from subio_v2.adapters.subio.schema import build_json_schema
+
+    schema = build_json_schema()
+    assert schema["$defs"]["WireguardPeer"]["required"] == [
+        "allowed_ips",
+        "port",
+        "public_key",
+        "server",
+    ]

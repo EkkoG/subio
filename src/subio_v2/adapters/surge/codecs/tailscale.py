@@ -62,7 +62,6 @@ def check_tailscale(node: Node, proto_caps: dict) -> list[IssueDraft]:
         ("ephemeral", node.ephemeral),
         ("accept_routes", node.accept_routes),
         ("exit_node_allow_lan_access", node.exit_node_allow_lan_access),
-        ("routing_mark", node.routing_mark),
     ):
         if value:
             warnings.append(

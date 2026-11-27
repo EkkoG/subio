@@ -48,7 +48,7 @@ def check(node: Node, proto_caps: dict, platform: str) -> list[IssueDraft]:
             actual_version = 5
         elif node.token:
             actual_version = 4
-    if actual_version:
+    if actual_version is not None:
         supported_versions = proto_caps.get("versions", set())
         if supported_versions and actual_version not in supported_versions:
             warnings.append(
@@ -59,14 +59,6 @@ def check(node: Node, proto_caps: dict, platform: str) -> list[IssueDraft]:
                     suggestion=f"Supported versions: {', '.join((str(v) for v in sorted(supported_versions)))}",
                 )
             )
-    if node.dialer_proxy and node.ports:
-        warnings.append(
-            IssueDraft(
-                severity=IssueSeverity.ERROR,
-                message="TUIC port hopping cannot be combined with underlying-proxy",
-                field="ports",
-            )
-        )
     return warnings
 
 

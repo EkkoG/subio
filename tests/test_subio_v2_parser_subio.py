@@ -427,7 +427,7 @@ nodes:
 
 
 def test_subio_native_format_decodes_canonical_mapping_objects():
-    result = SubioParser().parse_result(
+    result = SubioParser(source_kind="local").parse_result(
         """
 version: 2
 nodes:

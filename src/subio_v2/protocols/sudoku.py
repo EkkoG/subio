@@ -170,7 +170,6 @@ SPEC = ProtocolSpec(
     validator=_validate,
     node_class=SudokuNode,
     user_override_fields=frozenset({"server", "port"}),
-    terminal_native_user_override_fields=frozenset({"server", "port"}),
     terminal_native_fields=frozenset(
         {
             "aead_method",

@@ -1,3 +1,4 @@
+from subio_v2.adapters.checks import check_reality, check_transport
 from subio_v2.core.results import IssueDraft, IssueSeverity
 import urllib.parse
 
@@ -86,6 +87,8 @@ def parse(line: str) -> Node | None:
         if security not in {"tls", "reality"}:
             return None
         alpn = query["alpn"][0].split(",") if "alpn" in query else None
+        userinfo, has_at, _ = url.netloc.rpartition("@")
+        password = urllib.parse.unquote(userinfo) if has_at and userinfo else None
         return TrojanNode(
             name=(
                 urllib.parse.unquote(url.fragment)
@@ -95,9 +98,7 @@ def parse(line: str) -> Node | None:
             type=Protocol.TROJAN,
             server=url.hostname,
             port=url.port,
-            password=urllib.parse.unquote(url.username)
-            if url.username
-            else url.username,
+            password=password,
             transport=transport,
             tls=TLSSettings(
                 enabled=True,
@@ -127,41 +128,8 @@ def check(node: Node, proto_caps: dict, platform: str) -> list[IssueDraft]:
         warnings.append(IssueDraft(IssueSeverity.ERROR,
             "Trojan links require TLS", "tls.enabled",
             code="conversion.unsupported-platform-field"))
-    supported_transports = proto_caps.get("transports", set())
-    network = node.transport.network_value if node.transport else "tcp"
-    if supported_transports and network not in supported_transports:
-        warnings.append(
-            IssueDraft(
-                severity=IssueSeverity.ERROR,
-                message=f"Transport '{network}' is not supported by {platform}",
-                field="transport.network",
-                suggestion=f"Supported transports: {', '.join(sorted(supported_transports))}",
-            )
-        )
-    if (
-        node.smux
-        and node.smux.enabled
-        and ("smux" not in proto_caps.get("features", set()))
-    ):
-        warnings.append(
-            IssueDraft(
-                severity=IssueSeverity.WARNING,
-                message=f"SMUX is not supported by {platform}, will be ignored",
-                field="smux",
-            )
-        )
-    if (
-        node.tls
-        and node.tls.reality_opts
-        and ("reality" not in proto_caps.get("features", set()))
-    ):
-        warnings.append(
-            IssueDraft(
-                severity=IssueSeverity.ERROR,
-                message=f"Reality is not supported for Trojan on {platform}",
-                field="reality",
-            )
-        )
+    warnings.extend(check_transport(node, proto_caps, platform))
+    warnings.extend(check_reality(node, proto_caps, platform, protocol_label="Trojan"))
     return warnings
 
 

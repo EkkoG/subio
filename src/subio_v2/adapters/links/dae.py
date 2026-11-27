@@ -5,8 +5,8 @@ dae emitter
 dae 订阅文件所需的纯文本 URL 列表（每行一条）。
 
 dae dialer chain 支持：当节点的 `dialer_proxy` 指向同一 emit 列表中
-的另一节点时，输出 `'name': 'link -> dialer_link'`；否则降级为单节点
-链接并发出 warning。
+的另一节点时，输出 `'name': 'link -> dialer_link'`；缺失或成环时产生
+ERROR 并拒绝输出该节点。
 """
 
 from subio_v2.adapters.base import BaseEmitter
@@ -74,7 +74,7 @@ class DaeEmitter(BaseEmitter):
         for node in candidate_nodes:
             try:
                 chain_url = self._build_chain_url(
-                    node, node_by_name, url_by_id, visiting=set()
+                    node, node_by_name, url_by_id, visiting=[]
                 )
             except Exception as exc:
                 issues.append(
@@ -112,7 +112,7 @@ class DaeEmitter(BaseEmitter):
         node: Node,
         node_by_name: dict[str, Node],
         url_by_id: dict[int, str],
-        visiting: set[str],
+        visiting: list[str],
     ) -> str:
         """Resolve the complete dialer chain and reject missing targets or cycles."""
         if node.name in visiting:
@@ -130,11 +130,11 @@ class DaeEmitter(BaseEmitter):
                 f"Node '{node.name}' references unknown dialer_proxy '{dialer_name}'"
             )
 
-        visiting.add(node.name)
+        visiting.append(node.name)
         try:
             dialer_url = self._build_chain_url(
                 dialer_node, node_by_name, url_by_id, visiting
             )
         finally:
-            visiting.remove(node.name)
+            visiting.pop()
         return f"{url} -> {dialer_url}"

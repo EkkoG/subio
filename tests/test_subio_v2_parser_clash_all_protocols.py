@@ -23,7 +23,7 @@ from subio_v2.core.nodes import (
 
 
 def _roundtrip(yaml_text: str) -> list[dict]:
-    nodes = ClashParser().parse_result(yaml_text).nodes
+    nodes = ClashParser(source_kind="local").parse_result(yaml_text).nodes
     out = ClashEmitter().emit_result(nodes).content
     return out["proxies"]
 
@@ -63,7 +63,7 @@ proxies:
   - {name: dr1, type: direct}
   - {name: dn1, type: dns}
 """
-    nodes = ClashParser().parse_result(yaml_text).nodes
+    nodes = ClashParser(source_kind="local").parse_result(yaml_text).nodes
     assert len(nodes) == 25
     types = {n.type for n in nodes}
     assert Protocol.SHADOWSOCKS in types
@@ -116,7 +116,7 @@ proxies:
     udp-over-tcp: false
     udp-over-tcp-version: 0
 """
-    nodes = ClashParser().parse_result(yaml_text).nodes
+    nodes = ClashParser(source_kind="local").parse_result(yaml_text).nodes
     nodes_by_name = {node.name: node for node in nodes}
     assert nodes_by_name["ss-uot-enabled"].extra["udp-over-tcp"] is True
     assert nodes_by_name["ss-uot-enabled"].extra["udp-over-tcp-version"] == 2
@@ -145,7 +145,7 @@ proxies:
     udp-relay-mode: quic
     heartbeat-interval: 15000
 """
-    nodes = ClashParser().parse_result(yaml_text).nodes
+    nodes = ClashParser(source_kind="local").parse_result(yaml_text).nodes
     assert nodes[0].type == Protocol.TUIC
     assert nodes[0].extra.get("congestion-controller") == "bbr"
     proxies = ClashEmitter().emit_result(nodes).content["proxies"]
@@ -165,7 +165,7 @@ proxies:
       enabled: false
       count: 0
 """
-    nodes = ClashParser().parse_result(yaml_text).nodes
+    nodes = ClashParser(source_kind="local").parse_result(yaml_text).nodes
 
     assert len(nodes) == 1
     assert isinstance(nodes[0], SourcePassthroughNode)

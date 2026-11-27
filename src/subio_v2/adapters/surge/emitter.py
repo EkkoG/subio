@@ -60,7 +60,7 @@ class SurgeEmitter(BaseEmitter):
 
     def _generate_keystore_id(self, node: SSHNode) -> str:
         content = f"{node.name}:{node.private_key}"
-        hash_obj = hashlib.md5(content.encode("utf-8"))
+        hash_obj = hashlib.sha256(content.encode("utf-8"))
         return hash_obj.hexdigest()[:8]
 
     @staticmethod
@@ -693,8 +693,8 @@ class SurgeEmitter(BaseEmitter):
     def _common_opts(self, node: Node) -> list[str]:
         config_parts: list[str] = []
         tls = getattr(node, "tls", None)
-        if tls:
-            if isinstance(node, (VmessNode, VlessNode)) and tls.enabled:
+        if tls and tls.enabled:
+            if isinstance(node, (VmessNode, VlessNode)):
                 config_parts.append("tls=true")
             if tls.skip_cert_verify:
                 config_parts.append("skip-cert-verify=true")

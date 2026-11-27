@@ -155,7 +155,11 @@ def transport_group(
     return field_group(
         consumed_keys=consumed_keys,
         node_attrs=("transport",),
-        parse_kwargs=lambda data: {"transport": parse_transport(dict(data))},
+        parse_kwargs=lambda data: {
+            "transport": parse_transport(
+                {key: data[key] for key in consumed_keys if key in data}
+            )
+        },
         emit_into=lambda out, node: emit_transport(out, getattr(node, "transport")),
     )
 

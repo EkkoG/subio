@@ -4,6 +4,7 @@ import copy
 from collections.abc import Mapping, MutableMapping
 from typing import Any
 
+from subio_v2.adapters.checks import check_snell_options
 from subio_v2.adapters.clash_family.codecs._base import StructuredClashProtocolCodec
 from subio_v2.adapters.clash_family.codecs._dialects import stash_fields
 from subio_v2.adapters.clash_family.codecs._fields import (
@@ -13,9 +14,9 @@ from subio_v2.adapters.clash_family.codecs._fields import (
     smux_group,
 )
 from subio_v2.core.dialect import DialectContext
-from subio_v2.core.nodes import Node, Protocol, SnellNode, TLSSettings
-from subio_v2.core.results import IssueDraft, IssueSeverity
-from subio_v2.protocols.snell import SPEC
+from subio_v2.core.nodes import Node, Protocol, SnellNode
+from subio_v2.core.results import IssueDraft
+from subio_v2.protocols.specs import SNELL_SPEC as SPEC
 
 
 def _parse_obfs_opts(data: Mapping[str, Any]) -> dict[str, Any]:
@@ -93,85 +94,7 @@ class SnellCodec(StructuredClashProtocolCodec):
     def check(self, node: Node, proto_caps: dict, platform: str) -> list[IssueDraft]:
         if not isinstance(node, SnellNode):
             return []
-        warnings: list[IssueDraft] = []
-        if node.tls != TLSSettings():
-            warnings.append(IssueDraft(IssueSeverity.ERROR,
-                "Snell cannot preserve an additional TLS layer", "tls",
-                code="conversion.unsupported-platform-field"))
-        version = node.version if node.version is not None else 1
-        supported_versions = proto_caps.get("versions", set())
-        if supported_versions and version not in supported_versions:
-            warnings.append(
-                IssueDraft(
-                    severity=IssueSeverity.ERROR,
-                    message=f"Snell version {version} is not supported by {platform}",
-                    field="version",
-                    suggestion=(
-                        f"Supported versions: {', '.join(str(v) for v in sorted(supported_versions))}"
-                    ),
-                )
-            )
-        if node.obfs:
-            by_version = proto_caps.get("obfs_modes_by_version", {})
-            supported_obfs = by_version.get(
-                version, proto_caps.get("obfs_modes", set())
-            )
-            if supported_obfs and node.obfs not in supported_obfs:
-                warnings.append(
-                    IssueDraft(
-                        severity=IssueSeverity.ERROR,
-                        message=f"Obfs mode '{node.obfs}' is not supported by {platform}",
-                        field="obfs",
-                    )
-                )
-            elif by_version and not supported_obfs:
-                warnings.append(
-                    IssueDraft(
-                        severity=IssueSeverity.ERROR,
-                        message=(
-                            f"Snell version {version} does not support obfs on {platform}"
-                        ),
-                        field="obfs",
-                    )
-                )
-        if node.reuse is not None:
-            reuse_versions = proto_caps.get("reuse_versions", set())
-            if reuse_versions and version not in reuse_versions:
-                warnings.append(
-                    IssueDraft(
-                        severity=IssueSeverity.ERROR,
-                        message=(
-                            f"Snell version {version} does not support reuse on {platform}"
-                        ),
-                        field="reuse",
-                    )
-                )
-        if node.udp_port is not None and version < 3:
-            warnings.append(
-                IssueDraft(
-                    severity=IssueSeverity.ERROR,
-                    message=f"Snell version {version} does not support udp-port",
-                    field="udp_port",
-                )
-            )
-        if node.udp_port is not None:
-            warnings.append(
-                IssueDraft(
-                    severity=IssueSeverity.ERROR,
-                    message=f"Snell udp-port cannot be represented by {platform}",
-                    field="udp_port",
-                    code="conversion.unconsumed-source-field",
-                )
-            )
-        if node.mode and version != 6:
-            warnings.append(
-                IssueDraft(
-                    severity=IssueSeverity.ERROR,
-                    message="Snell mode is only supported by version 6",
-                    field="mode",
-                )
-            )
-        return warnings
+        return check_snell_options(node, proto_caps, platform, disallow_udp_port=True)
 
 
 CODEC = SnellCodec()

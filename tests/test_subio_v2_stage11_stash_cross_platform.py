@@ -61,7 +61,7 @@ def _stage11_stash_source():
 
 def test_stage11_stash_protocols_round_trip_documented_fields():
     source = _stage11_stash_source()
-    parsed = StashParser().parse_result(source)
+    parsed = StashParser(source_kind="local").parse_result(source)
 
     assert parsed.issues == []
     assert {node.type.value for node in parsed.nodes} == STAGE11_PROTOCOLS
@@ -80,7 +80,7 @@ def test_stage11_stash_protocols_round_trip_documented_fields():
 
     assert emission.errors == []
     assert emission.content == source
-    reparsed = StashParser().parse_result(emission.content)
+    reparsed = StashParser(source_kind="local").parse_result(emission.content)
     assert reparsed.issues == []
     assert reparsed.nodes == parsed.nodes
 

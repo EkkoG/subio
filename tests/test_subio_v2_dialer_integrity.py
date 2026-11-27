@@ -3,7 +3,7 @@ import json
 import pytest
 import yaml
 
-from subio_v2.adapters.catalog import get_emitter, get_parser
+from subio_v2.adapters.catalog import get_emitter
 from subio_v2.adapters.surge.parser import SurgeParser
 from subio_v2.core.errors import ArtifactGenerationError
 from subio_v2.core.nodes import ShadowsocksNode

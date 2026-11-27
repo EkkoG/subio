@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from subio_v2.adapters.checks import check_cipher, check_reality, check_transport
 from subio_v2.adapters.surge.codecs._base import (
     SurgeUdpBehavior,
     _spec,
@@ -15,7 +16,7 @@ from subio_v2.core.nodes import (
     Protocol,
     VmessNode,
 )
-from subio_v2.core.results import IssueDraft, IssueSeverity
+from subio_v2.core.results import IssueDraft
 
 
 def parse_vmess(context: SurgeProtocolParseContext) -> Node:
@@ -37,52 +38,11 @@ def parse_vmess(context: SurgeProtocolParseContext) -> Node:
 def check_vmess(node: Node, proto_caps: dict) -> list[IssueDraft]:
     if not isinstance(node, VmessNode):
         return []
-    warnings: list[IssueDraft] = []
-    supported_ciphers = proto_caps.get("ciphers", set())
-    if node.cipher and node.cipher not in supported_ciphers:
-        warnings.append(
-            IssueDraft(
-                severity=IssueSeverity.ERROR,
-                message=f"Cipher '{node.cipher}' is not supported by surge",
-                field="cipher",
-            )
-        )
-    supported_transports = proto_caps.get("transports", set())
-    network = node.transport.network_value if node.transport else "tcp"
-    if supported_transports and network not in supported_transports:
-        warnings.append(
-            IssueDraft(
-                severity=IssueSeverity.ERROR,
-                message=f"Transport '{network}' is not supported by surge",
-                field="transport.network",
-                suggestion=f"Supported transports: {', '.join(sorted(supported_transports))}",
-            )
-        )
-    if (
-        node.smux
-        and node.smux.enabled
-        and ("smux" not in proto_caps.get("features", set()))
-    ):
-        warnings.append(
-            IssueDraft(
-                severity=IssueSeverity.WARNING,
-                message="SMUX is not supported by surge, will be ignored",
-                field="smux",
-            )
-        )
-    if (
-        node.tls
-        and node.tls.reality_opts
-        and ("reality" not in proto_caps.get("features", set()))
-    ):
-        warnings.append(
-            IssueDraft(
-                severity=IssueSeverity.ERROR,
-                message="Reality is not supported for VMess on surge",
-                field="reality",
-            )
-        )
-    return warnings
+    return [
+        *check_cipher(node.cipher, proto_caps, "surge"),
+        *check_transport(node, proto_caps, "surge"),
+        *check_reality(node, proto_caps, "surge", protocol_label="VMess"),
+    ]
 
 
 def emit_vmess(node: Node, _: dict[int, str]) -> list[str]:

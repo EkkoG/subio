@@ -1,3 +1,4 @@
+from subio_v2.adapters.checks import check_cipher, check_reality, check_transport
 from subio_v2.core.results import IssueDraft, IssueSeverity
 import base64
 import json
@@ -90,13 +91,17 @@ def parse(line: str) -> Node | None:
             transport.path = path.split(",") if path else None
             if data.get("host"):
                 transport.headers = {"Host": data["host"]}
+        raw_port = data.get("port")
+        raw_aid = data.get("aid", 0)
+        if type(raw_port) is bool or type(raw_aid) is bool:
+            return None
         return VmessNode(
             name=data.get("ps", "VMess"),
             type=Protocol.VMESS,
             server=data.get("add"),
-            port=int(data.get("port")),
+            port=int(raw_port),
             uuid=data.get("id"),
-            alter_id=int(data.get("aid", 0)),
+            alter_id=int(raw_aid),
             cipher=data.get("scy", "auto"),
             transport=transport,
             tls=TLSSettings(
@@ -117,50 +122,9 @@ def check(node: Node, proto_caps: dict, platform: str) -> list[IssueDraft]:
         warnings.append(IssueDraft(IssueSeverity.ERROR,
             "VMess links cannot preserve skipped certificate verification",
             "tls.skip_cert_verify", code="conversion.unsupported-platform-field"))
-    supported_ciphers = proto_caps.get("ciphers", set())
-    if node.cipher and node.cipher not in supported_ciphers:
-        warnings.append(
-            IssueDraft(
-                severity=IssueSeverity.ERROR,
-                message=f"Cipher '{node.cipher}' is not supported by {platform}",
-                field="cipher",
-            )
-        )
-    supported_transports = proto_caps.get("transports", set())
-    network = node.transport.network_value if node.transport else "tcp"
-    if supported_transports and network not in supported_transports:
-        warnings.append(
-            IssueDraft(
-                severity=IssueSeverity.ERROR,
-                message=f"Transport '{network}' is not supported by {platform}",
-                field="transport.network",
-                suggestion=f"Supported transports: {', '.join(sorted(supported_transports))}",
-            )
-        )
-    if (
-        node.smux
-        and node.smux.enabled
-        and ("smux" not in proto_caps.get("features", set()))
-    ):
-        warnings.append(
-            IssueDraft(
-                severity=IssueSeverity.WARNING,
-                message=f"SMUX is not supported by {platform}, will be ignored",
-                field="smux",
-            )
-        )
-    if (
-        node.tls
-        and node.tls.reality_opts
-        and ("reality" not in proto_caps.get("features", set()))
-    ):
-        warnings.append(
-            IssueDraft(
-                severity=IssueSeverity.ERROR,
-                message=f"Reality is not supported for VMess on {platform}",
-                field="reality",
-            )
-        )
+    warnings.extend(check_cipher(node.cipher, proto_caps, platform))
+    warnings.extend(check_transport(node, proto_caps, platform))
+    warnings.extend(check_reality(node, proto_caps, platform, protocol_label="VMess"))
     return warnings
 
 

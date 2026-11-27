@@ -573,6 +573,12 @@
           "type": "string"
         }
       },
+      "required": [
+        "allowed_ips",
+        "port",
+        "public_key",
+        "server"
+      ],
       "type": "object"
     },
     "jsonValue": {

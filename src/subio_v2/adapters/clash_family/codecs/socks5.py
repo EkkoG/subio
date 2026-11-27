@@ -9,7 +9,7 @@ from subio_v2.adapters.clash_family.codecs._fields import (
 )
 from subio_v2.core.nodes import Node, Protocol, Socks5Node
 from subio_v2.core.results import IssueDraft, IssueSeverity
-from subio_v2.protocols.socks5 import SPEC
+from subio_v2.protocols.specs import SOCKS5_SPEC as SPEC
 
 
 class Socks5Codec(StructuredClashProtocolCodec):

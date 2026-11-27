@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Dict
 
+from subio_v2.adapters.checks import check_tuic_version
 from subio_v2.adapters.clash_family.codecs._base import StructuredClashProtocolCodec
 from subio_v2.adapters.clash_family.codecs._dialects import stash_fields
 from subio_v2.adapters.clash_family.codecs._fields import (
@@ -96,26 +97,7 @@ class TUICCodec(StructuredClashProtocolCodec):
     def check(self, node: Node, proto_caps: dict, platform: str) -> list[IssueDraft]:
         if not isinstance(node, TUICNode):
             return []
-        warnings: list[IssueDraft] = []
-        actual_version = node.version
-        if actual_version is None:
-            if node.uuid or node.password:
-                actual_version = 5
-            elif node.token:
-                actual_version = 4
-        if actual_version:
-            supported_versions = proto_caps.get("versions", set())
-            if supported_versions and actual_version not in supported_versions:
-                warnings.append(
-                    IssueDraft(
-                        severity=IssueSeverity.ERROR,
-                        message=f"TUIC version {actual_version} is not supported by {platform}",
-                        field="version",
-                        suggestion=(
-                            f"Supported versions: {', '.join(str(v) for v in sorted(supported_versions))}"
-                        ),
-                    )
-                )
+        warnings = check_tuic_version(node, proto_caps, platform)
         if platform != "stash" and node.dialer_proxy and node.ports:
             warnings.append(
                 IssueDraft(

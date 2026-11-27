@@ -33,9 +33,6 @@ SPEC = ProtocolSpec(
     validator=_validate,
     node_class=TrustTunnelNode,
     user_override_fields=frozenset({"server", "port", "username", "password"}),
-    terminal_native_user_override_fields=frozenset(
-        {"server", "port", "username", "password"}
-    ),
     terminal_native_fields=frozenset(
         {
             "bbr_profile",

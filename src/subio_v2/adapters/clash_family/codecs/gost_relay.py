@@ -8,7 +8,7 @@ from subio_v2.adapters.clash_family.codecs._fields import (
     tls_group,
 )
 from subio_v2.core.nodes import Protocol
-from subio_v2.protocols.gost_relay import SPEC
+from subio_v2.protocols.specs import GOST_RELAY_SPEC as SPEC
 
 
 class GostRelayCodec(StructuredClashProtocolCodec):

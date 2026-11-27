@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from subio_v2.adapters.checks import check_reality, check_transport
 from subio_v2.adapters.surge.codecs._base import (
     SurgeUdpBehavior,
     _spec,
@@ -36,44 +37,16 @@ def check_trojan(node: Node, proto_caps: dict) -> list[IssueDraft]:
         return []
     warnings: list[IssueDraft] = []
     if not node.tls.enabled:
-        warnings.append(IssueDraft(IssueSeverity.ERROR,
-            "Surge Trojan requires TLS", "tls.enabled",
-            code="conversion.unsupported-platform-field"))
-    supported_transports = proto_caps.get("transports", set())
-    network = node.transport.network_value if node.transport else "tcp"
-    if supported_transports and network not in supported_transports:
         warnings.append(
             IssueDraft(
-                severity=IssueSeverity.ERROR,
-                message=f"Transport '{network}' is not supported by surge",
-                field="transport.network",
-                suggestion=f"Supported transports: {', '.join(sorted(supported_transports))}",
+                IssueSeverity.ERROR,
+                "Surge Trojan requires TLS",
+                "tls.enabled",
+                code="conversion.unsupported-platform-field",
             )
         )
-    if (
-        node.smux
-        and node.smux.enabled
-        and ("smux" not in proto_caps.get("features", set()))
-    ):
-        warnings.append(
-            IssueDraft(
-                severity=IssueSeverity.WARNING,
-                message="SMUX is not supported by surge, will be ignored",
-                field="smux",
-            )
-        )
-    if (
-        node.tls
-        and node.tls.reality_opts
-        and ("reality" not in proto_caps.get("features", set()))
-    ):
-        warnings.append(
-            IssueDraft(
-                severity=IssueSeverity.ERROR,
-                message="Reality is not supported for Trojan on surge",
-                field="reality",
-            )
-        )
+    warnings.extend(check_transport(node, proto_caps, "surge"))
+    warnings.extend(check_reality(node, proto_caps, "surge", protocol_label="Trojan"))
     return warnings
 
 

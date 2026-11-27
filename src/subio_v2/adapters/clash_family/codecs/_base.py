@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, fields
+from dataclasses import fields
 from types import MappingProxyType
 from typing import Any, Dict
 
@@ -17,26 +17,6 @@ from subio_v2.core.dialect import DialectContext
 from subio_v2.core.nodes import BaseNode, Node, Protocol, TLSSettings
 from subio_v2.core.results import IssueDraft, IssueSeverity
 from subio_v2.protocols.spec import ProtocolSpec
-
-
-@dataclass(frozen=True)
-class ClashTargetCodec:
-    target: str
-    protocol_codec: "ClashProtocolCodec"
-
-    @property
-    def protocol(self) -> Protocol:
-        return self.protocol_codec.protocol
-
-    @property
-    def target_constraints(self) -> Mapping[str, Any]:
-        return self.protocol_codec.constraints_for_target(self.target)
-
-    def check(self, node: Node) -> list[IssueDraft]:
-        return self.protocol_codec.checker_for_target(self.target)(node)
-
-    def emit(self, node: Node, context: DialectContext | None = None) -> Dict[str, Any]:
-        return self.protocol_codec.emit_clash(node, context)
 
 
 class ClashProtocolCodec(ABC):

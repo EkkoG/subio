@@ -42,6 +42,31 @@ def parse_port(data: Dict[str, Any]) -> int:
         raise ValueError(f"invalid port: {port!r}") from e
 
 
+def parse_strict_bool(data: Dict[str, Any], key: str, default: bool = False) -> bool:
+    if key not in data or data[key] is None:
+        return default
+    value = data[key]
+    if type(value) is not bool:
+        raise ValueError(f"{key} must be a boolean")
+    return value
+
+
+def parse_strict_int(data: Dict[str, Any], key: str, default: int = 0) -> int:
+    if key not in data or data[key] is None:
+        return default
+    value = data[key]
+    if type(value) is bool:
+        raise ValueError(f"{key} must be an integer")
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        try:
+            return int(value)
+        except ValueError as exc:
+            raise ValueError(f"{key} must be an integer") from exc
+    raise ValueError(f"{key} must be an integer")
+
+
 def parse_base_fields(data: Dict[str, Any]) -> Dict[str, Any]:
     ip_version = data.get("ip-version", "dual")
     if not isinstance(ip_version, str) or ip_version not in GENERIC_IP_VERSION_VALUES:
@@ -54,10 +79,10 @@ def parse_base_fields(data: Dict[str, Any]) -> Dict[str, Any]:
         "name": data.get("name", "Unknown"),
         "server": data.get("server", "") or "",
         "port": parse_port(data),
-        "udp": data.get("udp", True),
+        "udp": parse_strict_bool(data, "udp", True),
         "ip_version": ip_version,
-        "tfo": bool(data.get("tfo", False)),
-        "mptcp": bool(data.get("mptcp", False)),
+        "tfo": parse_strict_bool(data, "tfo", False),
+        "mptcp": parse_strict_bool(data, "mptcp", False),
         "dialer_proxy": data.get("dialer-proxy"),
         "users": data.get("users"),
         "interface_name": data.get("interface-name"),
@@ -77,10 +102,10 @@ def assign_extra(
 def parse_tls(data: Dict[str, Any], *, default_enabled: bool = False) -> TLSSettings:
     ech = data.get("ech-opts")
     return TLSSettings(
-        enabled=bool(data.get("tls", default_enabled)),
+        enabled=parse_strict_bool(data, "tls", default_enabled),
         server_name=data.get("servername") or data.get("sni"),
         alpn=data.get("alpn"),
-        skip_cert_verify=bool(data.get("skip-cert-verify", False)),
+        skip_cert_verify=parse_strict_bool(data, "skip-cert-verify", False),
         certificate_sha256=data.get("fingerprint"),
         client_fingerprint=data.get("client-fingerprint"),
         verify_name=data.get("name-cert-verify"),
@@ -102,8 +127,11 @@ def parse_transport(data: Dict[str, Any]) -> TransportSettings:
     option_blocks: Dict[str, Dict[str, Any]] = {}
     for key in ("ws-opts", "h2-opts", "http-opts", "grpc-opts", "xhttp-opts"):
         value = data.get(key)
-        if isinstance(value, dict):
-            option_blocks[key] = value
+        if value is None:
+            continue
+        if not isinstance(value, dict):
+            raise ValueError(f"{key} must be a mapping")
+        option_blocks[key] = value
 
     ws_opts = option_blocks.get("ws-opts", {}) if net == "ws" else {}
     h2_opts = option_blocks.get("h2-opts", {}) if net == "h2" else {}
@@ -170,16 +198,20 @@ def parse_transport(data: Dict[str, Any]) -> TransportSettings:
 
 
 def parse_smux(data: Dict[str, Any]) -> SmuxSettings:
-    smux_data = data.get("smux") or {}
+    smux_data = data.get("smux")
+    if smux_data is None:
+        return SmuxSettings()
+    if not isinstance(smux_data, dict):
+        raise ValueError("smux must be a mapping")
     if not smux_data:
         return SmuxSettings()
     return SmuxSettings(
-        enabled=bool(smux_data.get("enabled", False)),
+        enabled=parse_strict_bool(smux_data, "enabled", False),
         protocol=smux_data.get("protocol", "smux"),
-        max_connections=int(smux_data.get("max-connections", 4)),
-        min_streams=int(smux_data.get("min-streams", 4)),
-        max_streams=int(smux_data.get("max-streams", 0)),
-        padding=bool(smux_data.get("padding", False)),
+        max_connections=parse_strict_int(smux_data, "max-connections", 4),
+        min_streams=parse_strict_int(smux_data, "min-streams", 4),
+        max_streams=parse_strict_int(smux_data, "max-streams", 0),
+        padding=parse_strict_bool(smux_data, "padding", False),
         brutal_opts=smux_data.get("brutal-opts"),
         extra={
             key: copy.deepcopy(value) for key, value in smux_data.items()

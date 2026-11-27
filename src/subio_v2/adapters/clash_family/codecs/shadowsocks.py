@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from subio_v2.adapters.checks import check_allowed_option, check_cipher
 from subio_v2.adapters.clash_family.codecs._base import StructuredClashProtocolCodec
 from subio_v2.adapters.clash_family.codecs._dialects import (
     SS_CIPHERS_STASH,
@@ -91,33 +92,13 @@ class ShadowsocksCodec(StructuredClashProtocolCodec):
                     code="conversion.unsupported-platform-field",
                 )
             )
-        supported_ciphers = proto_caps.get("ciphers", set())
-        if node.cipher and node.cipher not in supported_ciphers:
-            warnings.append(
-                IssueDraft(
-                    severity=IssueSeverity.ERROR,
-                    message=f"Cipher '{node.cipher}' is not supported by {platform}",
-                    field="cipher",
-                    suggestion=f"Supported ciphers: {', '.join(sorted(supported_ciphers))}",
-                )
+        warnings.extend(check_cipher(node.cipher, proto_caps, platform, with_suggestion=True))
+        warnings.extend(
+            check_allowed_option(
+                node.plugin, proto_caps, "plugins",
+                label="Plugin", field="plugin", platform=platform, plural="plugins",
             )
-
-        if node.plugin:
-            supported_plugins = proto_caps.get("plugins", set())
-            if node.plugin not in supported_plugins:
-                warnings.append(
-                    IssueDraft(
-                        severity=IssueSeverity.ERROR,
-                        message=f"Plugin '{node.plugin}' is not supported by {platform}",
-                        field="plugin",
-                        suggestion=(
-                            f"Supported plugins: {', '.join(sorted(supported_plugins))}"
-                            if supported_plugins
-                            else "No plugins supported"
-                        ),
-                    )
-                )
-
+        )
         return warnings
 
 

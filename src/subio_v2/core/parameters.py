@@ -31,6 +31,9 @@ def bind_document_parameters(
             raise ValueError("Parameterized provider document exceeds the string byte limit")
 
     def bind_scalar(value: str, allowed: bool) -> ParameterValue:
+        if "{{" not in value:
+            account_string(len(value.encode("utf-8")))
+            return value
         matches = list(_TOKEN.finditer(value))
         if _PARAMS_START.search(_TOKEN.sub("", value)):
             raise ValueError("Malformed provider parameter placeholder")

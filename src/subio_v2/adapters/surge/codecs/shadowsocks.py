@@ -4,6 +4,7 @@ import base64
 import binascii
 from collections.abc import Mapping
 
+from subio_v2.adapters.checks import check_allowed_option, check_cipher
 from subio_v2.adapters.surge.codecs._base import (
     SurgeUdpBehavior,
     _spec,
@@ -53,17 +54,7 @@ def parse_shadowsocks(context: SurgeProtocolParseContext) -> Node:
 def check_shadowsocks(node: Node, proto_caps: dict) -> list[IssueDraft]:
     if not isinstance(node, ShadowsocksNode):
         return []
-    warnings: list[IssueDraft] = []
-    supported_ciphers = proto_caps.get("ciphers", set())
-    if node.cipher and node.cipher not in supported_ciphers:
-        warnings.append(
-            IssueDraft(
-                severity=IssueSeverity.ERROR,
-                message=f"Cipher '{node.cipher}' is not supported by surge",
-                field="cipher",
-                suggestion=f"Supported ciphers: {', '.join(sorted(supported_ciphers))}",
-            )
-        )
+    warnings = check_cipher(node.cipher, proto_caps, "surge", with_suggestion=True)
     if node.cipher == "none":
         pass
     elif not node.password:
@@ -92,19 +83,12 @@ def check_shadowsocks(node: Node, proto_caps: dict) -> list[IssueDraft]:
                     field="password",
                 )
             )
-    if node.plugin:
-        supported_plugins = proto_caps.get("plugins", set())
-        if node.plugin not in supported_plugins:
-            warnings.append(
-                IssueDraft(
-                    severity=IssueSeverity.ERROR,
-                    message=f"Plugin '{node.plugin}' is not supported by surge",
-                    field="plugin",
-                    suggestion=f"Supported plugins: {', '.join(sorted(supported_plugins))}"
-                    if supported_plugins
-                    else "No plugins supported",
-                )
-            )
+    warnings.extend(
+        check_allowed_option(
+            node.plugin, proto_caps, "plugins",
+            label="Plugin", field="plugin", platform="surge", plural="plugins",
+        )
+    )
     return warnings
 
 

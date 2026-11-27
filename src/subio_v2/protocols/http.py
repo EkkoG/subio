@@ -21,9 +21,6 @@ SPEC = ProtocolSpec(
     node_class=HttpNode,
     validator=_validate,
     user_override_fields=frozenset({"server", "port", "username", "password"}),
-    terminal_native_user_override_fields=frozenset(
-        {"server", "port", "username", "password"}
-    ),
     terminal_native_fields=frozenset(
         {
             "always_use_connect",

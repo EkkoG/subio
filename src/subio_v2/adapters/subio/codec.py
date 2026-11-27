@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import math
 import types
 from dataclasses import MISSING, fields, is_dataclass
 from enum import StrEnum
@@ -294,8 +295,8 @@ class SubioNodeCodec:
                         f"SubIO user cannot override node field '{field_name}'",
                         code="parse.subio.unknown-field",
                     )
-                decoded_overrides[field_name] = self._decode_value(
-                    override, hints[field_name], f"{user_path}.{field_name}"
+                decoded_overrides[field_name] = self._decode_field(
+                    override, node_class, field_name, hints[field_name], f"{user_path}.{field_name}"
                 )
             users[username] = decoded_overrides
         return users
@@ -476,14 +477,20 @@ class SubioNodeCodec:
         except (TypeError, ValueError) as exc:
             raise _FieldError(path, f"Field '{path}' has an invalid object value") from exc
 
-    def _decode_json_value(self, value: Any, path: str) -> Any:
+    def _decode_json_value(self, value: Any, path: str, *, depth: int = 0) -> Any:
+        if depth > 64:
+            raise _FieldError(path, "SubIO v2 value nesting exceeds depth limit")
         if value is None:
             raise _FieldError(path, "SubIO v2 values must not be null")
-        if isinstance(value, (str, bool)) or type(value) in {int, float}:
+        if isinstance(value, (str, bool)) or type(value) is int:
+            return value
+        if type(value) is float:
+            if not math.isfinite(value):
+                raise _FieldError(path, f"Field '{path}' must be a finite number")
             return value
         if isinstance(value, list):
             return [
-                self._decode_json_value(item, f"{path}[{index}]")
+                self._decode_json_value(item, f"{path}[{index}]", depth=depth + 1)
                 for index, item in enumerate(value)
             ]
         if isinstance(value, dict):
@@ -491,7 +498,9 @@ class SubioNodeCodec:
             for key, item in value.items():
                 if not isinstance(key, str):
                     raise _FieldError(path, "SubIO v2 object keys must be strings")
-                decoded[key] = self._decode_json_value(item, f"{path}.{key}")
+                decoded[key] = self._decode_json_value(
+                    item, f"{path}.{key}", depth=depth + 1
+                )
             return decoded
         raise _FieldError(path, f"Field '{path}' must contain JSON-compatible values")
 

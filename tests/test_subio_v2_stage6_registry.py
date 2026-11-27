@@ -212,7 +212,7 @@ def test_mihomo_shadowquic_uses_strong_ir_for_quic_tuning():
 
 
 def test_mihomo_openvpn_uses_strong_ir_for_credentials_and_runtime_options():
-    node = ClashParser().parse_result(
+    node = ClashParser(source_kind="local").parse_result(
         {
             "proxies": [
                 {
@@ -256,7 +256,7 @@ def test_mihomo_openvpn_uses_strong_ir_for_credentials_and_runtime_options():
 
 
 def test_mihomo_openvpn_preserves_legacy_cipher_and_freeform_fallback():
-    node = ClashParser().parse_result(
+    node = ClashParser(source_kind="local").parse_result(
         {
             "proxies": [
                 {
@@ -312,7 +312,7 @@ def test_mihomo_openvpn_rejects_invalid_schema_combinations(
         "username": "user",
     }
     proxy.update(overrides)
-    node = ClashParser().parse_result({"proxies": [proxy]}).nodes[0]
+    node = ClashParser(source_kind="local").parse_result({"proxies": [proxy]}).nodes[0]
 
     emission = ClashEmitter(platform="mihomo").emit_result([node])
 
@@ -394,7 +394,7 @@ def test_mihomo_sudoku_rejects_invalid_schema_values(overrides, expected_fields)
         "key": "private-key",
     }
     proxy.update(overrides)
-    node = ClashParser().parse_result({"proxies": [proxy]}).nodes[0]
+    node = ClashParser(source_kind="local").parse_result({"proxies": [proxy]}).nodes[0]
 
     emission = ClashEmitter(platform="mihomo").emit_result([node])
 

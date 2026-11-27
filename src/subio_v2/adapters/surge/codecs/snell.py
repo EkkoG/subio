@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from subio_v2.adapters.checks import check_snell_options
 from subio_v2.adapters.surge.codecs._base import (
     SurgeUdpBehavior,
     _spec,
@@ -20,7 +21,7 @@ from subio_v2.core.nodes import (
     SnellNode,
     TLSSettings,
 )
-from subio_v2.core.results import IssueDraft, IssueSeverity
+from subio_v2.core.results import IssueDraft
 
 
 def parse_snell(context: SurgeProtocolParseContext) -> Node:
@@ -50,69 +51,7 @@ def parse_snell(context: SurgeProtocolParseContext) -> Node:
 def check_snell(node: Node, proto_caps: dict) -> list[IssueDraft]:
     if not isinstance(node, SnellNode):
         return []
-    warnings: list[IssueDraft] = []
-    if node.tls != TLSSettings():
-        warnings.append(IssueDraft(IssueSeverity.ERROR,
-            "Snell cannot preserve an additional TLS layer", "tls",
-            code="conversion.unsupported-platform-field"))
-    version = node.version or 1
-    if node.version:
-        supported_versions = proto_caps.get("versions", set())
-        if supported_versions and node.version not in supported_versions:
-            warnings.append(
-                IssueDraft(
-                    severity=IssueSeverity.ERROR,
-                    message=f"Snell version {node.version} is not supported by surge",
-                    field="version",
-                    suggestion=f"Supported versions: {', '.join((str(v) for v in sorted(supported_versions)))}",
-                )
-            )
-    if node.obfs:
-        by_version = proto_caps.get("obfs_modes_by_version", {})
-        supported_obfs = by_version.get(version, proto_caps.get("obfs_modes", set()))
-        if supported_obfs and node.obfs not in supported_obfs:
-            warnings.append(
-                IssueDraft(
-                    severity=IssueSeverity.ERROR,
-                    message=f"Obfs mode '{node.obfs}' is not supported by surge",
-                    field="obfs",
-                )
-            )
-        elif by_version and (not supported_obfs):
-            warnings.append(
-                IssueDraft(
-                    severity=IssueSeverity.ERROR,
-                    message=f"Snell version {version} does not support obfs on surge",
-                    field="obfs",
-                )
-            )
-    if node.reuse is not None:
-        reuse_versions = proto_caps.get("reuse_versions", set())
-        if reuse_versions and version not in reuse_versions:
-            warnings.append(
-                IssueDraft(
-                    severity=IssueSeverity.ERROR,
-                    message=f"Snell version {version} does not support reuse on surge",
-                    field="reuse",
-                )
-            )
-    if node.udp_port is not None and version < 3:
-        warnings.append(
-            IssueDraft(
-                severity=IssueSeverity.ERROR,
-                message=f"Snell version {version} does not support udp-port",
-                field="udp_port",
-            )
-        )
-    if node.mode and version != 6:
-        warnings.append(
-            IssueDraft(
-                severity=IssueSeverity.ERROR,
-                message="Snell mode is only supported by version 6",
-                field="mode",
-            )
-        )
-    return warnings
+    return check_snell_options(node, proto_caps, "surge", check_default_version=False)
 
 
 def emit_snell(node: Node, _: dict[int, str]) -> list[str]:
@@ -137,9 +76,12 @@ def emit_snell(node: Node, _: dict[int, str]) -> list[str]:
 
 def validate_snell_fields(node: SnellNode) -> list[IssueDraft]:
     errors: list[IssueDraft] = []
-    version = node.version or 1
-    if node.version is not None and node.version not in SURGE_SNELL_VERSIONS:
+    if node.version is not None and (
+        type(node.version) is not int or node.version not in SURGE_SNELL_VERSIONS
+    ):
         errors.append(_error("Snell version must be between 1 and 6", "version"))
+        return errors
+    version = node.version if node.version is not None else 1
     if node.reuse is not None and version not in {4, 5, 6}:
         errors.append(
             _error(f"Snell version {version} does not support reuse", "reuse")

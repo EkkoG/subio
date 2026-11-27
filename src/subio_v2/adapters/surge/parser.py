@@ -142,53 +142,57 @@ class SurgeParser:
 
             # If we are in proxy section or if the file has no sections (just a list of nodes), parse.
             if in_proxy_section or (not has_sections and "=" in line):
+                def add_issue(
+                    message: str,
+                    code: str,
+                    *,
+                    node_name: str | None = None,
+                    proto: str | None = None,
+                    severity: IssueSeverity = IssueSeverity.ERROR,
+                    field: str | None = None,
+                    stage: str = "parse",
+                ) -> None:
+                    issues.append(
+                        ConversionIssue(
+                            severity=severity,
+                            node=node_name,
+                            protocol=proto,
+                            source=None,
+                            target=None,
+                            field=field or f"lines[{index}]",
+                            message=message,
+                            stage=stage,
+                            code=code,
+                        )
+                    )
+
                 try:
                     record = parse_proxy_line(line)
                 except (TypeError, ValueError) as exc:
                     name, protocol = self._line_identity(line)
-                    issues.append(
-                        ConversionIssue(
-                            severity=IssueSeverity.ERROR,
-                            node=name,
-                            protocol=protocol,
-                            source=None,
-                            target=None,
-                            field=f"lines[{index}]",
-                            message=f"Failed to parse Surge proxy syntax: {exc}",
-                            stage="parse",
-                            code="parse.syntax",
-                        )
+                    add_issue(
+                        f"Failed to parse Surge proxy syntax: {exc}",
+                        "parse.syntax",
+                        node_name=name,
+                        proto=protocol,
                     )
                     continue
                 name, protocol = record.name, record.type.lower()
                 if name.upper() in _PREDEFINED_BUILTIN_NAMES:
                     if name.upper() == "DIRECT":
-                        issues.append(
-                            ConversionIssue(
-                                severity=IssueSeverity.INFO,
-                                node=name,
-                                protocol=protocol,
-                                source=None,
-                                target=None,
-                                field=f"lines[{index}]",
-                                message="Surge ignores attempts to redefine DIRECT",
-                                stage="parse",
-                                code="parse.ignored-built-in-redefinition",
-                            )
+                        add_issue(
+                            "Surge ignores attempts to redefine DIRECT",
+                            "parse.ignored-built-in-redefinition",
+                            node_name=name,
+                            proto=protocol,
+                            severity=IssueSeverity.INFO,
                         )
                     else:
-                        issues.append(
-                            ConversionIssue(
-                                severity=IssueSeverity.ERROR,
-                                node=name,
-                                protocol=protocol,
-                                source=None,
-                                target=None,
-                                field=f"lines[{index}]",
-                                message=f"Surge built-in policy name '{name}' cannot be redefined",
-                                stage="parse",
-                                code="parse.invalid-built-in-redefinition",
-                            )
+                        add_issue(
+                            f"Surge built-in policy name '{name}' cannot be redefined",
+                            "parse.invalid-built-in-redefinition",
+                            node_name=name,
+                            proto=protocol,
                         )
                     continue
                 codec = get_surge_codec(protocol)
@@ -197,182 +201,103 @@ class SurgeParser:
                     and record.parameters.get("udp-relay") is not None
                     and codec.udp_behavior != SurgeUdpBehavior.EXPLICIT
                 ):
-                    if codec.udp_behavior == SurgeUdpBehavior.UNSUPPORTED:
-                        message = f"Surge {protocol} does not support udp-relay"
-                    else:
-                        message = (
-                            f"Surge {protocol} uses implicit UDP behavior and does not "
-                            "accept udp-relay"
-                        )
-                    issues.append(
-                        ConversionIssue(
-                            severity=IssueSeverity.ERROR,
-                            node=name,
-                            protocol=protocol,
-                            source=None,
-                            target=None,
-                            field=f"lines[{index}]",
-                            message=message,
-                            stage="parse",
-                            code="parse.protocol-parameter",
-                        )
+                    message = (
+                        f"Surge {protocol} does not support udp-relay"
+                        if codec.udp_behavior == SurgeUdpBehavior.UNSUPPORTED
+                        else f"Surge {protocol} uses implicit UDP behavior and does not accept udp-relay"
                     )
+                    add_issue(message, "parse.protocol-parameter", node_name=name, proto=protocol)
                     continue
                 if protocol != "external":
                     try:
-                        validate_surge_parameters(
-                            record.parameters.last_values, protocol
-                        )
+                        validate_surge_parameters(record.parameters.last_values, protocol)
                     except (TypeError, ValueError) as exc:
-                        issues.append(
-                            ConversionIssue(
-                                severity=IssueSeverity.ERROR,
-                                node=name,
-                                protocol=protocol,
-                                source=None,
-                                target=None,
-                                field=getattr(exc, "field", f"lines[{index}]"),
-                                message=f"Invalid Surge policy parameter: {exc}",
-                                stage="parse",
-                                code="parse.protocol-parameter",
-                            )
+                        add_issue(
+                            f"Invalid Surge policy parameter: {exc}",
+                            "parse.protocol-parameter",
+                            node_name=name,
+                            proto=protocol,
+                            field=getattr(exc, "field", f"lines[{index}]"),
                         )
                         continue
                 if protocol == "wireguard":
                     try:
-                        node = self._parse_wireguard(record, named_sections)
-                        retain_node(node, index)
+                        retain_node(self._parse_wireguard(record, named_sections), index)
                     except (TypeError, ValueError) as exc:
-                        issues.append(
-                            ConversionIssue(
-                                severity=IssueSeverity.ERROR,
-                                node=name,
-                                protocol=protocol,
-                                source=None,
-                                target=None,
-                                field=f"lines[{index}]",
-                                message=f"Failed to parse Surge WireGuard resource: {exc}",
-                                stage="parse",
-                                code="parse.resource",
-                            )
+                        add_issue(
+                            f"Failed to parse Surge WireGuard resource: {exc}",
+                            "parse.resource",
+                            node_name=name,
+                            proto=protocol,
                         )
-                        continue
                     continue
                 if protocol == "tailscale":
                     try:
-                        node = self._parse_tailscale(record, named_sections)
-                        retain_node(node, index)
+                        retain_node(self._parse_tailscale(record, named_sections), index)
                     except (TypeError, ValueError) as exc:
-                        issues.append(
-                            ConversionIssue(
-                                severity=IssueSeverity.ERROR,
-                                node=name,
-                                protocol=protocol,
-                                source=None,
-                                target=None,
-                                field=f"lines[{index}]",
-                                message=f"Failed to parse Surge Tailscale resource: {exc}",
-                                stage="parse",
-                                code="parse.resource",
-                            )
+                        add_issue(
+                            f"Failed to parse Surge Tailscale resource: {exc}",
+                            "parse.resource",
+                            node_name=name,
+                            proto=protocol,
                         )
-                        continue
                     continue
                 if protocol in {"masque", "trust-tunnel"}:
                     try:
-                        codec = get_surge_codec(protocol)
-                        node = self._apply_common_options(
-                            codec.parser(record), record, protocol
-                        )
+                        node = self._apply_common_options(codec.parser(record), record, protocol)
                         retain_node(node, index)
                     except (TypeError, ValueError) as exc:
-                        issues.append(
-                            ConversionIssue(
-                                severity=IssueSeverity.ERROR,
-                                node=name,
-                                protocol=protocol,
-                                source=None,
-                                target=None,
-                                field=f"lines[{index}]",
-                                message=f"Failed to parse Surge {protocol} node: {exc}",
-                                stage="parse",
-                                code="parse.protocol",
-                            )
+                        add_issue(
+                            f"Failed to parse Surge {protocol} node: {exc}",
+                            "parse.protocol",
+                            node_name=name,
+                            proto=protocol,
                         )
-                        continue
                     continue
                 if protocol == "external":
                     allowed = self.source_kind == "local" or (
                         self.source_kind == "remote" and self.allow_unsafe_external
                     )
                     if not allowed:
-                        if self.source_kind == "remote":
-                            message = (
-                                "Remote External policy was ignored because "
-                                "allow_unsafe_external is disabled"
-                            )
-                        else:
-                            message = (
-                                "External policy was ignored because source kind "
-                                f"'{self.source_kind}' is not trusted"
-                            )
-                        issues.append(
-                            ConversionIssue(
-                                severity=IssueSeverity.WARNING,
-                                node=name,
-                                protocol=protocol,
-                                source=None,
-                                target=None,
-                                field=f"lines[{index}]",
-                                message=message,
-                                stage="security",
-                                code="security.remote-external-blocked",
-                            )
+                        message = (
+                            "Remote External policy was ignored because allow_unsafe_external is disabled"
+                            if self.source_kind == "remote"
+                            else f"External policy was ignored because source kind '{self.source_kind}' is not trusted"
+                        )
+                        add_issue(
+                            message,
+                            "security.remote-external-blocked",
+                            node_name=name,
+                            proto=protocol,
+                            severity=IssueSeverity.WARNING,
+                            stage="security",
                         )
                         continue
                     try:
-                        validate_surge_parameters(
-                            record.parameters.last_values, protocol
-                        )
+                        validate_surge_parameters(record.parameters.last_values, protocol)
                     except (TypeError, ValueError) as exc:
-                        issues.append(
-                            ConversionIssue(
-                                severity=IssueSeverity.ERROR,
-                                node=name,
-                                protocol=protocol,
-                                source=None,
-                                target=None,
-                                field=f"lines[{index}]",
-                                message=f"Invalid Surge policy parameter: {exc}",
-                                stage="parse",
-                                code="parse.protocol-parameter",
-                            )
+                        add_issue(
+                            f"Invalid Surge policy parameter: {exc}",
+                            "parse.protocol-parameter",
+                            node_name=name,
+                            proto=protocol,
                         )
                         continue
-                    node = self._parse_external(record)
-                    retain_node(node, index)
+                    retain_node(self._parse_external(record), index)
                     continue
                 if protocol in SURGE_BUILTIN_ALIAS_TYPES:
                     try:
-                        node = self._parse_builtin_alias(record)
-                        retain_node(node, index)
+                        retain_node(self._parse_builtin_alias(record), index)
                     except (TypeError, ValueError) as exc:
-                        issues.append(
-                            ConversionIssue(
-                                severity=IssueSeverity.ERROR,
-                                node=name,
-                                protocol=protocol,
-                                source=None,
-                                target=None,
-                                field=f"lines[{index}]",
-                                message=f"Failed to parse Surge alias: {exc}",
-                                stage="parse",
-                                code="parse.line",
-                            )
+                        add_issue(
+                            f"Failed to parse Surge alias: {exc}",
+                            "parse.line",
+                            node_name=name,
+                            proto=protocol,
                         )
                     continue
                 try:
-                    node = self._parse_line(line)
+                    node = self._parse_record(record)
                     if node:
                         if isinstance(node, VlessNode):
                             node_issues = validate_surge_node(node)
@@ -383,50 +308,36 @@ class SurgeParser:
                                     ("server-cert-verify-name", "tls.verify_name"),
                                 ):
                                     if record.parameters.get(key) is not None:
-                                        issues.append(ConversionIssue(
+                                        add_issue(
+                                            "Surge ignores this certificate setting with REALITY; it was omitted",
+                                            "parse.normalized-inapplicable-field",
+                                            node_name=name,
+                                            proto=protocol,
                                             severity=IssueSeverity.WARNING,
-                                            node=name, protocol=protocol, source=None, target=None,
                                             field=field,
-                                            message="Surge ignores this certificate setting with REALITY; it was omitted",
-                                            stage="parse", code="parse.normalized-inapplicable-field",
-                                        ))
-                            issues.extend(ConversionIssue(
-                                severity=issue.severity, node=name, protocol=protocol,
-                                source=None, target=None, field=issue.field,
-                                message=issue.message, stage="parse", code="parse.protocol-parameter",
-                            ) for issue in node_issues)
+                                        )
+                            for issue in node_issues:
+                                add_issue(
+                                    issue.message,
+                                    "parse.protocol-parameter",
+                                    node_name=name,
+                                    proto=protocol,
+                                    severity=issue.severity,
+                                    field=issue.field,
+                                )
                             if any(issue.severity == IssueSeverity.ERROR for issue in node_issues):
                                 continue
                         retain_node(node, index)
                         continue
                 except (TypeError, ValueError) as exc:
-                    issues.append(
-                        ConversionIssue(
-                            severity=IssueSeverity.ERROR,
-                            node=name,
-                            protocol=protocol,
-                            source=None,
-                            target=None,
-                            field=f"lines[{index}]",
-                            message=f"Failed to bind Surge node resources: {exc}",
-                            stage="parse",
-                            code="parse.resource",
-                        )
+                    add_issue(
+                        f"Failed to bind Surge node resources: {exc}",
+                        "parse.resource",
+                        node_name=name,
+                        proto=protocol,
                     )
                     continue
-                issues.append(
-                    ConversionIssue(
-                        severity=IssueSeverity.ERROR,
-                        node=name,
-                        protocol=protocol,
-                        source=None,
-                        target=None,
-                        field=f"lines[{index}]",
-                        message="Failed to parse Surge proxy line",
-                        stage="parse",
-                        code="parse.line",
-                    )
-                )
+                add_issue("Failed to parse Surge proxy line", "parse.line", node_name=name, proto=protocol)
 
         return restrict_source_credentials(ParseResult(nodes=nodes, issues=issues), self.source_kind)
 
@@ -765,27 +676,39 @@ class SurgeParser:
         return self._apply_common_options(node, record, "tailscale")
 
 
-    def _parse_external(self, record: SurgeProxyRecord) -> SourcePassthroughNode:
-        values = record.parameters.last_values
-
+    @staticmethod
+    def _build_surge_options(values: dict[str, str]) -> SurgePolicyOptions:
         def optional_bool(key: str) -> bool | None:
             value = values.get(key)
-            if value not in {"true", "false"}:
-                return None
-            return value == "true"
+            return value == "true" if value in {"true", "false"} else None
 
         def optional_int(key: str) -> int | None:
             value = values.get(key)
+            if value is None:
+                return None
             try:
-                return int(value) if value is not None else None
+                return int(value)
             except ValueError:
                 return None
 
-        node = SourcePassthroughNode(
+        return SurgePolicyOptions(
+            allow_other_interface=optional_bool("allow-other-interface"),
+            dns_follow_interface=optional_bool("dns-follow-interface"),
+            no_error_alert=optional_bool("no-error-alert"),
+            hybrid=values.get("hybrid"),
+            tos=values.get("tos"),
+            ecn=values.get("ecn"),
+            block_quic=values.get("block-quic"),
+            test_url=values.get("test-url"),
+            test_timeout=optional_int("test-timeout"),
+            test_udp=values.get("test-udp"),
+        )
+
+    def _parse_external(self, record: SurgeProxyRecord) -> SourcePassthroughNode:
+        values = record.parameters.last_values
+        return SourcePassthroughNode(
             name=record.name,
-            record=NodeRecord(
-                opaque_type="external", opaque_raw=copy.deepcopy(record)
-            ),
+            record=NodeRecord(opaque_type="external", opaque_raw=copy.deepcopy(record)),
             server=None,
             port=None,
             udp=values.get("udp-relay") == "true",
@@ -793,27 +716,10 @@ class SurgeParser:
             ip_version=parse_surge_ip_version(values.get("ip-version")),
             dialer_proxy=values.get("underlying-proxy"),
             interface_name=values.get("interface"),
-            surge_options=SurgePolicyOptions(
-                allow_other_interface=optional_bool("allow-other-interface"),
-                dns_follow_interface=optional_bool("dns-follow-interface"),
-                no_error_alert=optional_bool("no-error-alert"),
-                hybrid=values.get("hybrid"),
-                tos=values.get("tos"),
-                ecn=values.get("ecn"),
-                block_quic=values.get("block-quic"),
-                test_url=values.get("test-url"),
-                test_timeout=optional_int("test-timeout"),
-                test_udp=values.get("test-udp"),
-            ),
+            surge_options=self._build_surge_options(values),
         )
-        return node
 
-    def _parse_line(self, line: str) -> Node | None:
-        try:
-            record = parse_proxy_line(line)
-        except (TypeError, ValueError):
-            return None
-
+    def _parse_record(self, record: SurgeProxyRecord) -> Node | None:
         keyword = record.type.lower()
         codec = get_surge_codec(keyword)
         parser = codec.parser if codec is not None else None
@@ -842,8 +748,7 @@ class SurgeParser:
             )
         protocol = record.type.lower()
         codec = get_surge_codec(protocol)
-        node = codec.parser(record)
-        return self._apply_common_options(node, record, protocol)
+        return self._apply_common_options(codec.parser(record), record, protocol)
 
     @staticmethod
     def _line_identity(line: str) -> tuple[str | None, str | None]:
@@ -857,46 +762,22 @@ class SurgeParser:
             return name.strip() or None, protocol
         return record.name, record.type.lower()
 
-    @staticmethod
+    @classmethod
     def _apply_common_options(
-        node: Node, record: SurgeProxyRecord, p_type: str
+        cls, node: Node, record: SurgeProxyRecord, p_type: str
     ) -> Node:
+        """Apply shared options after parse_result validates Surge parameters."""
         kv_args = record.parameters.last_values
-
-        validate_surge_parameters(kv_args, p_type)
-
-        def get_bool(key: str, default: bool = False) -> bool:
-            value = kv_args.get(key)
-            return default if value is None else value == "true"
-
-        def get_optional_bool(key: str) -> bool | None:
-            value = kv_args.get(key)
-            return None if value is None else value == "true"
-
-        def get_int(key: str) -> int | None:
-            value = kv_args.get(key)
-            return None if value is None else int(value)
-
         node.dialer_proxy = kv_args.get("underlying-proxy")
-        node.tfo = get_bool("tfo")
+        node.tfo = kv_args.get("tfo") == "true"
         node.ip_version = parse_surge_ip_version(kv_args.get("ip-version"))
         node.interface_name = kv_args.get("interface")
-        node.surge_options = SurgePolicyOptions(
-            allow_other_interface=get_optional_bool("allow-other-interface"),
-            dns_follow_interface=get_optional_bool("dns-follow-interface"),
-            no_error_alert=get_optional_bool("no-error-alert"),
-            hybrid=kv_args.get("hybrid"),
-            tos=kv_args.get("tos"),
-            ecn=kv_args.get("ecn"),
-            block_quic=kv_args.get("block-quic"),
-            test_url=kv_args.get("test-url"),
-            test_timeout=get_int("test-timeout"),
-            test_udp=kv_args.get("test-udp"),
-        )
+        node.surge_options = cls._build_surge_options(kv_args)
+        shadow_tls_version = kv_args.get("shadow-tls-version")
         node.shadow_tls = ShadowTLSSettings(
             password=kv_args.get("shadow-tls-password"),
             server_name=kv_args.get("shadow-tls-sni"),
-            version=get_int("shadow-tls-version") or 2,
+            version=(int(shadow_tls_version) if shadow_tls_version is not None else None) or 2,
         )
 
         consumed = SURGE_COMMON_PARAMETERS | SURGE_PROTOCOL_PARAMETERS.get(
@@ -939,7 +820,6 @@ class SurgeParser:
             extension.update(
                 {
                     "parameters": preserved,
-                    "positional": list(record.positional[2:]),
                     "semantic_fields": semantic_fields,
                 }
             )

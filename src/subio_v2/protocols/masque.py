@@ -46,9 +46,6 @@ SPEC = ProtocolSpec(
     user_override_fields=frozenset(
         {"server", "port", "username", "password", "private_key", "public_key"}
     ),
-    terminal_native_user_override_fields=frozenset(
-        {"server", "port", "username", "password", "private_key", "public_key"}
-    ),
     terminal_native_fields=frozenset(
         {
             "bbr_profile",

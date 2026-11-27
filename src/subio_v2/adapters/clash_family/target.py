@@ -19,14 +19,16 @@ from subio_v2.core.results import IssueDraft, IssueSeverity
 def make_target(target: str, policy) -> TargetAdapter:
     context = DialectContext(target, "yaml")
 
-    def bind(codec):
+    def bind(protocol_codec):
+        constraints = protocol_codec.constraints_for_target(target)
+
         def finalize(output, node: Node):
             output, dropped = post_descriptor_emit(
                 output,
                 node,
                 context,
                 policy,
-                codec.target_constraints,
+                constraints,
             )
             if target == "stash":
                 output, stash_dropped = post_stash_emit(output, node)
@@ -34,9 +36,8 @@ def make_target(target: str, policy) -> TargetAdapter:
             return output, dropped
 
         def encode(node: Node, _):
-            return finalize(codec.emit(node, context), node)
+            return finalize(protocol_codec.emit_clash(node, context), node)
 
-        protocol_codec = codec.protocol_codec
         protocol_check = protocol_codec.checker_for_target(target)
 
         def finalize_tls(data, node: Node):
@@ -52,10 +53,10 @@ def make_target(target: str, policy) -> TargetAdapter:
             return issues
 
         return NodeTargetCodec(
-            codec.protocol,
+            protocol_codec.protocol,
             check,
             encode,
-            codec.target_constraints,
+            constraints,
             precheck=lambda node: unsupported_grpc_parameters(node, target),
             check_common=common,
         )
@@ -83,7 +84,7 @@ def make_target(target: str, policy) -> TargetAdapter:
         context,
         {
             protocol: bind(codec)
-            for protocol, codec in clash_registry.target_codecs_for(target).items()
+            for protocol, codec in clash_registry.protocol_codecs_for(target).items()
         },
         "tests/fixtures/mihomo/schema/README.md: 88d5239; docs/support_matrix.md: implemented Clash/Stash contracts",
         NodeTargetCodec(

@@ -66,14 +66,6 @@ def _check_representation(
                     field="obfs_password",
                 )
             )
-    if node.dialer_proxy and node.ports:
-        warnings.append(
-            IssueDraft(
-                severity=IssueSeverity.ERROR,
-                message="Hysteria2 port hopping cannot be combined with underlying-proxy",
-                field="ports",
-            )
-        )
     return warnings
 
 

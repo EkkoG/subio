@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from subio_v2.adapters.checks import check_reality, check_smux, check_transport
 from subio_v2.adapters.clash_family.codecs._base import StructuredClashProtocolCodec
 from subio_v2.adapters.clash_family.codecs._dialects import stash_fields
 from subio_v2.adapters.clash_family.codecs._fields import (
@@ -9,9 +10,9 @@ from subio_v2.adapters.clash_family.codecs._fields import (
     tls_group,
     transport_group,
 )
-from subio_v2.core.nodes import Network, Node, Protocol, TrojanNode
+from subio_v2.core.nodes import Node, Protocol, TrojanNode
 from subio_v2.core.results import IssueDraft, IssueSeverity
-from subio_v2.protocols.trojan import SPEC
+from subio_v2.protocols.specs import TROJAN_SPEC as SPEC
 from subio_v2.protocols.values import (
     TRANSPORT_GRPC,
     TRANSPORT_H2,
@@ -64,52 +65,17 @@ class TrojanCodec(StructuredClashProtocolCodec):
             return []
         warnings: list[IssueDraft] = []
         if not node.tls.enabled:
-            warnings.append(IssueDraft(IssueSeverity.ERROR,
-                "Trojan requires TLS on this target", "tls.enabled",
-                code="conversion.unsupported-platform-field"))
-        supported_transports = proto_caps.get("transports", set())
-        network = node.transport.network_value if node.transport else "tcp"
-        unknown_network = node.transport and not isinstance(
-            node.transport.network, Network
-        )
-        if (
-            supported_transports
-            and network not in supported_transports
-            and not (platform == "mihomo" and unknown_network and node.source_context is not None
-                     and node.source_context.dialect == platform)
-        ):
             warnings.append(
                 IssueDraft(
-                    severity=IssueSeverity.ERROR,
-                    message=f"Transport '{network}' is not supported by {platform}",
-                    field="transport.network",
-                    suggestion=f"Supported transports: {', '.join(sorted(supported_transports))}",
+                    IssueSeverity.ERROR,
+                    "Trojan requires TLS on this target",
+                    "tls.enabled",
+                    code="conversion.unsupported-platform-field",
                 )
             )
-        if (
-            node.smux
-            and node.smux.enabled
-            and "smux" not in proto_caps.get("features", set())
-        ):
-            warnings.append(
-                IssueDraft(
-                    severity=IssueSeverity.WARNING,
-                    message=f"SMUX is not supported by {platform}, will be ignored",
-                    field="smux",
-                )
-            )
-        if (
-            node.tls
-            and node.tls.reality_opts
-            and "reality" not in proto_caps.get("features", set())
-        ):
-            warnings.append(
-                IssueDraft(
-                    severity=IssueSeverity.ERROR,
-                    message=f"Reality is not supported for Trojan on {platform}",
-                    field="reality",
-                )
-            )
+        warnings.extend(check_transport(node, proto_caps, platform, allow_mihomo_unknown=True))
+        warnings.extend(check_smux(node, proto_caps, platform))
+        warnings.extend(check_reality(node, proto_caps, platform, protocol_label="Trojan"))
         return warnings
 
 

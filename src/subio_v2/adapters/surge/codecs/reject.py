@@ -39,15 +39,6 @@ def check_reject(node: Node, proto_caps: dict) -> list[IssueDraft]:
                 code="conversion.unsupported-protocol-variant",
             )
         )
-    if node.smux.enabled and "smux" not in proto_caps.get("features", set()):
-        warnings.append(
-            IssueDraft(
-                severity=IssueSeverity.ERROR,
-                message="Reject SMUX is not supported by surge",
-                field="smux",
-                code="conversion.unsupported-protocol-variant",
-            )
-        )
     return warnings
 
 

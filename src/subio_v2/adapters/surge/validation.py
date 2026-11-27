@@ -179,8 +179,8 @@ def _validate_obfs_uri(value: str, key: str, obfs: str | None) -> None:
         raise ValueError(f"{key} is only supported when obfs=http")
 
 
-def _validate_fingerprint(value: str, key: str) -> None:
-    if not _SHA256_RE.fullmatch(value):
+def _validate_fingerprint(value: object, key: str) -> None:
+    if not isinstance(value, str) or not _SHA256_RE.fullmatch(value):
         raise ValueError(f"{key} must contain exactly 64 hexadecimal characters")
 
 

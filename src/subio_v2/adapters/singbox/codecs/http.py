@@ -13,6 +13,7 @@ from subio_v2.adapters.singbox.codecs._fields import (
 )
 from subio_v2.core.nodes import (
     HttpNode,
+    HttpVariant,
     Node,
     Protocol,
 )
@@ -35,13 +36,20 @@ def _emit_http(out: dict[str, Any], node: Node) -> None:
         out["tls"] = _emit_tls(node.tls)
 
 
+def _check_http(node: Node) -> list[str]:
+    if isinstance(node, HttpNode) and node.variant == HttpVariant.H2_CONNECT:
+        return ["variant"]
+    return []
+
+
 CODEC = SingBoxOutboundCodec(
     "http",
     Protocol.HTTP,
     HttpNode,
     _keys("username", "password", "tls"),
-    _keys("username", "password", "tls"),
+    _keys("username", "password", "tls", "variant"),
     parse_fields=_parse_http,
     emit_fields=_emit_http,
+    check_fields=_check_http,
     tcp_only=True,
 )

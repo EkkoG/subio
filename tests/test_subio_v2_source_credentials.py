@@ -136,3 +136,170 @@ providers = ["remote"]
         WorkflowEngine(str(config), dry_run=True).run()
     assert any(issue.code == "security.local-credential-blocked" for issue in error.value.issues)
     assert not (tmp_path / "dist").exists()
+
+
+OPENVPN_STATIC_KEY = (
+    "-----BEGIN OpenVPN Static key V1-----\n"
+    "00112233445566778899aabbccddeeff\n"
+    "-----END OpenVPN Static key V1-----"
+)
+OPENVPN_TLS_CRYPT_V2 = (
+    "-----BEGIN OpenVPN tls-crypt-v2 client key-----\n"
+    "SYNTHETIC\n"
+    "-----END OpenVPN tls-crypt-v2 client key-----"
+)
+
+
+@pytest.mark.parametrize(
+    ("field", "inline_value"),
+    [
+        ("ca", CERT),
+        ("cert", CERT),
+        ("key", KEY),
+        ("tls-auth", OPENVPN_STATIC_KEY),
+        ("tls-crypt", OPENVPN_STATIC_KEY),
+        ("tls-crypt-v2", OPENVPN_TLS_CRYPT_V2),
+    ],
+)
+@pytest.mark.parametrize("inline", [False, True])
+def test_remote_openvpn_credentials_require_inline_pem(field, inline_value, inline):
+    proxy = {
+        "name": "ov",
+        "type": "openvpn",
+        "server": "vpn.example.test",
+        "port": 1194,
+        "ca": CERT,
+        "username": "u",
+    }
+    if field in {"cert", "key"}:
+        proxy["cert"] = CERT
+        proxy["key"] = KEY
+    proxy[field] = inline_value if inline else PATH
+    parsed = get_parser("mihomo", source_kind="remote").parse_result({"proxies": [proxy]})
+    if inline:
+        assert len(parsed.nodes) == 1
+        assert not parsed.issues
+    else:
+        assert not parsed.nodes
+        assert any(issue.code == "security.local-credential-blocked" for issue in parsed.issues)
+
+
+@pytest.mark.parametrize("protocol,key", [("ss", "plugin-opts"), ("snell", "obfs-opts")])
+def test_remote_nested_plugin_and_obfs_credentials_are_blocked(protocol, key):
+    proxy = (
+        {"name": "n", "type": "ss", "server": "example.test", "port": 443,
+         "cipher": "aes-128-gcm", "password": "p", "plugin": "v2ray-plugin",
+         key: {"mode": "websocket", "private-key": PATH}}
+        if protocol == "ss"
+        else {"name": "n", "type": "snell", "server": "example.test", "port": 443,
+              "psk": "secret", "version": 3, key: {"mode": "tls", "certificate": PATH}}
+    )
+    parsed = get_parser("mihomo", source_kind="remote").parse_result({"proxies": [proxy]})
+    assert not parsed.nodes
+    assert any(issue.code == "security.local-credential-blocked" for issue in parsed.issues)
+
+
+def test_remote_tailscale_blocks_state_dir_and_requires_auth_key():
+    for proxy in (
+        {"name": "ts-dir", "type": "tailscale", "auth-key": "tskey", "state-dir": "/tmp/ts"},
+        {"name": "ts-noauth", "type": "tailscale", "hostname": "node"},
+    ):
+        parsed = get_parser("mihomo", source_kind="remote").parse_result({"proxies": [proxy]})
+        assert not parsed.nodes
+        assert any(issue.code == "security.local-credential-blocked" for issue in parsed.issues)
+
+
+def test_remote_nested_extra_credentials_are_blocked():
+    parsed = get_parser("mihomo", source_kind="remote").parse_result(
+        {"proxies": [{
+            "name": "nested", "type": "future-proto", "server": "example.test", "port": 443,
+            "tls": {"private-key-path": PATH},
+        }]}
+    )
+    assert not parsed.nodes
+    assert any(issue.code == "security.local-credential-blocked" for issue in parsed.issues)
+
+
+def test_remote_surge_keystore_without_inline_material_is_blocked():
+    content = (
+        "[Proxy]\n"
+        "bad = ssh, example.test, 22, username=u, private-key=k1\n"
+        "[Keystore]\n"
+        "k1 = type = custom-ref, path = /etc/secret\n"
+    )
+    parsed = get_parser("surge", source_kind="remote").parse_result(content)
+    assert not parsed.nodes
+    assert any(issue.code == "security.local-credential-blocked" for issue in parsed.issues)
+
+
+def test_clash_strict_bool_rejects_string_false_and_non_bools():
+    cases = [
+        {"name": "n", "type": "trojan", "server": "example.test", "port": 443,
+         "password": "p", "skip-cert-verify": "false"},
+        {"name": "n", "type": "vmess", "server": "example.test", "port": 443,
+         "uuid": "u", "tls": "false"},
+        {"name": "n", "type": "ss", "server": "example.test", "port": 443,
+         "cipher": "aes-128-gcm", "password": "p", "udp": "false"},
+        {"name": "n", "type": "ss", "server": "example.test", "port": 443,
+         "cipher": "aes-128-gcm", "password": "p", "tfo": "false"},
+        {"name": "n", "type": "anytls", "server": "example.test", "port": 443,
+         "password": "p", "disable-reuse": "false"},
+        {"name": "n", "type": "vmess", "server": "example.test", "port": 443,
+         "uuid": "u", "global-padding": "false"},
+        {"name": "n", "type": "trojan", "server": "example.test", "port": 443,
+         "password": "p", "smux": {"enabled": "false"}},
+        {"name": "n", "type": "vmess", "server": "example.test", "port": 443,
+         "uuid": "u", "alterId": True},
+    ]
+    parser = get_parser("mihomo", source_kind="local")
+    for proxy in cases:
+        parsed = parser.parse_result({"proxies": [proxy]})
+        assert not parsed.nodes, f"expected parse error for {proxy}"
+        assert parsed.issues
+
+
+def test_node_credential_fields_are_audited_by_source_authority_invariant():
+    from dataclasses import fields as dc_fields
+
+    import subio_v2.protocols as protocol_registry
+    from subio_v2.core.nodes import Protocol
+
+    # Every dataclass field whose name hints at credentials/paths/local state must be
+    # explicitly classified here as either gated by source_credentials or safe protocol key.
+    audited_gated = {
+        (Protocol.SSH, "private_key"),
+        (Protocol.SSH, "keystore_id"),
+        (Protocol.OPENVPN, "ca"),
+        (Protocol.OPENVPN, "certificate"),
+        (Protocol.OPENVPN, "private_key"),
+        (Protocol.OPENVPN, "tls_auth"),
+        (Protocol.OPENVPN, "tls_crypt"),
+        (Protocol.OPENVPN, "tls_crypt_v2"),
+        (Protocol.TAILSCALE, "auth_key"),
+        (Protocol.TAILSCALE, "state_dir"),
+        (Protocol.TAILSCALE, "interactive_login"),
+    }
+    audited_non_file = {
+        (Protocol.WIREGUARD, "private_key"),
+        (Protocol.WIREGUARD, "public_key"),
+        (Protocol.WIREGUARD, "preshared_key"),
+        (Protocol.MASQUE, "private_key"),
+        (Protocol.MASQUE, "public_key"),
+        (Protocol.SUDOKU, "key"),
+        (Protocol.SUDOKU, "legacy_path_root"),
+        (Protocol.SSH, "private_key_passphrase"),
+        (Protocol.SSH, "host_key"),
+        (Protocol.SSH, "host_key_algorithms"),
+        (Protocol.OPENVPN, "key_direction"),
+    }
+    keywords = ("cert", "key", "ca", "path", "dir", "keystore", "login")
+    discovered = {
+        (spec.protocol, item.name)
+        for spec in protocol_registry.all_definitions()
+        for item in dc_fields(spec.node_class)
+        if any(token in item.name.lower() for token in keywords)
+        and item.name not in {"obfs_uri", "interface_name", "direct", "redirect"}
+    }
+    assert discovered <= (audited_gated | audited_non_file), (
+        f"Unaudited credential/path-like node fields: {sorted(discovered - audited_gated - audited_non_file)}"
+    )
