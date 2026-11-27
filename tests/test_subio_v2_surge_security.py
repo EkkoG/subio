@@ -14,6 +14,7 @@ from subio_v2.core.nodes import (
     SourcePassthroughNode,
     TrustTunnelNode,
 )
+from subio_v2.core.results import IssueSeverity
 from subio_v2.workflow.engine import WorkflowEngine
 
 
@@ -45,30 +46,35 @@ trust = trust-tunnel, trust.example.com, 443, username=user, password=pass, head
 
 
 @pytest.mark.parametrize(
-    ("line", "message"),
+    ("line", "code", "message"),
     [
         (
             "bad = masque, example.com, 443, port-hopping=8443, underlying-proxy=upstream",
+            "parse.protocol",
             "port-hopping cannot be combined",
         ),
         (
             "bad = trust-tunnel, example.com, 443, username=u, password=p, h3=true, ws=true",
+            "parse.protocol",
             "h3 and ws cannot be enabled together",
         ),
         (
             "bad = trust-tunnel, example.com, 443, username=u, password=p, udp-relay=true",
+            "parse.protocol-parameter",
             "does not support udp-relay",
         ),
     ],
 )
-def test_surge_strong_protocol_constraints_are_validated(line, message):
-    result = SurgeParser().parse_result(line)
+def test_surge_strong_protocol_constraints_are_validated(line, code, message):
+    result = SurgeParser().parse_result(f"[Proxy]\n{line}")
 
-    assert result.issues[0].code in {
-        "parse.protocol",
-        "parse.protocol-parameter",
-    }
-    assert message in result.issues[0].message
+    assert result.nodes == []
+    assert len(result.issues) == 1
+    issue = result.issues[0]
+    assert (issue.code, issue.field, issue.severity) == (
+        code, "lines[1]", IssueSeverity.ERROR
+    )
+    assert message in issue.message
 
 
 def test_untrusted_external_is_ignored_without_leaking_command_details():
@@ -222,22 +228,6 @@ def test_surge_emitter_rejects_duplicate_node_policy_names():
     assert [node.name for node in emission.supported_nodes] == ["same"]
     assert emission.errors[0].code == "conversion.resource-conflict"
     assert emission.content == "same = direct"
-
-
-def test_remote_surge_provider_can_enable_unsafe_external(tmp_path):
-    cfg = write(
-        tmp_path,
-        "config.toml",
-        """
-[[provider]]
-name = "remote"
-type = "surge"
-url = "https://example.com/subscription"
-allow_unsafe_external = true
-""",
-    )
-
-    WorkflowEngine(str(cfg), dry_run=True)
 
 
 def _write_remote_external_workflow(

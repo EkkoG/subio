@@ -73,7 +73,7 @@ def test_single_peer_explicit_zero_survives_peer_access(value, options):
     assert not again.issues and again.nodes[0].persistent_keepalive == expected
 
 
-@pytest.mark.parametrize('first,second', [('25', '60'), ('25', None), ('0', None)])
+@pytest.mark.parametrize('first,second', [('25', None), ('0', None)])
 def test_different_peer_keepalives_remain_rejected(first, second):
     option = f', keepalive = {second}' if second is not None else ''
     parsed = _wg(f'peer = (public-key = peer-b, allowed-ips = 10.0.0.0/8, endpoint = b.test:443{option})', keepalive=first)

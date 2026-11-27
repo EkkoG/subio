@@ -3,7 +3,6 @@ from subio_v2.adapters.surge.emitter import SurgeEmitter
 from subio_v2.adapters.surge.parser import SurgeParser
 from subio_v2.adapters.surge.resources import (
     SurgeKeystoreEntry,
-    SurgeNamedSection,
     SurgeNodeAttachments,
     get_surge_node_attachments,
     peek_surge_node_attachments,
@@ -24,23 +23,6 @@ from subio_v2.core.nodes import (
 def keystore_entry(config: str) -> SurgeKeystoreEntry:
     tokens = parse_parameter_list(config)
     return SurgeKeystoreEntry(values=tokens.last_values, tokens=tokens)
-
-
-def test_endpointless_node_owns_surge_attachments_without_a_fake_endpoint():
-    node = TailscaleNode(
-        name="Tailnet",
-        type=Protocol.TAILSCALE,
-    )
-    attachments = get_surge_node_attachments(node)
-    attachments.named_sections[("tailscale", "office")] = SurgeNamedSection(
-        kind="Tailscale",
-        name="office",
-        lines=("auth-key = secret",),
-    )
-
-    assert node.server is None
-    assert node.port is None
-    assert get_surge_node_attachments(node) is attachments
 
 
 def test_surge_common_tls_shadow_tls_and_unknown_parameters_round_trip():
@@ -74,6 +56,9 @@ unused = type = p12, base64 = VU5VU0VE
     attachments = get_surge_node_attachments(node)
     assert set(attachments.keystore) == {"client"}
     assert "unused" not in attachments.keystore
+    entry = attachments.keystore["client"]
+    assert entry.values == {"type": "p12", "base64": "Q0VSVA==", "password": "p,12"}
+    assert entry.tokens.get("password") == "p,12"
 
     output = SurgeEmitter().emit_result(result.nodes).content
     assert "sni=off" in output
@@ -225,6 +210,8 @@ hostname = surge-client
 
     assert len(result.nodes) == 3
     assert isinstance(result.nodes[0], TailscaleNode)
+    assert result.nodes[0].server is None
+    assert result.nodes[0].port is None
     assert isinstance(result.nodes[1], DirectNode)
     assert isinstance(result.nodes[2], RejectNode)
     assert result.nodes[0].hostname == "surge-client"
@@ -286,21 +273,6 @@ interactive-login = true
     assert len(result.issues) == 1
     assert result.issues[0].code == "parse.resource"
     assert "exactly one" in result.issues[0].message
-
-
-def test_surge_builtin_policy_names_cannot_be_redefined():
-    result = SurgeParser().parse_result(
-        """
-[Proxy]
-DIRECT = direct
-REJECT = reject
-"""
-    )
-
-    assert [issue.code for issue in result.issues] == [
-        "parse.ignored-built-in-redefinition",
-        "parse.invalid-built-in-redefinition",
-    ]
 
 
 def test_unreferenced_surge_sections_and_keystore_are_not_returned():

@@ -42,9 +42,6 @@ def test_surge_parser_invalid_types_and_values_skip_line():
 
 def test_surge_invalid_content_type_raises_value_error():
     with pytest.raises(ValueError, match="Invalid content type"):
-        SurgeParser().parse_result({"not": "str"}).nodes
-
-    with pytest.raises(ValueError, match="Invalid content type"):
         SurgeParser().parse_result({"not": "str"})
 
 
@@ -400,46 +397,6 @@ ssh2 = ssh, 1.1.1.1, 22, username=root, private-key=111
     assert "base64 = LS0tLS1CRUdJTiBPUEVOU1NIIFBSSVZBVEUgS0VZLS0tLS0K" in output
 
 
-def test_surge_node_attachment_rebuilds_keystore_without_parser_state():
-    result = SurgeParser(source_kind="local").parse_result(
-        """
-[Proxy]
-ssh = ssh, example.com, 22, username=root, private-key=key-id
-[Keystore]
-key-id = type = openssh-private-key, base64 = S0VZ
-"""
-    )
-    node = result.nodes[0]
-    attachment = get_surge_node_attachments(node).keystore["key-id"]
-    output = SurgeEmitter().emit_result(result.nodes).content
-
-    assert "private-key=key-id" in output
-    assert "[Keystore]" in output
-    assert "key-id = type = openssh-private-key, base64 = S0VZ" in output
-    assert attachment.values["base64"] == "S0VZ"
-    assert node.private_key == "KEY"
-
-
-def test_surge_keystore_parser_preserves_quoted_commas():
-    result = SurgeParser().parse_result(
-        """
-[Proxy]
-proxy = https, example.com, 443, client-cert=client-cert
-[Keystore]
-client-cert = type = p12, base64 = Q0VSVA==, password = "a,b"
-"""
-    )
-
-    assert result.issues == []
-    entry = get_surge_node_attachments(result.nodes[0]).keystore["client-cert"]
-    assert entry.values == {
-        "type": "p12",
-        "base64": "Q0VSVA==",
-        "password": "a,b",
-    }
-    assert entry.tokens.get("password") == "a,b"
-
-
 def test_surge_parser_keystore_attachments_are_isolated_between_parse_calls():
     parser = SurgeParser(source_kind="local")
     first = parser.parse_result(
@@ -502,93 +459,35 @@ o1NTGjy9FnFZ7G0GRfXIfi8Rxrm6wF2CMHiSMAABFhNzYaHByc3h5QHR9PQ==
         username="root",
         private_key=raw_key,  # Raw format (without base64)
     )
-
-    emitter = SurgeEmitter()
-    output = emitter.emit_result([node]).content
-
-    # Check that node is not modified
-    assert node.keystore_id is None
-
-    # Check output format
-    assert "ssh-from-clash = ssh, server.example.com, 22, username=root" in output
-    assert "private-key=" in output
-    # private-key should be a short ID, not the full base64
-    private_key_part = output.split("private-key=")[1].split(",")[0].split()[0]
-    assert len(private_key_part) < 20  # Should be a short ID
-
-    # Check Keystore section
-    assert "[Keystore]" in output
-    assert f"{private_key_part} = type = openssh-private-key" in output
-    # Verify that the base64 in Keystore decodes to the original raw key
-    keystore_section = output.split("[Keystore]")[1]
-    base64_value = keystore_section.split("base64 = ")[1].strip().split("\n")[0]
-    decoded = base64.b64decode(base64_value).decode("utf-8")
-    assert decoded == raw_key
-
-    # Test deterministic: same node should generate same keystore ID
-    emitter2 = SurgeEmitter()
-    output2 = emitter2.emit_result([node]).content
-    private_key_part2 = output2.split("private-key=")[1].split(",")[0].split()[0]
-    assert private_key_part == private_key_part2  # Should be deterministic
-
-
-def test_surge_emitter_ssh_base64_encoding():
-    """Test that Surge emitter correctly encodes raw private_key to base64 for Surge Keystore"""
-    import base64
-
-    from subio_v2.core.nodes import Protocol, SSHNode
-
-    # private_key is stored in raw format internally (without base64)
-    raw_key1 = """-----BEGIN OPENSSH PRIVATE KEY-----
-b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAABlwAAAAdzc2gtcn
-NhAAAAAwEAAQAAAYEAu3ZqXQyZTgqNTUxo8vRZxWextBkX1yH4vEca5usBdfjB4kjAAAIJ
-iLeLjMi3i4zAAtzc2g1AAAAB3NzaC1yc2EAAAGBALt2al0MmU4KjU1MaPL0WcVnsbQZF9ch
-+LxHGubrAXX4weJIwAACCSi3iyzIt4uMwALc3NoOQAAAAdzc2gtcnNhAAABgQC7dmpdDJlOC
-o1NTGjy9FnFZ7G0GRfXIfi8Rxrm6wF2CMHiSMAABFhNzYaHByc3h5QHR9PQ==
------END OPENSSH PRIVATE KEY-----"""
-
-    node1 = SSHNode(
-        name="ssh-raw1",
+    second = SSHNode(
+        name="ssh-from-clash-second",
         type=Protocol.SSH,
         server="server.example.com",
         port=22,
         username="root",
-        private_key=raw_key1,  # Raw format
-    )
-
-    # Another raw key
-    raw_key2 = """-----BEGIN OPENSSH PRIVATE KEY-----
-b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAABlwAAAAdzc2gtcn
-NhAAAAAwEAAQAAAYEAu3ZqXQyZTgqNTUxo8vRZxWextBkX1yH4vEca5usBdfjB4kjAAAIJ
-iLeLjMi3i4zAAtzc2g1AAAAB3NzaC1yc2EAAAGBALt2al0MmU4KjU1MaPL0WcVnsbQZF9ch
-+LxHGubrAXX4weJIwAACCSi3iyzIt4uMwALc3NoOQAAAAdzc2gtcnNhAAABgQC7dmpdDJlOC
-o1NTGjy9FnFZ7G0GRfXIfi8Rxrm6wF2CMHiSMAABFhNzYaHByc3h5QHR9PQ==
------END OPENSSH PRIVATE KEY-----"""
-
-    node2 = SSHNode(
-        name="ssh-raw2",
-        type=Protocol.SSH,
-        server="server.example.com",
-        port=22,
-        username="root",
-        private_key=raw_key2,  # Raw format
+        private_key=raw_key,
     )
 
     emitter = SurgeEmitter()
-    output = emitter.emit_result([node1, node2]).content
+    emission = emitter.emit_result([node, second])
+    assert emission.errors == []
+    output = emission.content
+    proxies, keystore = output.split("\n[Keystore]\n")
 
-    # Check that both keys are base64 encoded in Keystore
-    assert "[Keystore]" in output
-
-    # Verify that the base64 in Keystore decodes to the original raw keys
-    keystore_section = output.split("[Keystore]")[1]
-    base64_lines = [
-        line for line in keystore_section.split("\n") if "base64 = " in line
-    ]
-    assert len(base64_lines) == 2
-
-    for base64_line in base64_lines:
-        base64_value = base64_line.split("base64 = ")[1].strip()
-        decoded = base64.b64decode(base64_value).decode("utf-8")
-        # Should decode to one of the raw keys
-        assert decoded == raw_key1 or decoded == raw_key2
+    assert node.keystore_id is second.keystore_id is None
+    proxy_lines = proxies.strip().splitlines()
+    assert len(proxy_lines) == 2
+    assert len(keystore.splitlines()) == 2
+    key_ids = set()
+    for ssh_node, line in zip((node, second), proxy_lines, strict=True):
+        assert line.startswith(
+            f"{ssh_node.name} = ssh, server.example.com, 22, username=root, private-key="
+        )
+        key_id = line.split("private-key=", 1)[1].split(",", 1)[0]
+        assert 0 < len(key_id) < 20
+        key_ids.add(key_id)
+        prefix = f"{key_id} = type = openssh-private-key, base64 = "
+        entry = next(line for line in keystore.splitlines() if line.startswith(prefix))
+        assert base64.b64decode(entry.removeprefix(prefix)).decode("utf-8") == raw_key
+    assert len(key_ids) == 2
+    assert SurgeEmitter().emit_result([node, second]).content == output

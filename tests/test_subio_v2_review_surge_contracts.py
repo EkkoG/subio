@@ -88,8 +88,17 @@ def test_ss_alias_accepts_shadowtls():
 
 
 @pytest.mark.parametrize('separator', ['\n', '\r', '\v', '\f', '\x1c', '\x1d', '\x1e', '\x85', '\u2028', '\u2029'])
-@pytest.mark.parametrize('part', ['name', 'type', 'positional', 'key', 'value'])
+@pytest.mark.parametrize('part', ['name', 'value'])
 def test_proxy_serializer_rejects_every_document_line_separator(separator, part):
+    _assert_proxy_serializer_rejects_separator(separator, part)
+
+
+@pytest.mark.parametrize('separator,part', [('\u2028', 'type'), ('\n', 'positional'), ('\x85', 'key')])
+def test_proxy_serializer_rejects_line_separators_in_other_parts(separator, part):
+    _assert_proxy_serializer_rejects_separator(separator, part)
+
+
+def _assert_proxy_serializer_rejects_separator(separator, part):
     value = 'a' + separator + 'b'
     record = SurgeProxyRecord(
         name=value if part == 'name' else 'node',

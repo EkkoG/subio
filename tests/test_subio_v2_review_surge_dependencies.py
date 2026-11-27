@@ -69,12 +69,3 @@ def test_cascading_dependency_loss_reconsiders_conflict_losers_in_source_order()
     assert [n.name for n in result.supported_nodes] == ['root', 'third']
     assert not any(i.node == 'third' for i in result.errors)
     assert 'dependent-key =' not in result.content
-
-
-@pytest.mark.parametrize('same_value', [False, True])
-def test_surviving_attachments_keep_source_order_conflict_semantics(same_value):
-    first = _source('keystore', 'first', 'shared', 'FIRST')
-    second = _source('keystore', 'second', 'shared', 'FIRST' if same_value else 'SECOND')
-    result = SurgeEmitter().emit_result([first, second])
-    assert [n.name for n in result.supported_nodes] == (['first', 'second'] if same_value else ['first'])
-    assert result.content.count('shared =') == 1

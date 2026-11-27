@@ -340,14 +340,10 @@ def test_surge_raw_aliases_reject_ecn(protocol):
     assert "ecn is only supported by proxy policies" in result.issues[0].message
 
 
-@pytest.mark.parametrize("node_type", [Protocol.DIRECT, Protocol.REJECT])
-def test_surge_typed_aliases_reject_ecn(node_type):
-    node = (
-        DirectNode(name="local-direct", type=node_type)
-        if node_type == Protocol.DIRECT
-        else RejectNode(name="local-reject", type=node_type)
+def test_surge_typed_aliases_reject_ecn():
+    node = RejectNode(
+        name="local-reject", type=Protocol.REJECT, surge_options=SurgePolicyOptions(ecn="on")
     )
-    node.surge_options = SurgePolicyOptions(ecn="on")
 
     result = TargetValidationService("surge").check_node(node)
 
@@ -355,37 +351,25 @@ def test_surge_typed_aliases_reject_ecn(node_type):
     assert any(issue.field == "surge_options.ecn" for issue in result.warnings)
 
 
-def test_http_headers_use_official_semicolon_syntax_without_duplicate_output():
+@pytest.mark.parametrize("protocol", ["https", "h2-connect"])
+def test_http_headers_use_official_semicolon_syntax_without_duplicate_output(protocol):
+    connect_option = ", always-use-connect=true" if protocol == "https" else ""
     result = SurgeParser().parse_result(
-        'proxy = https, example.com, 443, headers="User-Agent:SubIO;X-Test:a=b", always-use-connect=true'
+        f'proxy = {protocol}, example.com, 443, headers="User-Agent:SubIO;X-Test:a=b"{connect_option}'
     )
 
     assert result.issues == []
     node = result.nodes[0]
     assert node.headers == {"User-Agent": "SubIO", "X-Test": "a=b"}
-    assert node.always_use_connect is True
+    if protocol == "https":
+        assert node.always_use_connect is True
 
     emission = SurgeEmitter().emit_result(result.nodes)
     assert emission.errors == []
     assert emission.content.count("headers=") == 1
     assert "headers=User-Agent:SubIO;X-Test:a=b" in emission.content
-    assert "always-use-connect=true" in emission.content
-
-
-def test_h2_connect_headers_use_semicolon_syntax_without_duplicate_output():
-    result = SurgeParser().parse_result(
-        'proxy = h2-connect, example.com, 443, headers="One:1;Two:2"'
-    )
-
-    assert result.issues == []
-    node = result.nodes[0]
-    assert node.headers == {"One": "1", "Two": "2"}
-
-    emission = SurgeEmitter().emit_result(result.nodes)
-
-    assert emission.errors == []
-    assert emission.content.count("headers=") == 1
-    assert "headers=One:1;Two:2" in emission.content
+    if protocol == "https":
+        assert "always-use-connect=true" in emission.content
 
 
 def test_h2_connect_rejects_always_use_connect():

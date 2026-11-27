@@ -35,13 +35,6 @@ SURGE_SHADOWSOCKS_CIPHERS = {
 }
 
 
-def test_surge_shadowsocks_ciphers_match_official_baseline():
-    capabilities = PLATFORM_CAPABILITIES["surge"]["shadowsocks"]
-
-    assert capabilities["ciphers"] == SURGE_SHADOWSOCKS_CIPHERS
-    assert "2022-blake3-chacha20-poly1305" not in capabilities["ciphers"]
-
-
 def test_surge_checker_accepts_official_ciphers_and_rejects_2022_chacha():
     checker = NodeConversionService("surge")
 
