@@ -403,6 +403,7 @@ def test_partial_preparation_scope_failures_and_loader_cleanup_are_sanitized(
     assert "sensitive" not in repr(result.failures) and "invalid" not in repr(
         result.failures
     )
+    assert result.failures["bad-root.yaml"].detail == "root template could not be loaded or compiled"
     assert len(closed) == 1 and closed[0]._session is None
     with pytest.raises(ConfigError):
         _render(result.candidates["out.yaml"], "unknown")
@@ -415,6 +416,7 @@ def test_partial_preparation_scope_failures_and_loader_cleanup_are_sanitized(
         f.phase == "ruleset" for f in result.failures.values()
     )
     assert "secret" not in repr(result.failures) and len(closed) == 2
+    assert all(failure.detail == "ValueError" for failure in result.failures.values())
 
 
 def test_age_fixed_user_and_no_publication_requests(tmp_path, monkeypatch):

@@ -114,4 +114,4 @@ def test_invalid_log_level_fails_before_server_import(monkeypatch, capsys):
     with pytest.raises(SystemExit) as caught:
         main()
     assert caught.value.code == 2
-    assert "invalid choice" in capsys.readouterr().err
+    assert "argument --log-level: invalid choice" in capsys.readouterr().err

@@ -52,7 +52,8 @@ def test_serve_reports_all_unready_without_framework_logs_or_secrets(tmp_path, c
     assert server.serve(str(path)) == 1
     captured = capsys.readouterr()
     output = " ".join((captured.out + captured.err).split())
-    assert "resource preparation failed (provider: unavailable)" in output
+    assert "resource preparation failed (provider: ProviderLoadError)" in output
+    assert "Provider 'source' preparation failed: ProviderLoadError" in output
     assert "check configured sources and templates" in output
     assert TOKEN not in output and str(tmp_path) not in output and "Traceback" not in output
     assert "Ready to accept GET requests" not in output
@@ -63,8 +64,8 @@ def test_resource_logs_report_partial_ready_retained_expired_and_recovered_snaps
 ):
     path, data = _static(tmp_path)
     private_source = tmp_path / (SECRET + ".yaml")
-    data["provider"].append({"name": SECRET, "type": "mihomo", "file": private_source.name})
-    data["artifact"].append({**data["artifact"][0], "name": SECRET + ".yaml", "providers": [SECRET]})
+    data["provider"].append({"name": "secondary", "type": "mihomo", "file": private_source.name})
+    data["artifact"].append({**data["artifact"][0], "name": "secondary.yaml", "providers": ["secondary"]})
     _save(path, data)
     clock = _clock(monkeypatch)
     app = server.create_app(str(path), refresh_interval=10, max_snapshot_age=30)
@@ -80,6 +81,8 @@ def test_resource_logs_report_partial_ready_retained_expired_and_recovered_snaps
         assert "Preparing subscription resources..." in startup
         assert "updated 1/2, ready 1/2" in startup
         assert "WARNING" in startup and "failed 1/2 (provider)" in startup
+        assert "Provider 'secondary' preparation failed:" in startup
+        assert "Artifact 'secondary.yaml' unavailable:" in startup
         assert client.get("/subscription/out.yaml?" + _query(credential=SECRET)).status_code == 200
         assert "HTTP request complete: status=200" in output()
 

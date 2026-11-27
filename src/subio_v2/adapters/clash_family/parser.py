@@ -8,6 +8,7 @@ from yaml.events import AliasEvent
 import subio_v2.adapters.clash_family.codecs as clash_registry
 from subio_v2.adapters.catalog import normalize_format
 from subio_v2.adapters.clash_family.dialect import pre_descriptor_normalize
+from subio_v2.adapters.clash_family.errors import ClashParseError
 from subio_v2.adapters.source_credentials import restrict_source_credentials
 from subio_v2.core.dialect import DialectContext
 from subio_v2.core.nodes import SourcePassthroughNode
@@ -107,7 +108,8 @@ class ClashParser:
                         source=None,
                         target=None,
                         field=f"proxies[{index}]",
-                        message=f"Failed to parse Clash proxy ({type(exc).__name__})",
+                        message=(str(exc) if isinstance(exc, ClashParseError) else
+                                 f"Failed to parse Clash proxy ({type(exc).__name__})"),
                         stage="parse",
                         code="parse.node",
                     )
@@ -120,10 +122,10 @@ class ClashParser:
     def _parse_node(self, data: Dict[str, Any]):
         name = data.get("name", "Unknown")
         if not isinstance(name, str) or not name.strip():
-            raise ValueError("Proxy name must be a non-empty string")
+            raise ClashParseError("Proxy name must be a non-empty string")
         node_type = data.get("type")
         if not isinstance(node_type, str) or not node_type.strip():
-            raise ValueError("Proxy type must be a non-empty string")
+            raise ClashParseError("Proxy type must be a non-empty string")
 
         desc = clash_registry.by_clash_type(str(node_type))
         if not desc:
@@ -146,8 +148,8 @@ class ClashParser:
             node.source_context = self.context
             return node
         if not desc.supports_dialect(self.context.dialect):
-            raise ValueError(
-                f"Known proxy type '{node_type}' is not supported by "
+            raise ClashParseError(
+                f"Known proxy type '{desc.clash_type}' is not supported by "
                 f"the {self.context.dialect} input dialect"
             )
         normalized = pre_descriptor_normalize(data, self.context)

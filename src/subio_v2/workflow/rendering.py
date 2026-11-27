@@ -38,6 +38,7 @@ if TYPE_CHECKING:
 class PreparationFailure:
     phase: str
     category: str = "unavailable"
+    detail: str = ""
 
 
 @dataclass(frozen=True)
@@ -164,20 +165,27 @@ class PreparedRound:
     failures: Mapping[str, PreparationFailure]
 
 
-def _preparation_error(exc: Exception) -> str:
+def service_error_detail(exc: BaseException) -> str:
+    """Describe failures without formatting exceptions or their source text."""
     parts = []
     seen = set()
-    while exc is not None and id(exc) not in seen and len(parts) < 8:
-        seen.add(id(exc))
-        parts.append(type(exc).__name__)
-        mark = getattr(exc, "problem_mark", None)
-        line, column = getattr(mark, "line", None), getattr(mark, "column", None)
-        if type(line) is int and type(column) is int:
-            parts.append(f"line {line + 1}, column {column + 1}")
-        status = getattr(getattr(exc, "response", None), "status_code", None)
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen and len(parts) < 8:
+        seen.add(id(current))
+        detail = type(current).__name__
+        line, column = getattr(current, "lineno", None), getattr(current, "colno", None)
+        mark = getattr(current, "problem_mark", None)
+        if mark is not None:
+            line, column = mark.line + 1, mark.column + 1
+        if type(line) is int and line > 0:
+            detail += f" at line {line}"
+            if type(column) is int and column > 0:
+                detail += f", column {column}"
+        status = getattr(getattr(current, "response", None), "status_code", None)
         if type(status) is int and 100 <= status <= 599:
-            parts.append(f"HTTP {status}")
-        exc = exc.__cause__ or exc.__context__
+            detail += f" (HTTP {status})"
+        parts.append(detail)
+        current = current.__cause__ or current.__context__
     return " -> ".join(parts)
 
 
@@ -207,13 +215,16 @@ def prepare_resources(
             if service_logger:
                 service_logger.debug(f"Shared rules prepared ({len(rulesets.names)} sets)")
         except Exception as exc:
+            detail = service_error_detail(exc)
             if service_logger:
-                service_logger.error("Shared ruleset preparation failed: " + _preparation_error(exc))
+                service_logger.error(
+                    f"Shared ruleset preparation failed: {detail}"
+                )
             return PreparedRound(
                 MappingProxyType({}),
                 MappingProxyType(
                     {
-                        name: PreparationFailure("ruleset")
+                        name: PreparationFailure("ruleset", detail=detail)
                         for item in config.artifacts
                         for name, _ in item.output_names()
                     }
@@ -222,21 +233,25 @@ def prepare_resources(
         service = ProviderLoaderService(config_path, config.age_secret_key)
         referenced = {name for item in config.artifacts for name in item.providers}
         providers = {}
-        for index, item in enumerate(config.providers, 1):
+        provider_failures: dict[str, str] = {}
+        for item in config.providers:
             if item.name in referenced:
                 started = time.monotonic()
                 if service_logger:
                     source_kind = "remote" if item.url else "local"
-                    service_logger.debug(f"Preparing provider #{index} ({source_kind}, {item.provider_type})")
+                    service_logger.debug(f"Preparing provider {item.name!r} ({source_kind}, {item.provider_type})")
                 try:
                     providers[item.name] = service.prepare(item, loader)
                 except Exception as exc:
-                    # Do not retain exception bodies, source text, paths or credentials.
+                    detail = service_error_detail(exc)
+                    provider_failures[item.name] = detail
                     if service_logger:
-                        service_logger.warning(f"Provider #{index} preparation failed: " + _preparation_error(exc))
+                        service_logger.warning(
+                            f"Provider {item.name!r} preparation failed: {detail}"
+                        )
                 else:
                     if service_logger:
-                        service_logger.debug(f"Provider #{index} prepared ({time.monotonic() - started:.3f}s)")
+                        service_logger.debug(f"Provider {item.name!r} prepared ({time.monotonic() - started:.3f}s)")
         template_dir = os.path.join(config_dir, "template")
         fallback_root = False
         if not os.path.isdir(template_dir):
@@ -246,6 +261,7 @@ def prepare_resources(
         templates = PreparedTemplates(
             MappingProxyType({}), MappingProxyType({}), frozenset()
         )
+        template_failure = "root template could not be loaded or compiled"
         if roots:
             if service_logger:
                 service_logger.debug(f"Capturing templates for {len(roots)} configured roots")
@@ -258,26 +274,31 @@ def prepare_resources(
                 )
             except Exception as exc:
                 templates = None
+                template_failure = service_error_detail(exc)
                 if service_logger:
-                    service_logger.error("Template capture failed: " + _preparation_error(exc))
-        for index, artifact in enumerate(config.artifacts, 1):
-            if any(name not in providers for name in artifact.providers):
+                    service_logger.error(
+                        f"Template capture failed: {template_failure}"
+                    )
+        for artifact in config.artifacts:
+            failed_provider = next((name for name in artifact.providers if name not in providers), None)
+            if failed_provider is not None:
                 if service_logger:
-                    service_logger.warning(f"Artifact #{index} unavailable: provider preparation failed")
-                failures.update(
-                    {
-                        name: PreparationFailure("provider")
-                        for name, _ in artifact.output_names()
-                    }
-                )
+                    service_logger.warning(
+                        f"Artifact {artifact.name!r} unavailable: provider preparation failed"
+                    )
+                failure = PreparationFailure("provider", detail=provider_failures.get(failed_provider, ""))
+                failures.update({name: failure for name, _ in artifact.output_names()})
             elif artifact.template and (
                 templates is None or artifact.template in templates.failed_roots
             ):
                 if service_logger:
-                    service_logger.warning(f"Artifact #{index} unavailable: root template preparation failed")
+                    service_logger.warning(
+                        f"Artifact {artifact.name!r} unavailable: "
+                        f"template {artifact.template!r} preparation failed: {template_failure}"
+                    )
                 failures.update(
                     {
-                        name: PreparationFailure("template")
+                        name: PreparationFailure("template", detail=template_failure)
                         for name, _ in artifact.output_names()
                     }
                 )
@@ -310,7 +331,7 @@ def prepare_resources(
                     {name: candidate for name, _ in artifact.output_names()}
                 )
                 if service_logger:
-                    service_logger.debug(f"Artifact #{index} prepared ({len(artifact.output_names())} outputs)")
+                    service_logger.debug(f"Artifact {artifact.name!r} prepared ({len(artifact.output_names())} outputs)")
         return PreparedRound(MappingProxyType(candidates), MappingProxyType(failures))
     finally:
         loader.close()

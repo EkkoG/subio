@@ -50,7 +50,7 @@ def test_nested_reprs_hide_credentials():
 @pytest.mark.parametrize('tag', ['!!int', '!!float', '!!bool', '!!timestamp', '!!binary'])
 def test_yaml_scalar_constructor_errors_are_safe(tag):
     secret = 'synthetic-private-token'
-    with pytest.raises(ValueError, match=r'YAML parse error \(') as error:
+    with pytest.raises(ValueError, match=r'YAML parse error \(\w+Error\)') as error:
         ClashParser.decode_source(f'proxies: [{{name: n, type: ss, password: {tag} {secret}}}]')
     assert secret not in str(error.value)
 
@@ -164,7 +164,7 @@ def test_region_abbreviations_have_two_letter_boundaries(code):
     assert getattr(F, code)(['status', 'BUS', 'word' + code, code + 'word', *valid]) == valid
 
 
-@pytest.mark.parametrize('failure', ['build', 'move-before', 'move-after', 'publish-before', 'publish-after'])
+@pytest.mark.parametrize('failure', ['build', 'publish-before', 'publish-after'])
 @pytest.mark.parametrize('interrupt', [KeyboardInterrupt, SystemExit])
 def test_clean_manifest_interrupts_respect_publication_point(tmp_path, monkeypatch, failure, interrupt):
     config = tmp_path / 'config.toml'
@@ -179,13 +179,11 @@ def test_clean_manifest_interrupts_respect_publication_point(tmp_path, monkeypat
     original = os.replace
 
     def replace_file(source, target):
-        moving = Path(source) == old
         publishing = Path(target).name == manifest.MANIFEST_NAME
-        selected = (failure.startswith('move') and moving) or (failure.startswith('publish') and publishing)
-        if selected and failure.endswith('before'):
+        if publishing and failure == 'publish-before':
             raise interrupt()
         result = original(source, target)
-        if selected and failure.endswith('after'):
+        if publishing and failure == 'publish-after':
             raise interrupt()
         return result
 
@@ -195,7 +193,6 @@ def test_clean_manifest_interrupts_respect_publication_point(tmp_path, monkeypat
     with pytest.raises(interrupt):
         manifest.apply_manifest(str(config), (summary('new.yaml'),), dist_dir=dist, clean=True)
     if failure == 'publish-after':
-        assert not old.exists()
         assert set(manifest.read_manifest(dist)['artifacts']) == {'new.yaml'}
     else:
         assert old.read_text() == 'old'

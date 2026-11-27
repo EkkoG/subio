@@ -160,7 +160,7 @@ def test_static_template_defaults_work_and_missing_values_block_publication(
         "subio_v2.workflow.engine.queue_upload_requests",
         lambda *_: pytest.fail("Queued uploads"),
     )
-    with pytest.raises(TemplateRenderError, match="Missing rendering parameter"):
+    with pytest.raises(TemplateRenderError, match=r"Error rendering template 'client.j2': Missing rendering parameter"):
         WorkflowEngine(str(path)).run()
     assert not (tmp_path / "dist").exists()
 

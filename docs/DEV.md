@@ -429,7 +429,7 @@ option 语义确实不同处参与 lowering，例如 `MATCH`/`FINAL`、`DST-PORT
 sing-box Source JSON 只作为规则集输入，不发布为独立 Source 或 SRS artifact。完整客户端 JSON 模板中的
 规则集 callable 输出 route-rule 对象数组，并将 policy 参数解析为 outbound tag；只输出能够精确表示的
 matcher 和 option。不支持的顶层或嵌套规则产生结构化 issue，并在 staging 前由现有 artifact gate 阻止。
-Source 输入的 Go/RE2 正则采用保守子集，可能拒绝部分 Go 引擎本身可接受的表达式。
+Source 输入使用 Go/RE2 兼容语法校验器，不调用 Go 引擎编译；不支持的表达式会产生规则诊断。
 
 “输出保持兼容”只表示现有目标平台、模板 callable、policy 参数、artifact 文件组织和文本格式
 不新增另一套 API；已经确认会生成错误字段或静默丢失语义的行为必须修正，不能用 golden 固化。
@@ -498,7 +498,8 @@ manifest 的 `parameterized_providers`，不写入全局普通 provider 计数�
 convert 在原有流程位置即时打印进度、warning、逐项问题和异常原因，不在末尾收集或重新分类错误。
 日志出口按已知字面值遮蔽 CLI 参数、声明默认值、上传 token 和 Age 私钥，包括 repr/JSON 转义形式；
 日志不是任意变换内容的凭据识别器，模板和扩展仍不得主动打印凭据或正文。
-配置语法错误保留安全行列号，argparse 错误不回显输入。命令参数仍可能被 shell 历史和进程列表记录，
+配置语法错误保留可安全显示的原因和行列号。argparse 报告缺少的参数或无法识别的选项；
+`convert`、`links` 和 `age` 遮蔽多余的参数值及已识别的敏感值。命令参数仍可能被 shell 历史和进程列表记录，
 产物和配置的上传内容按设计包含绑定值。
 
 ### 7.3 GET/HEAD 参数化渲染
@@ -598,8 +599,8 @@ serve 只使用内存资源快照和每轮内存去重，显式关闭远程磁�
 
 专用服务生命周期静默 workflow 日志并关闭框架访问日志；独立 Logger 实例输出带 UTC 时间的生命周期、
 准备/刷新、请求状态与耗时和安全诊断。`--log-level` 默认 info，debug 增加逐项准备和已鉴权 artifact
-序号，warning/error 可减少输出。所有级别都只输出配置序号、固定错误码、异常类型、数字状态和解析行列，
-不输出请求 URL/参数、文件名/路径、节点/规则正文或异常原文。Logger 的级别在 serve 结束后恢复；服务
+名称，warning/error 可减少输出。日志只输出配置名称、固定错误码、异常类型、数字状态、有限的安全原因和解析行列，
+不输出请求 URL/参数、token、源文件路径、节点/规则正文或原始异常消息。Logger 的级别在 serve 结束后恢复；服务
 日志不会启用原 workflow/第三方的详细日志。Uvicorn startup 完成实际 socket 绑定后才报告可请求的
 监听地址，不将资源准备完成误报为端口监听成功。独立的一个刷新 worker 不占用四个同步渲染
 worker；渲染名额直到工作实际结束才释放，包括断连后的任务。关闭时停止调度和接收渲染，等待实际刷新
@@ -615,7 +616,7 @@ worker；渲染名额直到工作实际结束才释放，包括断连后的任�
 离线时旧格式不能作为 stale 数据。新格式保留 TTL、ETag/304、stale-if-error 和私有权限，正文磁盘开销约增三分之一。
 缓存落盘失败只报告安全 warning，不改变成功网络或 304 结果。
 
-CLI 配置和 provider 的语法诊断只报告类别和可用行列，不回显原始源行。动态日志按字面文本显示，
+CLI 配置语法诊断报告类别、安全原因和可用行列；provider YAML 诊断报告类别和可用行列。两者都不回显原始源行。动态日志按字面文本显示，
 不解释节点名等外部字符串中的 Rich markup。显式 null collection 和非法枚举类型按 ConfigError 拒绝。
 `clean-dist` 以 manifest 原子发布为提交点：此前捕获的同步中断恢复旧文件，此后保留已提交的新状态并重抛中断。
 不保证 SIGKILL、断电或多进程清理恢复；提交后可能留下私有临时备份。同一 Gist 的有效 clean 设置冲突时拒绝排队，

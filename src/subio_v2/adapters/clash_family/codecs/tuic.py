@@ -11,6 +11,7 @@ from subio_v2.adapters.clash_family.codecs._fields import (
     smux_group,
     tls_group,
 )
+from subio_v2.adapters.clash_family.errors import ClashParseError
 from subio_v2.core.nodes import Node, Protocol, TUICNode
 from subio_v2.core.results import IssueDraft, IssueSeverity
 from subio_v2.protocols.tuic import SPEC
@@ -25,12 +26,12 @@ class TUICCodec(StructuredClashProtocolCodec):
         try:
             version = int(data.pop("version"))
         except (TypeError, ValueError) as exc:
-            raise ValueError("Stash TUIC version must be 4 or 5") from exc
+            raise ClashParseError("Stash TUIC version must be 4 or 5") from exc
         if version not in {4, 5}:
-            raise ValueError("Stash TUIC version must be 4 or 5")
+            raise ClashParseError("Stash TUIC version must be 4 or 5")
         inferred = 5 if data.get("uuid") or data.get("password") else 4
         if version != inferred:
-            raise ValueError(
+            raise ClashParseError(
                 f"Stash TUIC version {version} does not match its credentials"
             )
         return data

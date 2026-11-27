@@ -18,6 +18,7 @@ from subio_v2.adapters.clash_family.codecs._fields import (
     tls_group,
     transport_group,
 )
+from subio_v2.adapters.clash_family.errors import ClashParseError
 from subio_v2.core.nodes import Node, Protocol, VmessNode
 from subio_v2.core.results import IssueDraft
 from subio_v2.protocols.values import (
@@ -35,22 +36,22 @@ def _decode_alter_id(value: object) -> int:
     if value is None:
         return 0
     if type(value) is bool:
-        raise ValueError("alterId must be an integer")
+        raise ClashParseError("alterId must be an integer")
     if isinstance(value, int):
         return value
     if isinstance(value, str):
         try:
             return int(value)
         except ValueError as exc:
-            raise ValueError("alterId must be an integer") from exc
-    raise ValueError("alterId must be an integer")
+            raise ClashParseError("alterId must be an integer") from exc
+    raise ClashParseError("alterId must be an integer")
 
 
 def _decode_global_padding(value: object) -> bool:
     if value is None:
         return False
     if type(value) is not bool:
-        raise ValueError("global-padding must be a boolean")
+        raise ClashParseError("global-padding must be a boolean")
     return value
 
 

@@ -27,7 +27,10 @@ def test_parser_diagnostics_do_not_echo_input_values(field):
     assert result.issues[0].code == "parse.node"
     assert result.issues[0].field == "proxies[0]"
     assert "PRIVATE_CANARY" not in result.issues[0].message
-    assert "Error" in result.issues[0].message
+    assert result.issues[0].message == (
+        "port must be an integer or integer text" if field == "port"
+        else "max-connections must be an integer"
+    )
 
 
 def test_recursive_port_diagnostic_keeps_sibling_without_password():

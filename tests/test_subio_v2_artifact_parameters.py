@@ -82,9 +82,9 @@ def test_artifacts_bind_independent_typed_defaults_once_prepared_with_safe_prove
         calls[("decode", config.name)] += 1
         return decode(service, content, config)
 
-    def counted_source(content):
+    def counted_source(content, **kwargs):
         calls[("source", "parameterized" if "params." in content else "ordinary")] += 1
-        return decode_source(content)
+        return decode_source(content, **kwargs)
 
     def capture_bind(prepared, parameters):
         bound_parameters.append(parameters)

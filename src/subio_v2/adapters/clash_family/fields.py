@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 from typing import Any, Dict, Optional, Set
 
+from subio_v2.adapters.clash_family.errors import ClashParseError
 from subio_v2.core.dialect import DialectContext
 from subio_v2.core.nodes import (
     GENERIC_IP_VERSION_VALUES,
@@ -35,11 +36,11 @@ _BASE_FIELD_KEYS = frozenset(
 def parse_port(data: Dict[str, Any]) -> int:
     port = data.get("port", 0)
     if isinstance(port, bool) or not isinstance(port, (int, str)):
-        raise ValueError("port must be an integer or integer text")
+        raise ClashParseError("port must be an integer or integer text")
     try:
         return int(port)
-    except (TypeError, ValueError) as e:
-        raise ValueError(f"invalid port: {port!r}") from e
+    except (TypeError, ValueError):
+        raise ClashParseError("port must be an integer or integer text") from None
 
 
 def parse_strict_bool(data: Dict[str, Any], key: str, default: bool = False) -> bool:
@@ -47,7 +48,7 @@ def parse_strict_bool(data: Dict[str, Any], key: str, default: bool = False) -> 
         return default
     value = data[key]
     if type(value) is not bool:
-        raise ValueError(f"{key} must be a boolean")
+        raise ClashParseError(f"{key} must be a boolean")
     return value
 
 
@@ -56,21 +57,21 @@ def parse_strict_int(data: Dict[str, Any], key: str, default: int = 0) -> int:
         return default
     value = data[key]
     if type(value) is bool:
-        raise ValueError(f"{key} must be an integer")
+        raise ClashParseError(f"{key} must be an integer")
     if isinstance(value, int):
         return value
     if isinstance(value, str):
         try:
             return int(value)
-        except ValueError as exc:
-            raise ValueError(f"{key} must be an integer") from exc
-    raise ValueError(f"{key} must be an integer")
+        except ValueError:
+            raise ClashParseError(f"{key} must be an integer") from None
+    raise ClashParseError(f"{key} must be an integer")
 
 
 def parse_base_fields(data: Dict[str, Any]) -> Dict[str, Any]:
     ip_version = data.get("ip-version", "dual")
     if not isinstance(ip_version, str) or ip_version not in GENERIC_IP_VERSION_VALUES:
-        raise ValueError(
+        raise ClashParseError(
             "ip-version must be one of dual, ipv4, ipv6, ipv4-prefer, ipv6-prefer"
         )
     if ip_version == "dual":
@@ -130,7 +131,7 @@ def parse_transport(data: Dict[str, Any]) -> TransportSettings:
         if value is None:
             continue
         if not isinstance(value, dict):
-            raise ValueError(f"{key} must be a mapping")
+            raise ClashParseError(f"{key} must be a mapping")
         option_blocks[key] = value
 
     ws_opts = option_blocks.get("ws-opts", {}) if net == "ws" else {}
@@ -202,7 +203,7 @@ def parse_smux(data: Dict[str, Any]) -> SmuxSettings:
     if smux_data is None:
         return SmuxSettings()
     if not isinstance(smux_data, dict):
-        raise ValueError("smux must be a mapping")
+        raise ClashParseError("smux must be a mapping")
     if not smux_data:
         return SmuxSettings()
     return SmuxSettings(

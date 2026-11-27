@@ -38,6 +38,7 @@ from subio_v2.workflow.rendering import (
     PreparedArtifact,
     PreparedRound,
     prepare_resources,
+    service_error_detail,
 )
 
 
@@ -151,11 +152,10 @@ class _RenderService:
         from subio_v2.adapters.catalog import get_emitter
 
         self.routes = {}
-        self._route_indices = {}
-        for index, item in enumerate(self.config.artifacts, 1):
+        for item in self.config.artifacts:
             if get_emitter(item.artifact_type) is None:
                 raise ServerConfigurationError(
-                    f"Artifact #{index} has unsupported output type"
+                    f"Artifact {item.name!r} has unsupported output type"
                 )
             for file_name, _ in item.output_names():
                 try:
@@ -164,7 +164,6 @@ class _RenderService:
                     raise ServerConfigurationError("Subscription names must be filenames") from None
                 route = "/subscription/" + file_name
                 self.routes[route] = item
-                self._route_indices[route] = index
         self._slots = threading.BoundedSemaphore(4)
         self._executor = None
         self._refresh_executor = None
@@ -188,11 +187,14 @@ class _RenderService:
                 now = time.monotonic()
                 if not any(now - snapshot.acquired_at < self._max_snapshot_age
                            for snapshot in self._snapshots.values()):
-                    phases = sorted({failure.phase for failure in self._failures.values()})
+                    diagnostics = sorted({
+                        f"{failure.phase}: {failure.detail or failure.category}"
+                        for failure in self._failures.values()
+                    })
                     self.startup_failure = (
                         "Render service resource preparation failed ("
-                        + ", ".join(phases or ["resources"])
-                        + ": unavailable); check configured sources and templates"
+                        + "; ".join(diagnostics[:3] or ["no outputs ready"])
+                        + "); check configured sources and templates"
                     )
                     if self._snapshots:
                         self.startup_failure = (
@@ -242,11 +244,12 @@ class _RenderService:
         try:
             prepared = prepare_resources(self.config_path, self.config, _service_logger)
         except Exception as exc:
-            _service_logger.error(f"Resource preparation failed: {type(exc).__name__}")
+            detail = service_error_detail(exc)
+            _service_logger.error(f"Resource preparation failed: {detail}")
             prepared = PreparedRound(
                 MappingProxyType({}),
                 MappingProxyType({
-                    path.removeprefix("/subscription/"): PreparationFailure("resources")
+                    path.removeprefix("/subscription/"): PreparationFailure("resources", detail=detail)
                     for path in self.routes
                 }),
             )
@@ -298,7 +301,7 @@ class _RenderService:
                             f"Background refresh failed unexpectedly: {type(exc).__name__}"
                         )
 
-    def _render(self, file_name, artifact, index, parameters, snapshot) -> Response:
+    def _render(self, file_name, artifact, parameters, snapshot) -> Response:
         try:
             result = snapshot.artifact.render(file_name, parameters).artifact_result
             drafts = result.drafts
@@ -310,7 +313,7 @@ class _RenderService:
             if counts:
                 summary = ", ".join(f"{code}={count}" for code, count in sorted(counts.items()))
                 _service_logger.warning(
-                    f"Render completed with conversion errors (200), artifact #{index}: "
+                    f"Render completed with conversion errors (200), artifact {artifact.name!r}: "
                     f"{summary}; allow_conversion_errors=true"
                 )
             # Keep legacy filename readers usable; filename* preserves the exact UTF-8 name.
@@ -330,17 +333,20 @@ class _RenderService:
                             headers=headers)
         except Exception as exc:
             status = _failure_status(exc)
+            context = f"artifact {artifact.name!r}"
+            if artifact.template:
+                context += f", template {artifact.template!r}"
             if status == 422:
                 counts = Counter(
                     issue.code for issue in exc.issues if issue.severity == IssueSeverity.ERROR
                 )
                 summary = ", ".join(f"{code}={count}" for code, count in sorted(counts.items()))
-                _service_logger.warning(f"Render rejected (422), artifact #{index}: {summary}")
+                _service_logger.warning(f"Render rejected (422), {context}: {summary}")
             elif status == 400:
-                _service_logger.warning(f"Render rejected (400), artifact #{index}: missing_parameter")
+                _service_logger.warning(f"Render rejected (400), {context}: missing_parameter")
             else:
                 _service_logger.error(
-                    f"Render failed ({status}), artifact #{index}: {type(exc).__name__}"
+                    f"Render failed ({status}), {context}: {service_error_detail(exc)}"
                 )
             return _error(status)
         finally:
@@ -390,8 +396,7 @@ class _RenderService:
         artifact = self.routes.get(path) if path is not None else None
         if artifact is None:
             return _error(404)
-        index = self._route_indices[path]
-        _service_logger.debug(f"Selected artifact #{index}")
+        _service_logger.debug(f"Selected artifact {artifact.name!r}")
         if scope["method"] not in {"GET", "HEAD"}:
             return _error(405)
         try:
@@ -407,17 +412,17 @@ class _RenderService:
         file_name = path.removeprefix("/subscription/")
         snapshot = self._snapshots.get(file_name)
         if snapshot is None:
-            _service_logger.warning(f"Request rejected (503), artifact #{index}: not_ready")
+            _service_logger.warning(f"Request rejected (503), artifact {artifact.name!r}: not_ready")
             return _error(503, code="not_ready")
         if time.monotonic() - snapshot.acquired_at >= self._max_snapshot_age:
-            _service_logger.warning(f"Request rejected (503), artifact #{index}: snapshot_expired")
+            _service_logger.warning(f"Request rejected (503), artifact {artifact.name!r}: snapshot_expired")
             return _error(503, code="snapshot_expired")
         if not self._slots.acquire(blocking=False):
-            _service_logger.warning(f"Request rejected (503), artifact #{index}: busy")
+            _service_logger.warning(f"Request rejected (503), artifact {artifact.name!r}: busy")
             return _error(503)
         try:
             future = asyncio.get_running_loop().run_in_executor(
-                self._executor, self._render, file_name, artifact, index, parameters, snapshot
+                self._executor, self._render, file_name, artifact, parameters, snapshot
             )
         except BaseException:
             self._slots.release()
@@ -508,7 +513,7 @@ def serve(
                 failure += f" at line {exc.line}"
                 if exc.column is not None:
                     failure += f", column {exc.column}"
-            failure += "; check configuration syntax"
+            failure += f"; check configuration syntax: {exc}"
         except SystemExit as exc:
             if app is not None and app.state.render_service.startup_failure:
                 failure = app.state.render_service.startup_failure
@@ -517,8 +522,7 @@ def serve(
             else:
                 failure = f"Render service startup failed on port {port}; check port availability and server environment"
         except Exception as exc:
-            _service_logger.debug(f"Startup exception: {type(exc).__name__}")
-            failure = "Render service configuration or startup failed"
+            failure = "Render service configuration or startup failed: " + service_error_detail(exc)
         else:
             return 0
         finally:

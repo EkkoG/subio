@@ -268,6 +268,34 @@ class RunConfig:
         )
 
 
+def _syntax_reason(exc: Exception) -> str:
+    if isinstance(exc, json.JSONDecodeError):
+        return exc.msg if exc.msg.strip() and exc.msg.isprintable() else ""
+    if isinstance(exc, yaml.MarkedYAMLError):
+        reason = exc.problem
+        if isinstance(reason, str) and reason.isprintable():
+            if reason.startswith("found unknown escape character "):
+                return "found unknown escape character"
+            if reason in {
+                "found unexpected end of stream",
+                "could not find expected ':'",
+                "mapping values are not allowed here",
+                "sequence entries are not allowed here",
+            }:
+                return reason
+    if isinstance(exc, toml.TomlDecodeError):
+        if exc.msg.strip() in {
+            "Unbalanced quotes",
+            "Reserved escape sequence used",
+            "Invalid date or number",
+            "Key name found without value.",
+            "Unterminated string found.",
+            "Found empty keyname.",
+        }:
+            return exc.msg.strip()
+    return ""
+
+
 class ConfigLoader:
     @staticmethod
     def load(path: str) -> RunConfig:
@@ -299,9 +327,16 @@ class ConfigLoader:
             if isinstance(exc, yaml.MarkedYAMLError) and exc.problem_mark is not None:
                 line = exc.problem_mark.line + 1
                 column = exc.problem_mark.column + 1
-            location = f"; line={line}; column={column}" if line is not None else ""
+            location = f"; line={line}" if line is not None else ""
+            if column is not None:
+                location += f"; column={column}"
+            detail = _syntax_reason(exc)
+            message = f"Config syntax error ({type(exc).__name__})"
+            if detail:
+                message += f": {detail}"
+            message += location
             raise ConfigParseError(
-                f"Config syntax error ({type(exc).__name__}){location}", line=line, column=column
+                message, line=line, column=column
             ) from exc
 
         if not isinstance(data, dict):

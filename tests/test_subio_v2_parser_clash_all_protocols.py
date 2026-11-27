@@ -225,7 +225,7 @@ def test_unknown_yaml_type_is_lossless_only_within_its_source_platform(
 
 
 def test_clash_parser_invalid_yaml_raises_value_error():
-    with pytest.raises(ValueError, match="YAML parse error"):
+    with pytest.raises(ValueError, match=r"YAML parse error \(ScannerError\); line=1; column=10"):
         ClashParser().parse_result("not: yaml: : :")
 
 

@@ -305,7 +305,6 @@ def test_unknown_paths_are_safe_404_with_no_enumeration_or_redirect(tmp_path, mo
 
 @pytest.mark.parametrize("file_name", [
     "out.yaml", "\u5ba2\u6237 +%#?.yaml", "%2F.yaml", 'quoted";name%.yaml',
-    "out\r\nX-Injected: yes.yaml",
 ])
 def test_existing_artifact_needs_no_params_or_render_and_matches_decoded_filename(tmp_path, file_name):
     path, data = _fixture(tmp_path)
@@ -451,12 +450,17 @@ def test_expanded_filename_selects_one_configured_user(tmp_path, family, batch):
     assert not (tmp_path / "dist").exists()
 
 
-@pytest.mark.parametrize("name", ["../out.yaml", "/out.yaml", "a/b.yaml", "a\\b.yaml", ".", ".."])
+@pytest.mark.parametrize(
+    "name",
+    ["../out.yaml", "/out.yaml", "a/b.yaml", "a\\b.yaml", ".", "..", "out\r\nX-Injected: yes.yaml"],
+)
 def test_service_rejects_configured_paths_instead_of_filenames(tmp_path, name):
+    from subio_v2.core.errors import ConfigError
+
     path, data = _fixture(tmp_path)
     data["artifact"][0]["name"] = name
     _save(path, data)
-    with pytest.raises(server.ServerConfigurationError, match="filenames"):
+    with pytest.raises(ConfigError, match="Invalid artifact filename"):
         server.create_app(str(path))
 
 
@@ -613,7 +617,7 @@ def test_stash_unsupported_process_rules_follow_static_policy_and_log_counts(
             assert response.status_code == 422
             assert response.json() == {"error": "conversion_rejected"}
     output = " ".join((capsys.readouterr().out).split())
-    assert "artifact #1: ruleset.unsupported-target-rule=7" in output
+    assert "artifact 'out.yaml'" in output and "ruleset.unsupported-target-rule=7" in output
     assert ("allow_conversion_errors=true" in output) == (global_allow or artifact_allow)
     assert all(value not in output for value in (TOKEN, SECRET, str(tmp_path), "/synthetic/"))
 
@@ -741,11 +745,12 @@ def test_resource_startup_failures_are_sanitized_and_actionable(tmp_path, monkey
     assert all(value not in str(error.value) + captured.out + captured.err + application_logs for value in (TOKEN, SECRET))
 
 
-def test_runtime_template_and_internal_errors_are_sanitized(tmp_path, monkeypatch):
+def test_runtime_template_and_internal_errors_are_sanitized(tmp_path, monkeypatch, capsys):
     path, _ = _fixture(tmp_path)
-    (tmp_path / "client.j2").write_text("{{ unknown_callable() }}")
+    (tmp_path / "client.j2").write_text("{{ " + SECRET + "() }}")
     with TestClient(server.create_app(str(path))) as client:
-        assert client.get("/subscription/out.yaml?" + _query()).status_code == 500
+        response = client.get("/subscription/out.yaml?" + _query(credential=SECRET))
+        assert response.status_code == 500 and response.json() == {"error": "internal_error"}
 
     def fail(*args):
         raise RuntimeError(SECRET + TOKEN)
@@ -754,6 +759,11 @@ def test_runtime_template_and_internal_errors_are_sanitized(tmp_path, monkeypatc
     with TestClient(server.create_app(str(path))) as client:
         response = client.get("/subscription/out.yaml?" + _query())
         assert response.status_code == 500 and response.json() == {"error": "internal_error"}
+    captured = capsys.readouterr()
+    output = " ".join((captured.out + captured.err).split())
+    assert "artifact 'out.yaml', template 'client.j2': TemplateRenderError -> UndefinedError" in output
+    assert "template 'client.j2': RuntimeError" in output
+    assert all(value not in output for value in (SECRET, TOKEN, "credential=", str(tmp_path)))
 
 
 @pytest.mark.parametrize("level", ["debug", "info", "warning", "error", "critical"])
@@ -790,11 +800,12 @@ def test_service_log_levels_cover_requests_and_safe_conversion_diagnostics(
     assert server._service_logger._level == previous
     captured = capsys.readouterr()
     output = " ".join((captured.out + captured.err).split())
-    assert all(value not in output for value in (SECRET, TOKEN, str(tmp_path), "out.yaml", "credential="))
-    assert ("Preparing provider #1 (local, mihomo)" in output) == (level == "debug")
+    assert all(value not in output for value in (SECRET, TOKEN, str(tmp_path), "/subscription/out.yaml", "credential="))
+    assert ("Preparing provider 'source' (local, mihomo)" in output) == (level == "debug")
     status = 200 if allow_errors else 422
     assert (f"HTTP request complete: status={status}" in output) == (level in {"debug", "info"})
-    assert ("artifact #1: ruleset.unsupported-target-rule=2" in output) == (level in {"debug", "info", "warning"})
+    assert ("ruleset.unsupported-target-rule=2" in output) == (level in {"debug", "info", "warning"})
+    assert ("artifact 'out.yaml'" in output) == (level in {"debug", "info", "warning"})
     assert ("allow_conversion_errors=true" in output) == (allow_errors and level in {"debug", "info", "warning"})
     if level in {"error", "critical"}:
         assert output == ""
@@ -808,8 +819,8 @@ def test_debug_resource_failures_show_safe_categories_and_yaml_locations(tmp_pat
             pytest.fail("Invalid YAML became ready")
     captured = capsys.readouterr()
     output = " ".join((captured.out + captured.err).split())
-    assert "Provider #1 preparation failed: ValueError -> ConstructorError" in output
-    assert "line 2, column" in output and "Artifact #1 unavailable: provider preparation failed" in output
+    assert "Provider 'source' preparation failed:" in output and "ConstructorError" in output
+    assert "line 2, column" in output and "Artifact 'out.yaml' unavailable: provider preparation failed" in output
     assert all(value not in output for value in (SECRET, TOKEN, str(tmp_path), "credential", "nodes.yaml"))
 
 
@@ -830,7 +841,7 @@ def test_debug_remote_failures_show_http_status_without_url_or_exception_text(tm
             pytest.fail("Unavailable remote source became ready")
     captured = capsys.readouterr()
     output = " ".join((captured.out + captured.err).split())
-    assert "ProviderLoadError -> RemoteLoadError -> HTTPError -> HTTP 403" in output
+    assert "ProviderLoadError -> RemoteLoadError -> HTTPError (HTTP 403)" in output
     assert all(value not in output for value in (SECRET, TOKEN, "private.test", str(tmp_path)))
 
 
@@ -849,7 +860,7 @@ def test_serve_log_threshold_includes_startup_failures_and_restores_state(tmp_pa
     output = " ".join((captured.out + captured.err).split())
     assert ("configuration or startup failed" in output) == (level != "critical")
     assert ("Starting render service" in output) == (level in {"debug", "info"})
-    assert ("Startup exception: RuntimeError" in output) == (level == "debug")
+    assert ("configuration or startup failed: RuntimeError" in output) == (level != "critical")
     assert TOKEN not in output and SECRET not in output and "Traceback" not in output
 
 
@@ -1138,10 +1149,9 @@ def test_serve_parse_errors_report_only_safe_source_locations(
     monkeypatch.setattr(server._RenderServer, "run", run)
     assert server.serve(str(path)) == 1
     captured = capsys.readouterr()
-    assert (
-        "Render service configuration has invalid syntax" + location
-        + "; check configuration syntax"
-    ) in " ".join(captured.out.split())
+    output = " ".join(captured.out.split())
+    assert "Render service configuration has invalid syntax" + location in output
+    assert "check configuration syntax" in output
     assert TOKEN not in captured.out + captured.err and SECRET not in captured.out + captured.err
     assert "Traceback" not in captured.out + captured.err
     assert [logging.getLogger(name).disabled for name in names] == before

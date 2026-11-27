@@ -52,16 +52,16 @@ uv run --extra server subio serve example/render/config.toml --log-level debug
 
 | 级别 | 日志内容 |
 |---|---|
-| DEBUG | 配置数量与刷新设置、逐个 provider 准备和耗时、规则及模板准备、artifact 就绪、请求开始和已鉴权 artifact 序号 |
+| DEBUG | 配置数量与刷新设置、逐个 provider 准备和耗时、规则及模板准备、artifact 就绪、请求开始和已鉴权 artifact 名称 |
 | INFO | 启动、资源准备/刷新摘要、实际监听成功、每次 HTTP 请求的状态和耗时、关闭 |
 | WARNING | provider/模板未就绪、503 的具体原因、缺少渲染参数、转换错误码和计数（含显式放行的 200 响应）、响应传输失败 |
 | ERROR | 共享资源准备失败、意外的准备/请求/渲染异常、启动失败 |
 | CRITICAL | 仅保留 critical 及以上事件；当前常规服务事件均低于此级别 |
 
-阈值会包含更高级别。provider 和 artifact 使用配置中的一基序号，批量用户的输出共享所属 artifact
-序号；异常只显示类型、数字 HTTP 状态和可用的解析行列号。请求日志只显示固定状态和耗时，不包含
-请求 URL、文件名、客户端地址、查询参数、token、节点/规则正文或异常原文，DEBUG 也遵守相同限制。
-例如 `Render rejected (422), artifact #1: ruleset.unsupported-target-rule=7` 表示第一个 artifact 有
+阈值会包含更高级别。日志使用配置中的 provider、artifact 和模板名称；批量用户的输出共享所属 artifact 名称。
+准备和渲染异常使用类型、数字 HTTP 状态和可用的解析行列号。即使在 DEBUG 级别，也不记录请求 URL、
+请求中的文件名、客户端地址、查询参数、token、节点/规则正文或原始异常消息。
+例如，名为 `client.yaml` 的 artifact 报告 `ruleset.unsupported-target-rule=7` 表示有
 7 条规则无法由当前目标输出，需检查其实际 `type` 和规则种类；输出文件名不会决定目标平台。
 
 `SUBIO_RENDER_TOKEN` 必须为 32–128 个 ASCII 字母、数字、`_` 或 `-`，缺少或无效时启动失败。
@@ -69,7 +69,7 @@ uv run --extra server subio serve example/render/config.toml --log-level debug
 
 `SUBIO_RENDER_TOKEN` 通过环境变量读取，不要写入 `config.toml` 或其他配置文件。
 从另一个配置项目运行时，`uv --project ../subio run subio serve` 默认读取当前目录的 `config.*`；
-`--project` 用于选择 Python 项目环境。配置语法错误会报告行列位置（解析器支持时），
+`--project` 用于选择 Python 项目环境。配置语法错误会报告可安全显示的原因和行列位置（解析器支持时），
 不会回显原始配置、解析异常或 token。
 端口占用等 Uvicorn 启动失败会返回非零退出码和固定提示；可用 `--port 8001` 选择其他端口。
 
@@ -297,7 +297,7 @@ convert 完整准备全部 draft 后才入队上传和写文件；后一个 arti
 更新和旧文件清理。`--dry-run` 继续写入本地 `dist`，只跳过远程上传。参数化转换沿原有流程实时打印
 读取、生成、warning 和具体错误；日志出口将已知参数值、声明默认值、上传 token 和 Age 私钥替换为
 `<redacted>`，包括 repr/JSON 转义形式。字面值匹配不识别任意变换后的凭据，模板和扩展仍不得主动打印
-凭据或正文。配置语法错误保留安全行列号，不回显源片段。manifest 的逐输出 `parameterized_providers` 只含源哈希
+凭据或正文。配置语法错误保留安全原因和行列号，不回显源片段。manifest 的逐输出 `parameterized_providers` 只含源哈希
 及实际解析/选择计数，不记录参数值。产物和配置的上传结果按设计包含渲染后的值。
 CLI 参数可能进入 shell 历史与进程列表，安全日志无法清除这些副本。
 
@@ -404,7 +404,7 @@ GET 错误响应仍使用 JSON，HEAD 保留相同错误头但无正文。没有
 错误体仅含固定安全 code，不回显值、原始异常或 traceback。原始大小、百分号编码和 UTF-8 检查
 先执行，可能返回 400/413；之后以常量时间字节比较验证唯一 token，再查路由、参数、快照可用性和渲染名额。
 框架访问日志关闭，workflow 日志在专用服务生命周期内静默。独立的服务日志记录生命周期、资源准备/
-刷新、请求状态与耗时、配置序号、错误码计数及异常类别；不记录查询、token、源路径或渲染内容。
+刷新、请求状态与耗时、配置名称、错误码计数及安全异常诊断；不记录查询、token、源路径或渲染内容。
 
 ## URL token 与 TLS 反向代理
 

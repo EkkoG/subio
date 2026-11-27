@@ -10,6 +10,7 @@ from subio_v2.adapters.clash_family.codecs._fields import (
     scalar_field,
     smux_group,
 )
+from subio_v2.adapters.clash_family.errors import ClashParseError
 from subio_v2.core.dialect import DialectContext
 from subio_v2.core.nodes import Node, Protocol, WireguardNode, WireguardPeer
 from subio_v2.core.results import IssueDraft, IssueSeverity
@@ -28,7 +29,7 @@ _PEER_KEYS = {
 
 def _decode_allowed_ips(value: Any) -> list[str] | None:
     if value is not None and not isinstance(value, list):
-        raise ValueError("WireGuard allowed-ips must be a list")
+        raise ClashParseError("WireGuard allowed-ips must be a list")
     return value
 
 
@@ -36,11 +37,11 @@ def _decode_peers(value: Any) -> list[WireguardPeer] | None:
     if value is None:
         return None
     if not isinstance(value, list):
-        raise ValueError("WireGuard peers must be a list")
+        raise ClashParseError("WireGuard peers must be a list")
     peers: list[WireguardPeer] = []
     for index, peer in enumerate(value):
         if not isinstance(peer, dict):
-            raise ValueError(f"WireGuard peer {index} must be an object")
+            raise ClashParseError(f"WireGuard peer {index} must be an object")
         allowed_ips = _decode_allowed_ips(peer.get("allowed-ips"))
         peers.append(
             WireguardPeer(

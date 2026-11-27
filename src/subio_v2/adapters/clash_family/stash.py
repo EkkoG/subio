@@ -5,6 +5,7 @@ import re
 from typing import Any
 
 import subio_v2.adapters.clash_family.codecs as clash_registry
+from subio_v2.adapters.clash_family.errors import ClashParseError
 from subio_v2.core.nodes import Node
 
 _COMMON_INPUT_ALIASES = {"server-cert-fingerprint": "fingerprint"}
@@ -36,7 +37,7 @@ def _move_aliases(
         if source not in data:
             continue
         if target in data and data[target] != data[source]:
-            raise ValueError(f"Conflicting {dialect} fields '{source}' and '{target}'")
+            raise ClashParseError(f"Conflicting {dialect} fields '{source}' and '{target}'")
         data[target] = data.pop(source)
 
 

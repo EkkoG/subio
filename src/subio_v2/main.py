@@ -29,6 +29,36 @@ from subio_v2.workflow.report import build_report, render_report
 CONFIG_EXTENSIONS = [".toml", ".yaml", ".yml", ".json", ".json5"]
 
 
+class _SafeArgumentParser(argparse.ArgumentParser):
+    def parse_args(self, args=None, namespace=None):
+        argv = list(sys.argv[1:] if args is None else args)
+        parsed, extras = self.parse_known_args(argv, namespace)
+        if extras:
+            if argv[:1] and argv[0] in {"convert", "links", "age"}:
+                extras = [
+                    value.partition("=")[0] if value.startswith("--") else "<redacted>"
+                    for value in extras
+                ]
+            self.error("unrecognized arguments: " + " ".join(extras))
+        return parsed
+
+    def error(self, message):
+        argv = sys.argv[1:]
+        secrets = []
+        if argv[:1] in (["convert"], ["links"]):
+            for index, argument in enumerate(argv):
+                option, equals, raw = argument.partition("=")
+                if option.startswith("--p") and "--param".startswith(option):
+                    if not equals:
+                        raw = argv[index + 1] if index + 1 < len(argv) else ""
+                    if not raw.startswith("--"):
+                        secrets.append(raw.partition("=")[2] if "=" in raw else raw)
+        elif argv[:1] == ["age"]:
+            secrets.extend(value for value in argv[1:] if value.upper().startswith("AGE-SECRET-KEY-"))
+        with logger.redacting(secrets):
+            super().error(logger.redact(message))
+
+
 def _atomic_write_bytes(target: str, data: bytes) -> None:
     atomic_write_bytes(target, data)
 
@@ -163,6 +193,9 @@ def _run_links(args) -> int:
     except ParameterError as exc:
         logger.error(str(exc))
         return 1
+    except ConfigParseError as exc:
+        logger.error(f"Subscription link generation failed: {exc}")
+        return 1
     except (WorkflowError, OSError, ValueError) as exc:
         logger.error(f"Subscription link generation failed ({type(exc).__name__})")
         return 1
@@ -203,13 +236,8 @@ def _run_convert(args) -> int:
             )
             engine.run()
     except ConfigParseError as exc:
-        # Syntax failures can contain defaults before parameter mode is knowable.
-        location = ""
-        if exc.line is not None:
-            location = f"; line={exc.line}"
-            if exc.column is not None:
-                location += f"; column={exc.column}"
-        logger.error(f"Conversion failed: config_error{location}")
+        with logger.redacting(redactions):
+            logger.error(f"Conversion failed: {exc}")
         return 1
     except Exception as exc:
         if not parameter_mode:
@@ -329,12 +357,19 @@ def _cmd_age_keygen(args):
     print(secret_key)
 
 
+class _IdentityError(ValueError):
+    pass
+
+
 def _cmd_age_convert(args):
     """Convert a secret key to its public key."""
     try:
         public_key = age.secret_key_to_public(_age_identity(args))
-    except Exception as e:
-        logger.error(f"Failed to convert secret key ({type(e).__name__})")
+    except _IdentityError as exc:
+        logger.error(str(exc))
+        sys.exit(1)
+    except Exception as exc:
+        logger.error(f"Failed to convert secret key ({type(exc).__name__})")
         sys.exit(1)
     print(public_key)
 
@@ -345,11 +380,11 @@ def _age_identity(args) -> str:
     try:
         content = Path(args.identity_file).read_text(encoding="utf-8")
     except (OSError, UnicodeError, ValueError) as exc:
-        raise ValueError("Cannot read identity file") from exc
+        raise _IdentityError("Cannot read identity file") from exc
     identities = [line.strip() for line in content.splitlines()
                   if line.strip() and not line.lstrip().startswith("#")]
     if len(identities) != 1 or age.verify_secret_key(identities[0]) is not None:
-        raise ValueError("Identity file requires one valid X25519 identity")
+        raise _IdentityError("Identity file requires one valid X25519 identity")
     return identities[0]
 
 
@@ -392,8 +427,8 @@ def _cmd_age_decrypt(args):
     source, target = args.source, args.target
     try:
         secret_key = _age_identity(args)
-    except Exception as exc:
-        logger.error(f"Failed to load secret key ({type(exc).__name__})")
+    except _IdentityError as exc:
+        logger.error(str(exc))
         sys.exit(1)
 
     if source == "-":
@@ -427,7 +462,7 @@ def _cmd_age_decrypt(args):
 
 
 def main():
-    parser = argparse.ArgumentParser(
+    parser = _SafeArgumentParser(
         prog="subio",
         description="SubIO v2 - Subscription converter.",
     )
@@ -567,25 +602,6 @@ def main():
                          help="SOURCE [TARGET], or legacy SECRET_KEY SOURCE [TARGET]; '-' uses stdin/stdout")
     decrypt.set_defaults(age_func=_cmd_age_decrypt)
 
-    if sys.argv[1:2] == ["convert"]:
-        # argparse otherwise includes unrecognized arguments and their values.
-        def convert_parse_error(_message):
-            convert_parser.exit(
-                2, "subio convert: error: invalid_arguments; use subio convert --help\n"
-            )
-
-        parser.error = convert_parser.error = convert_parse_error
-    elif sys.argv[1:2] == ["links"]:
-        def links_parse_error(_message):
-            links_parser.exit(2, "subio links: error: invalid_arguments; use subio links --help\n")
-
-        parser.error = links_parser.error = links_parse_error
-    elif sys.argv[1:2] == ["age"]:
-        def age_parse_error(_message):
-            age_parser.exit(2, "subio age: error: invalid_arguments; use subio age --help\n")
-
-        for command_parser in (parser, age_parser, keygen, convert, encrypt, decrypt):
-            command_parser.error = age_parse_error
     args = parser.parse_args()
     if args.subcommand == "init":
         return _run_init(args)

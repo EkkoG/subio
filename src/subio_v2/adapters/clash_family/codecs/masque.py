@@ -12,6 +12,7 @@ from subio_v2.adapters.clash_family.codecs._fields import (
     smux_group,
     tls_group,
 )
+from subio_v2.adapters.clash_family.errors import ClashParseError
 from subio_v2.core.nodes import MasqueMode, MasqueNode, Node, Protocol
 from subio_v2.core.results import IssueDraft, IssueSeverity
 from subio_v2.protocols.masque import SPEC
@@ -37,7 +38,7 @@ def _emit_network(out: MutableMapping[str, Any], node: Node) -> None:
     elif node.mode == MasqueMode.CONNECT_IP and node.transport != "h3":
         out["network"] = node.transport
     elif node.mode != MasqueMode.CONNECT_IP:
-        raise ValueError("Unsupported Mihomo MASQUE mode or transport")
+        raise ClashParseError("Unsupported Mihomo MASQUE mode or transport")
 
 
 class MasqueCodec(StructuredClashProtocolCodec):

@@ -293,7 +293,10 @@ def test_argparse_convert_errors_never_echo_values(tmp_path, arguments):
     )
     assert result.returncode == 2
     assert CANARY not in result.stdout + result.stderr
-    assert "invalid_arguments" in result.stderr and "Traceback" not in result.stderr
+    reason = "argument --param: expected one argument" if arguments[0] == "--param" and (
+        len(arguments) == 1 or arguments[1].startswith("--")
+    ) else "unrecognized arguments:"
+    assert reason in result.stderr and "Traceback" not in result.stderr
     assert not (tmp_path / "dist").exists()
 
 
@@ -303,7 +306,7 @@ def test_explicit_parameters_hide_config_load_failure(tmp_path, monkeypatch, cap
     assert _main(monkeypatch, path, "--param", "credential=" + CANARY) == 1
     output = capsys.readouterr()
     assert CANARY not in output.out + output.err
-    assert "config_error" in output.out
+    assert "Config syntax error (JSONDecodeError): Unterminated string" in " ".join(output.out.split())
 
 
 @pytest.mark.parametrize("ending", ['"' + CANARY])
@@ -333,7 +336,7 @@ def test_malformed_yaml_defaults_fail_safely_before_engine(
     assert _main(monkeypatch, path, *arguments) == 1
     captured = capsys.readouterr()
     assert CANARY not in captured.out + captured.err
-    assert "config_error" in captured.out
+    assert "Config syntax error (ScannerError): found unexpected end of stream" in " ".join(captured.out.split())
     assert "line=8" in captured.out
     assert re.search(r"column=[1-9][0-9]*", captured.out)
     assert "Traceback" not in captured.out + captured.err
@@ -343,13 +346,16 @@ def test_malformed_yaml_defaults_fail_safely_before_engine(
     assert "LOGGER-RESTORED" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("extension,source", [
-    ("yaml", 'credential: "' + CANARY + '\\q"'),
-    ("toml", 'credential = "' + CANARY + '\\q"'),
-    ("json", '{"credential": "' + CANARY + '\\q"}'),
-    ("json5", '{"credential": ' + CANARY + '}'),
+@pytest.mark.parametrize("extension,source,diagnostic", [
+    ("yaml", 'credential: "' + CANARY + '\\q"', "ScannerError): found unknown escape character"),
+    ("toml", 'credential = "' + CANARY + '\\q"', "TomlDecodeError): Reserved escape sequence used"),
+    ("json", '{"credential": "' + CANARY + '\\q"}', r"JSONDecodeError): Invalid \escape"),
+    ("json5", '{"credential": ' + CANARY + '}', "ValueError)"),
+    ("yaml", "credential: !" + CANARY + " value", "ConstructorError); line=1"),
+    ("yaml", "credential: *" + CANARY, "ComposerError); line=1"),
+    ("toml", "credential = 1\n[" + CANARY + "]\n[" + CANARY + "]", "TomlDecodeError); line=3"),
 ])
-def test_actual_cli_parse_errors_never_print_config_source(tmp_path, extension, source):
+def test_actual_cli_parse_errors_never_print_config_source(tmp_path, extension, source, diagnostic):
     path = tmp_path / ("config." + extension)
     path.write_text(source)
     result = subprocess.run(
@@ -358,8 +364,9 @@ def test_actual_cli_parse_errors_never_print_config_source(tmp_path, extension, 
     )
     assert result.returncode == 1
     assert CANARY not in result.stdout + result.stderr
-    assert "config_error" in result.stdout
-    if extension == "yaml":
+    assert "Config syntax error (" + diagnostic in " ".join(result.stdout.split())
+    assert "credential:" not in result.stdout + result.stderr
+    if extension == "yaml" and "\\q" in source:
         column = source.index("\\q") + 2
         assert "line=1" in result.stdout
         assert f"column={column}" in result.stdout
@@ -458,7 +465,7 @@ def test_parameterized_parse_issues_print_details_and_preserve_existing_policy(
     assert _main(monkeypatch, path, "--param", "port=" + CANARY) == (0 if allow_errors else 1)
     output = capsys.readouterr()
     assert CANARY not in output.out + output.err
-    assert "Failed to parse Clash proxy (ValueError)" in output.out
+    assert "port must be an integer or integer text" in " ".join(output.out.split())
     if allow_errors:
         assert "continuing with 1 conversion error(s)" in output.out
         assert yaml.safe_load((tmp_path / "dist" / "out.yaml").read_text())["proxies"] == []
