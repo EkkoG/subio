@@ -32,6 +32,7 @@ def _response(info=None, *, content=NODE_CONTENT):
         ("upload=0;download=2;total=3;expire=0", {"upload": 0, "download": 2, "total": 3, "expire": 0}),
         (" UPload = 1.0 , DownLoad = 2e2; TOTAL=3.5E+3; ExPiRe = 4E0 ", {"upload": 1, "download": 200, "total": 3500, "expire": 4}),
         (f"upload={MAX_COUNTER};download=0;total={MAX_COUNTER}.0", {"upload": MAX_COUNTER, "download": 0, "total": MAX_COUNTER}),
+        (f"upload={MAX_COUNTER}0e-1;download=.12e3", {"upload": MAX_COUNTER, "download": 120}),
         ("upload=1;unknown=synthetic-secret;garbage;expire=4", {"upload": 1, "expire": 4}),
         ("upload=1;UPLOAD=1;upload=3;expire=4", {"expire": 4}),
         ("upload=bad;upload=3;download=2;total=4", {"download": 2, "total": 4}),
@@ -61,7 +62,7 @@ def test_usage_parser_normalizes_independent_bounded_fields(monkeypatch, header,
 
 @pytest.mark.parametrize("raw,duplicate_suffix", [
     ("-1", ""), ("0.5", ""), ("1.00000000000000000001", ""),
-    (str(MAX_COUNTER + 1), ""), ("9223372036854775807.1", ""),
+    (str(MAX_COUNTER + 1), ""), (f"{MAX_COUNTER + 1}0e-1", ""), ("9223372036854775807.1", ""),
     ("NaN", ""), ("sNaN", ""), ("Infinity", ""), ("-Infinity", ""),
     ("1e9999999999999999999999999999999999999999999999999999999999", ""),
     ("1e-999999999999999999999999999999999999999999999999999999999", ""),

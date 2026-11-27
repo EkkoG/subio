@@ -71,6 +71,7 @@ def test_fetch_content_url_errors_and_headers(tmp_path, monkeypatch):
 
         def get(self, url, headers=None, timeout=None, **kwargs):
             captured["headers"] = headers
+            assert kwargs["stream"] is True
             if "fail" in url:
                 raise RuntimeError("network fail")
             return Resp()

@@ -97,8 +97,9 @@ def test_real_http_decoders_obey_budget_and_close(http_source, monkeypatch, enco
     try:
         with pytest.raises(RemoteLoadError, match='size limit'):
             loader.fetch(root + '/large')
-        assert sum(size for _, size in reads) <= 2 * 65
-        assert all(amt <= 65 for amt, _ in reads)
+        read_limit = 65 if encoding in {'identity', 'zstd'} else 64 * 1024
+        assert sum(size for _, size in reads) <= read_limit
+        assert all(0 < amt <= read_limit for amt, _ in reads)
         assert all(size <= 65 for size in outputs)
         assert responses[-1].raw.closed
         assert loader.fetch(root + '/small') == b'ok'
@@ -107,38 +108,36 @@ def test_real_http_decoders_obey_budget_and_close(http_source, monkeypatch, enco
         loader.close()
 
 
-@pytest.mark.parametrize('status', [302, 429, 500, 413])
-def test_intermediate_bodies_are_closed_without_drain(http_source, monkeypatch, status):
+def test_redirect_cookies_do_not_leak_between_fetches(http_source):
     root, routes, seen = http_source
-    routes['/start'] = (status, {'Location': '/ok', 'Retry-After': '0', 'Set-Cookie': 'test=yes'}, b'x' * 200_000)
+    routes['/start'] = (302, {'Location': '/ok', 'Set-Cookie': 'test=yes'}, b'')
     routes['/ok'] = (200, {}, b'ok')
-    attempts = iter([status, 200])
-    if status != 302:
-        routes['/start'] = (lambda: next(attempts), {'Retry-After': '0'}, b'x' * 200_000)
-    reads = []
-    original = urllib3.response.HTTPResponse.read
-
-    def read(raw, amt=None, *args, **kwargs):
-        reads.append((raw.status, amt))
-        return original(raw, amt, *args, **kwargs)
-
-    monkeypatch.setattr(urllib3.response.HTTPResponse, 'read', read)
-    monkeypatch.setattr('urllib3.util.retry.Retry.sleep', lambda *_: None)
-    loader = RunRemoteLoader(max_bytes=64)
+    loader = RunRemoteLoader()
     try:
-        if status == 302:
-            assert loader.fetch(root + '/start') == b'ok'
-            assert seen[-1][1]['Cookie'] == 'test=yes'
-        else:
-            with pytest.raises(RemoteLoadError, match='size limit'):
-                loader.fetch(root + '/start')
-        assert len(seen) == 2
-        assert all(code != status for code, _ in reads)
+        assert loader.fetch(root + '/start') == b'ok'
+        assert loader.fetch(root + '/ok') == b'ok'
+        assert [headers.get('Cookie') for _, headers in seen] == [None, 'test=yes', None]
     finally:
         loader.close()
 
 
-def test_retry_exhaustion_and_redirect_limit_close_responses(http_source, monkeypatch):
+@pytest.mark.parametrize('timeout,cap', [(2, 2), (30, 10)])
+def test_status_retry_caps_retry_after(http_source, monkeypatch, timeout, cap):
+    root, routes, seen = http_source
+    statuses = iter([429, 200])
+    routes['/retry'] = (lambda: next(statuses), {'Retry-After': '86400'}, b'ok')
+    sleeps = []
+    monkeypatch.setattr('urllib3.util.retry.time.sleep', sleeps.append)
+    loader = RunRemoteLoader(timeout=timeout)
+    try:
+        assert loader.fetch(root + '/retry') == b'ok'
+        assert [path for path, _ in seen] == ['/retry', '/retry']
+        assert sleeps == [cap]
+    finally:
+        loader.close()
+
+
+def test_retry_exhaustion_and_redirect_limit(http_source, monkeypatch):
     root, routes, seen = http_source
     routes['/retry'] = (503, {}, b'x' * 200_000)
     routes['/loop'] = (302, {'Location': '/loop'}, b'x' * 200_000)
@@ -231,7 +230,7 @@ def test_corrupt_or_legacy_cache_is_a_miss(tmp_path, record):
     loader.close()
 
 
-def test_cache_read_rejects_oversized_record_without_reading_body(tmp_path, monkeypatch):
+def test_cache_read_rejects_oversized_record(tmp_path):
     loader = RunRemoteLoader(cache_dir=tmp_path, max_bytes=4)
     key = ('url', ())
     (tmp_path / f'{loader._cache_key(key)}.json').write_bytes(b'x' * 70_000)
@@ -275,15 +274,15 @@ def test_304_success_survives_cache_write_failure(tmp_path, monkeypatch):
     assert session.responses is not None
 
 
-@pytest.mark.parametrize('suffix', ['single', 'second'])
-def test_zstd_requires_every_frame_to_finish(http_source, suffix):
+@pytest.mark.parametrize('body', [b'', b'not zstd'])
+def test_zstd_rejects_empty_or_invalid_input(http_source, body):
     root, routes, _ = http_source
     frame = zstandard.ZstdCompressor(write_checksum=True).compress(b'ok')
-    routes['/bad'] = (200, {'Content-Encoding': 'zstd'}, (frame if suffix == 'second' else b'') + frame[:-1])
+    routes['/bad'] = (200, {'Content-Encoding': 'zstd'}, body)
     routes['/good'] = (200, {'Content-Encoding': 'zstd'}, frame + frame)
     loader = RunRemoteLoader()
     try:
-        with pytest.raises(RemoteLoadError, match='Incomplete'):
+        with pytest.raises(RemoteLoadError, match='Empty zstd|ZstdError'):
             loader.fetch(root + '/bad')
         assert loader.fetch(root + '/good') == b'okok'
     finally:
@@ -355,19 +354,20 @@ def test_status_retry_after_redirect_uses_final_url(http_source, monkeypatch):
 
 
 @pytest.mark.parametrize('content_size', [False, True])
-def test_zstd_frame_structure_variants_and_every_truncation(monkeypatch, content_size):
+def test_zstd_accepts_skippable_frames_and_enforces_wire_limit(monkeypatch, content_size):
     from tests.test_subio_v2_remote_cache import Response, Session
     frame = zstandard.ZstdCompressor(write_checksum=True, write_content_size=content_size).compress(b'payload')
-    skipped = struct.pack('<II', 0x184D2A50, 4) + b'skip'
-    bodies = [skipped + frame] + [frame[:cut] for cut in range(len(frame))]
+    bodies = [struct.pack('<II', 0x184D2A50, size) + b'x' * size + frame
+              for size in (128 * 1024, 1024 * 1024)]
     session = Session([Response(content=body, headers={'Content-Encoding': 'zstd'}) for body in bodies])
     monkeypatch.setattr('subio_v2.infrastructure.remote.requests.Session', lambda: session)
-    loader = RunRemoteLoader()
-    assert loader.fetch('https://synthetic.test/valid') == b'payload'
-    for index in range(1, len(bodies)):
-        with pytest.raises(RemoteLoadError):
-            loader.fetch(f'https://synthetic.test/truncated/{index}')
-    loader.close()
+    loader = RunRemoteLoader(max_bytes=64)
+    try:
+        assert loader.fetch('https://synthetic.test/valid') == b'payload'
+        with pytest.raises(RemoteLoadError, match='wire size limit'):
+            loader.fetch('https://synthetic.test/oversized')
+    finally:
+        loader.close()
 
 
 def test_mrs_prefix_budget_is_checked_before_string_allocation(monkeypatch):

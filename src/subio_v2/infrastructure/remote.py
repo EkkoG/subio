@@ -2,29 +2,32 @@
 
 from __future__ import annotations
 
-import hashlib
 import base64
-import binascii
+import hashlib
 import json
 import math
 import os
+import re
 import sys
 import time
 import zlib
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
 import requests
 import zstandard
 from requests.adapters import HTTPAdapter
-from urllib3.exceptions import MaxRetryError
 from urllib3.util.retry import Retry
 
 from subio_v2.infrastructure.files import atomic_write_bytes
 from subio_v2.infrastructure.logging import logger
+
+
+_USAGE_FIELDS = {"upload", "download", "total", "expire"}
+_MAX_USAGE = 2**63 - 1
+_USAGE_NUMBER = re.compile(r"\+?(?=[0-9]|\.[0-9])([0-9]*)(?:\.([0-9]*))?(?:[eE]([+-]?[0-9]+))?")
 
 
 class RemoteLoadError(RuntimeError):
@@ -57,95 +60,16 @@ class _BoundedRawReader:
     def __init__(self, raw: Any, max_wire_bytes: int):
         self._raw = raw
         self._max_wire_bytes = max_wire_bytes
-        self._read_bytes = 0
+        self.bytes_read = 0
 
     def read(self, size: int = -1) -> bytes:
-        if self._read_bytes > self._max_wire_bytes:
-            raise RemoteLoadError("Remote compressed stream exceeds wire size limit")
-        remaining = self._max_wire_bytes - self._read_bytes + 1
+        remaining = self._max_wire_bytes - self.bytes_read + 1
         request_size = remaining if size < 0 else min(size, remaining)
         chunk = self._raw.read(request_size)
-        if chunk:
-            self._read_bytes += len(chunk)
-            if self._read_bytes > self._max_wire_bytes:
-                raise RemoteLoadError("Remote compressed stream exceeds wire size limit")
+        self.bytes_read += len(chunk)
+        if self.bytes_read > self._max_wire_bytes:
+            raise RemoteLoadError("Remote compressed stream exceeds wire size limit")
         return chunk
-
-
-class _ZstdFrameInput:
-    """Check frame completion while the library owns bounded decompression."""
-
-    def __init__(self, raw: Any, read_size: int, max_skippable_bytes: int = 64 * 1024):
-        self.raw = raw
-        self.read_size = read_size
-        self.max_skippable_bytes = max_skippable_bytes
-        self._skippable_bytes = 0
-        self._chunks = self._frames()
-        self._pending = b""
-
-    def read(self, size: int) -> bytes:
-        if not self._pending:
-            self._pending = next(self._chunks, b"")
-        result, self._pending = self._pending[:size], self._pending[size:]
-        return result
-
-    def _exact(self, size: int, *, allow_eof: bool = False) -> bytes:
-        result = bytearray()
-        while len(result) < size:
-            chunk = self.raw.read(min(size - len(result), self.read_size))
-            if not chunk:
-                if allow_eof and not result:
-                    return b""
-                raise RemoteLoadError("Incomplete zstd remote response")
-            result.extend(chunk)
-        return bytes(result)
-
-    def _payload(self, size: int):
-        while size:
-            chunk = self._exact(min(size, self.read_size))
-            size -= len(chunk)
-            yield chunk
-
-    def _frames(self):
-        seen = False
-        while magic := self._exact(4, allow_eof=True):
-            seen = True
-            value = int.from_bytes(magic, "little")
-            if 0x184D2A50 <= value <= 0x184D2A5F:
-                length = self._exact(4)
-                skip_size = int.from_bytes(length, "little")
-                self._skippable_bytes += skip_size
-                if self._skippable_bytes > self.max_skippable_bytes:
-                    raise RemoteLoadError("Remote zstd skippable frames exceed limit")
-                yield magic
-                yield length
-                yield from self._payload(skip_size)
-                continue
-            if magic != b"\x28\xb5\x2f\xfd":
-                raise RemoteLoadError("Invalid zstd remote response")
-            descriptor = self._exact(1)
-            flags = descriptor[0]
-            single_segment = bool(flags & 0x20)
-            size_length = (1 if single_segment else 0, 2, 4, 8)[flags >> 6]
-            header = self._exact((0 if single_segment else 1) + (0, 1, 2, 4)[flags & 3] + size_length)
-            yield magic
-            yield descriptor
-            if header:
-                yield header
-            while True:
-                block = self._exact(3)
-                info = int.from_bytes(block, "little")
-                block_type = (info >> 1) & 3
-                if block_type == 3:
-                    raise RemoteLoadError("Invalid zstd block type")
-                yield block
-                yield from self._payload(1 if block_type == 1 else info >> 3)
-                if info & 1:
-                    break
-            if flags & 4:
-                yield self._exact(4)
-        if not seen:
-            raise RemoteLoadError("Incomplete zstd remote response")
 
 
 @dataclass(frozen=True)
@@ -187,28 +111,29 @@ def _parse_subscription_user_info(value: str | None) -> dict[str, int] | None:
     result: dict[str, int] = {}
     seen: set[str] = set()
     for item in value.replace(",", ";").split(";"):
-        key, separator, raw = item.strip().partition("=")
+        key, _, raw = item.partition("=")
         key = key.strip().casefold()
-        if key not in {"upload", "download", "total", "expire"}:
+        if key not in _USAGE_FIELDS:
             continue
         if key in seen:
             result.pop(key, None)
             continue
         seen.add(key)
         raw = raw.strip()
-        if not separator or not raw or len(raw) > 64:
+        match = _USAGE_NUMBER.fullmatch(raw) if len(raw) <= 64 else None
+        if not match:
             continue
-        try:
-            number = Decimal(raw)
-            if (
-                not number.is_finite()
-                or not 0 <= number <= 2**63 - 1
-                or number != number.to_integral_value()
-            ):
-                continue
-            result[key] = int(number)
-        except InvalidOperation:
+        whole, fraction, exponent = match.groups(default="")
+        digits = (whole + fraction).lstrip("0")
+        if not digits:
+            result[key] = 0
             continue
+        significant = digits.rstrip("0")
+        scale = int(exponent or "0") - len(fraction) + len(digits) - len(significant)
+        if 0 <= scale <= 19 - len(significant):
+            number = int(significant) * 10**scale
+            if number <= _MAX_USAGE:
+                result[key] = number
     return result or None
 
 
@@ -232,7 +157,7 @@ class RunRemoteLoader:
         self._cache: dict[tuple[str, tuple[tuple[str, str], ...]], RemoteFetchResult] = {}
         self.last_result: RemoteFetchResult | None = None
         self._session = requests.Session()
-        retry_strategy = _BoundedRetry(
+        adapter = HTTPAdapter(max_retries=_BoundedRetry(
             total=3,
             connect=3,
             read=3,
@@ -240,62 +165,9 @@ class RunRemoteLoader:
             backoff_factor=1,
             raise_on_status=False,
             max_retry_after=min(float(timeout), _BoundedRetry.DEFAULT_MAX_RETRY_AFTER),
-        )
-        self._retry_strategy = retry_strategy
-        # urllib3 status retries drain response bodies before retrying.
-        adapter = HTTPAdapter(max_retries=retry_strategy.new(
-            status=0, status_forcelist=(), respect_retry_after_header=False,
         ))
-        self._adapter = adapter
         self._session.mount("http://", adapter)
         self._session.mount("https://", adapter)
-        self._session.hooks = {"response": [self._close_redirect_body]}
-
-    @staticmethod
-    def _close_redirect_body(response: requests.Response, **_: Any) -> None:
-        if response.is_redirect:
-            response.close()
-            # Requests consumes intermediate content after response hooks.
-            response._content = b""
-            response._content_consumed = True
-
-    def _get_response(self, url: str, headers: dict[str, str]) -> requests.Response:
-        # Isolate cookies to a single request/redirect chain across independent fetches.
-        cookies = getattr(self._session, "cookies", None)
-        if cookies is not None:
-            cookies.clear()
-        retries = self._retry_strategy
-        while True:
-            self._adapter.max_retries = retries.new(
-                status=0, status_forcelist=(), respect_retry_after_header=False,
-            )
-            response = self._session.get(url, headers=headers, timeout=self.timeout, stream=True)
-            consumed = getattr(response.raw, "retries", None)
-            if isinstance(consumed, Retry):
-                retries = self._retry_strategy.new(
-                    total=consumed.total,
-                    connect=consumed.connect,
-                    read=consumed.read,
-                    redirect=consumed.redirect,
-                    other=consumed.other,
-                    history=consumed.history,
-                    status=retries.status,
-                    status_forcelist=retries.status_forcelist,
-                    respect_retry_after_header=retries.respect_retry_after_header,
-                )
-            if not retries.is_retry("GET", response.status_code, bool(_header(response.headers, "Retry-After"))):
-                return response
-            raw = response.raw
-            try:
-                next_retry = retries.increment(method="GET", url=url, response=raw)
-            except MaxRetryError:
-                return response
-            finally:
-                response.close()
-            retries = next_retry
-            retries.sleep(raw)
-            url = response.url
-            headers = dict(response.request.headers)
 
     def fetch(self, url: str, *, headers: Mapping[str, str] | None = None) -> bytes:
         return self.fetch_result(url, headers=headers).content
@@ -331,7 +203,10 @@ class RunRemoteLoader:
 
         response = None
         try:
-            response = self._get_response(url, request_headers)
+            cookies = getattr(self._session, "cookies", None)
+            if cookies is not None:
+                cookies.clear()
+            response = self._session.get(url, headers=request_headers, timeout=self.timeout, stream=True)
             status_code = getattr(response, "status_code", 200)
             if status_code == 304 and disk is not None:
                 headers = getattr(response, "headers", {}) or {}
@@ -427,51 +302,37 @@ class RunRemoteLoader:
         bounded_raw = _BoundedRawReader(raw, max_wire_bytes)
 
         if encoding == "zstd":
-            # Bound wire bytes, decoder window, skippable frames and each decoded read.
             with zstandard.ZstdDecompressor(max_window_size=8 * 1024 * 1024).stream_reader(
-                _ZstdFrameInput(
-                    bounded_raw,
-                    min(64 * 1024, self.max_bytes + 1),
-                    max_skippable_bytes=min(64 * 1024, max_wire_bytes),
-                ),
+                bounded_raw,
                 read_size=min(64 * 1024, self.max_bytes + 1), read_across_frames=True,
                 closefd=False,
             ) as reader:
                 while chunk := reader.read(budget()):
                     append(chunk)
+            if not bounded_raw.bytes_read:
+                raise RemoteLoadError("Empty zstd remote response")
         elif encoding in {"gzip", "deflate"}:
-            data = bounded_raw.read(budget())
+            data = bounded_raw.read(64 * 1024)
             window = 16 + zlib.MAX_WBITS if encoding == "gzip" else zlib.MAX_WBITS
             decoder = zlib.decompressobj(window)
-            probe = bytearray() if encoding == "deflate" else None
-            empty_members = 0
+            try_raw = encoding == "deflate"
             while data:
                 if decoder.eof:
                     if encoding != "gzip":
                         raise RemoteLoadError("Unexpected data after compressed response")
-                    empty_members += 1
-                    if empty_members > 1024:
-                        raise RemoteLoadError("Remote gzip stream exceeds member limit")
                     decoder = zlib.decompressobj(window)
-                if probe is not None:
-                    if len(probe) + len(data) > 64 * 1024:
-                        raise RemoteLoadError("Deflate format exceeds the detection budget")
-                    probe.extend(data)
                 try:
                     decoded = decoder.decompress(data, budget())
                 except zlib.error:
-                    if probe is None:
+                    if not try_raw:
                         raise
                     decoder = zlib.decompressobj(-zlib.MAX_WBITS)
-                    decoded = decoder.decompress(bytes(probe), budget())
-                    probe = None
-                if decoded:
-                    empty_members = 0
-                    probe = None
+                    decoded = decoder.decompress(data, budget())
+                try_raw = False
                 append(decoded)
                 data = decoder.unconsumed_tail or decoder.unused_data
                 if not data:
-                    data = bounded_raw.read(budget())
+                    data = bounded_raw.read(64 * 1024)
             if not decoder.eof:
                 raise RemoteLoadError("Incomplete compressed remote response")
         else:
@@ -492,16 +353,15 @@ class RunRemoteLoader:
         record_limit = 4 * ((self.max_bytes + 2) // 3) + 64 * 1024
         try:
             with target.open("rb") as source:
-                if os.fstat(source.fileno()).st_size > record_limit:
-                    return None
                 data = source.read(record_limit + 1)
             if len(data) > record_limit:
                 return None
             record = json.loads(data)
-            if not isinstance(record, dict) or type(record.get("version")) is not int or record["version"] != 1:
+            if not isinstance(record, dict):
                 return None
+            version = record.get("version")
             encoded = record.get("content")
-            if not isinstance(encoded, str) or len(encoded) > 4 * ((self.max_bytes + 2) // 3):
+            if type(version) is not int or version != 1 or not isinstance(encoded, str):
                 return None
             content = base64.b64decode(encoded, validate=True)
             if len(content) > self.max_bytes:
@@ -509,31 +369,27 @@ class RunRemoteLoader:
             saved_at = record.get("saved_at")
             if type(saved_at) not in {int, float} or not math.isfinite(saved_at):
                 return None
-            for key in ("etag", "last_modified"):
-                if record.get(key) is not None and not isinstance(record[key], str):
-                    return None
-            if type(record.get("content_length")) is not int or record["content_length"] != len(content):
+            etag, last_modified = record.get("etag"), record.get("last_modified")
+            if any(value is not None and not isinstance(value, str) for value in (etag, last_modified)):
                 return None
-            usage = record.get("subscription_user_info")
+            usage = record.get("subscription_user_info", {})
             if not isinstance(usage, dict) or any(
-                key not in {"upload", "download", "total", "expire"}
-                or type(value) is not int or not 0 <= value <= 2**63 - 1
+                key not in _USAGE_FIELDS
+                or type(value) is not int or not 0 <= value <= _MAX_USAGE
                 for key, value in usage.items()
             ):
                 return None
             metadata = RemoteMetadata(
-                etag=record.get("etag"), last_modified=record.get("last_modified"),
+                etag=etag, last_modified=last_modified,
                 content_length=len(content), subscription_user_info=usage or None,
             )
             return RemoteFetchResult(content, metadata), float(saved_at)
-        except (OSError, KeyError, TypeError, ValueError, OverflowError, RecursionError, binascii.Error):
+        except (OSError, ValueError, OverflowError, RecursionError):
             return None
 
     def _write_disk(
         self, cache_key: tuple[str, tuple[tuple[str, str], ...]], result: RemoteFetchResult
     ) -> None:
-        if self.cache_dir.is_symlink():
-            raise OSError("Refusing to write cache through symlinked directory")
         self.cache_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         os.chmod(self.cache_dir, 0o700)
         target = self.cache_dir / f"{self._cache_key(cache_key)}.json"

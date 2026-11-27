@@ -1,3 +1,4 @@
+import gzip
 import stat
 from io import BytesIO
 
@@ -203,45 +204,42 @@ def test_stale_ruleset_metadata_is_visible_in_report():
     assert "ruleset rules: remote=stale" in render_report(report, "text")
 
 
-def test_remote_loader_caps_retry_after_and_blocks_gzip_member_flood():
-    import io
-    import zlib
-    from subio_v2.infrastructure.remote import _BoundedRetry
-
-    retry = _BoundedRetry(total=3, max_retry_after=5.0)
-
-    class FakeResp:
-        headers = {"Retry-After": "86400"}
-
-    assert retry.get_retry_after(FakeResp()) == 5.0
-
-    # 1100 empty gzip members produce 0 bytes but must be rejected.
-    compressor = zlib.compressobj(wbits=16 + zlib.MAX_WBITS)
-    empty_member = compressor.compress(b"") + compressor.flush()
-    flood = empty_member * 1100
-
-    class FakeResponse:
-        headers = {"Content-Encoding": "gzip"}
-        raw = io.BytesIO(flood)
-
-    loader = RunRemoteLoader(max_bytes=1024)
+def test_remote_loader_limits_gzip_wire_bytes_not_member_count():
+    empty = gzip.compress(b"")
+    headers = {"Content-Encoding": "gzip"}
+    loader = RunRemoteLoader(max_bytes=64)
     try:
-        with pytest.raises(RemoteLoadError, match="member limit|wire size limit"):
-            loader._read_response_content(FakeResponse())
+        response = Response(content=empty * 1100 + gzip.compress(b"ok"), headers=headers)
+        assert loader._read_response_content(response) == b"ok"
+        response = Response(content=empty * (1024 * 1024 // len(empty) + 1), headers=headers)
+        with pytest.raises(RemoteLoadError, match="wire size limit"):
+            loader._read_response_content(response)
     finally:
         loader.close()
 
 
-def test_remote_loader_disk_cache_ignores_symlinked_cache_file(tmp_path):
-    secret = tmp_path / "secret.json"
-    secret.write_text("{}", encoding="utf-8")
+def test_symlinked_cache_directory_works_but_symlinked_entry_is_ignored(tmp_path, monkeypatch):
+    volume = tmp_path / "volume"
+    volume.mkdir()
     cache_dir = tmp_path / "cache"
-    cache_dir.mkdir()
-    loader = RunRemoteLoader(cache_enabled=True, cache_dir=cache_dir)
+    cache_dir.symlink_to(volume, target_is_directory=True)
+    session = Session([Response(), Response(content=b"fresh")])
+    monkeypatch.setattr("subio_v2.infrastructure.remote.requests.Session", lambda: session)
+    first, second, third = [RunRemoteLoader(cache_enabled=True, cache_dir=cache_dir) for _ in range(3)]
+    url = "https://example.test/sub"
     try:
-        key = ("https://example.test/sub", ())
-        target = cache_dir / f"{loader._cache_key(key)}.json"
+        assert first.fetch(url) == b"payload"
+        target, = volume.glob("*.json")
+        assert stat.S_IMODE(volume.stat().st_mode) == 0o700
+        assert stat.S_IMODE(target.stat().st_mode) == 0o600
+        assert second.fetch_result(url).metadata.state == "cache"
+        secret = tmp_path / "outside.json"
+        original = target.read_bytes()
+        target.rename(secret)
         target.symlink_to(secret)
-        assert loader._read_disk(key) is None
+        assert third.fetch(url) == b"fresh"
+        assert not target.is_symlink()
+        assert secret.read_bytes() == original
     finally:
-        loader.close()
+        for loader in (first, second, third):
+            loader.close()
