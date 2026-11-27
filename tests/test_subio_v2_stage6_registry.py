@@ -1,63 +1,19 @@
-import json
-from pathlib import Path
-
 import pytest
 
-import subio_v2.adapters.clash_family.codecs as clash_registry
-from subio_v2.adapters.clash_family.codecs._base import StructuredClashProtocolCodec
 from subio_v2.adapters.clash_family.emitter import ClashEmitter
 from subio_v2.adapters.clash_family.parser import ClashParser
 from subio_v2.adapters.surge.parser import SurgeParser
 from subio_v2.core.nodes import (
     DNSNode,
     GostRelayNode,
-    MieruNode,
     OpenVPNNode,
-    Protocol,
     RejectMode,
     RejectNode,
     RematchNode,
     ShadowQUICNode,
-    SourcePassthroughNode,
     SudokuHTTPMaskSettings,
     SudokuNode,
 )
-from tests.support_target_views import all_platform_capabilities
-
-PLATFORM_CAPABILITIES = all_platform_capabilities()
-
-SCHEMA_SNAPSHOT = Path(__file__).parent / "fixtures/mihomo/schema/proxies-88d5239.json"
-
-
-def test_mihomo_schema_types_have_explicit_registry_strategies():
-    snapshot = json.loads(SCHEMA_SNAPSHOT.read_text())
-    codecs = list(clash_registry.all())
-    known_types = {
-        codec.clash_type
-        for codec in codecs
-        if codec.supports_dialect("mihomo")
-    }
-
-    assert known_types == set(snapshot["proxy_types"])
-    assert len(known_types) == 26
-    assert len(codecs) == 27
-    assert all(
-        isinstance(codec, StructuredClashProtocolCodec)
-        for codec in codecs
-    )
-    assert clash_registry.get(Protocol.MIERU).node_class is MieruNode
-    assert clash_registry.get(Protocol.REJECT).node_class is RejectNode
-    assert clash_registry.get(Protocol.REJECT).requires_endpoint is False
-    assert clash_registry.get(Protocol.DNS).node_class is DNSNode
-    assert clash_registry.get(Protocol.SHADOWQUIC).node_class is ShadowQUICNode
-    assert clash_registry.get(Protocol.OPENVPN).node_class is OpenVPNNode
-    assert clash_registry.get(Protocol.SUDOKU).node_class is SudokuNode
-    registered_protocols = {
-        codec.protocol.value
-        for codec in codecs
-        if codec.supports_dialect("mihomo")
-    }
-    assert PLATFORM_CAPABILITIES["mihomo"]["protocols"] == registered_protocols
 
 
 def test_mihomo_dns_outbound_uses_strong_ir_and_smux():
@@ -448,24 +404,3 @@ def test_mihomo_reject_smux_uses_existing_strong_setting():
             "padding": False,
         },
     }
-
-
-def test_future_unknown_type_uses_source_bound_passthrough():
-    node = ClashParser().parse_result(
-        {
-            "proxies": [
-                {
-                    "name": "future",
-                    "type": "future-protocol",
-                    "server": "example.com",
-                    "port": 443,
-                    "future": True,
-                }
-            ]
-        }
-    ).nodes[0]
-
-    assert isinstance(node, SourcePassthroughNode)
-    assert node.type is Protocol.SOURCE_PASSTHROUGH
-    assert node.original_type == "future-protocol"
-    assert clash_registry.get(Protocol.SOURCE_PASSTHROUGH) is None

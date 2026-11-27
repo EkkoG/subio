@@ -10,9 +10,6 @@ from subio_v2.core.nodes import (
     TrustTunnelNode,
 )
 from subio_v2.core.records import NodeRecord
-from tests.support_target_views import all_platform_capabilities
-
-PLATFORM_CAPABILITIES = all_platform_capabilities()
 
 STAGE11_PROTOCOLS = {"tailscale", "masque", "trusttunnel"}
 
@@ -88,54 +85,6 @@ def test_stage11_stash_protocols_round_trip_documented_fields():
 @pytest.mark.parametrize(
     ("proxy", "expected"),
     [
-        (
-            {
-                "name": "wireguard",
-                "type": "wireguard",
-                "server": "wireguard.example.com",
-                "port": 51820,
-                "ip": "10.0.0.2",
-                "private-key": "private",
-                "public-key": "public",
-                "keepalive": 45,
-            },
-            {"persistent-keepalive": 45},
-        ),
-        (
-            {
-                "name": "ssh",
-                "type": "ssh",
-                "server": "ssh.example.com",
-                "port": 22,
-                "user": "root",
-                "password": "secret",
-            },
-            {"username": "root"},
-        ),
-        (
-            {
-                "name": "tuic",
-                "type": "tuic",
-                "server": "tuic.example.com",
-                "port": 443,
-                "version": 5,
-                "uuid": "00000000-0000-0000-0000-000000000001",
-                "password": "secret",
-            },
-            {"uuid": "00000000-0000-0000-0000-000000000001"},
-        ),
-        (
-            {
-                "name": "hysteria2",
-                "type": "hysteria2",
-                "server": "hysteria2.example.com",
-                "port": 443,
-                "auth": "secret",
-                "obfs": "salamander",
-                "obfs-password": "obfs-secret",
-            },
-            {"password": "secret", "obfs": "salamander"},
-        ),
         (
             {
                 "name": "tailscale",
@@ -314,10 +263,3 @@ def test_stash_trust_tunnel_diagnoses_platform_only_semantics():
     assert issue.source == "mihomo-provider"
     assert issue.target == "stash"
     assert issue.code == "conversion.unconsumed-source-field"
-
-
-def test_stage11_stash_capability_contains_twenty_protocols():
-    protocols = PLATFORM_CAPABILITIES["stash"]["protocols"]
-
-    assert STAGE11_PROTOCOLS <= protocols
-    assert len(protocols) == 20

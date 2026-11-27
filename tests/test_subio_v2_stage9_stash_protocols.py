@@ -1,11 +1,7 @@
 import pytest
 
-from subio_v2.adapters.catalog import get_emitter, get_parser
 from subio_v2.adapters.clash_family.emitter import ClashEmitter, StashEmitter
 from subio_v2.adapters.clash_family.parser import ClashParser, StashParser
-from tests.support_target_views import all_platform_capabilities
-
-PLATFORM_CAPABILITIES = all_platform_capabilities()
 
 STAGE9_PROTOCOLS = {
     "shadowsocks",
@@ -213,12 +209,6 @@ def _stash_nodes():
     }
 
 
-def test_stage9_atomically_exposes_stash_parser_emitter_and_capabilities():
-    assert isinstance(get_parser("stash"), StashParser)
-    assert isinstance(get_emitter("stash"), StashEmitter)
-    assert STAGE9_PROTOCOLS <= PLATFORM_CAPABILITIES["stash"]["protocols"]
-
-
 def test_stash_shared_protocols_parse_emit_and_round_trip():
     parser = StashParser(source_kind="local")
     parsed = parser.parse_result(_stash_nodes())
@@ -262,8 +252,10 @@ def test_stash_semantic_aliases_convert_to_mihomo_names():
 
     assert by_name["http"]["fingerprint"] == "AA:BB"
     assert by_name["hysteria2"]["password"] == "secret"
+    assert by_name["hysteria2"]["obfs"] == "gecko"
     assert by_name["wireguard"]["persistent-keepalive"] == 45
     assert by_name["ssh"]["username"] == "root"
+    assert by_name["tuic"]["uuid"] == "00000000-0000-0000-0000-000000000003"
     assert "version" not in by_name["tuic"]
     vless = next(node for node in parsed.nodes if node.name == "vless")
     vless.flow = "xtls-rprx-vision"

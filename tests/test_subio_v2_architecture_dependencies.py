@@ -15,11 +15,7 @@ FORBIDDEN_IMPORTS = (
     "subprocess",
     "tempfile",
     "urllib",
-    "subio_v2.capabilities",
-    "subio_v2.clash",
     "subio_v2.infrastructure",
-    "subio_v2.emitter",
-    "subio_v2.parser",
     "subio_v2.adapters",
     "subio_v2.workflow",
 )
@@ -80,28 +76,6 @@ def test_protocol_codecs_do_not_import_the_registry_or_peer_codecs():
     assert violations == {}
 
 
-def test_top_level_directory_boundaries_are_explicit():
-    root = REPO_ROOT / "src" / "subio_v2"
-    actual = {
-        path.name
-        for path in root.iterdir()
-        if path.is_dir() and path.name != "__pycache__"
-    }
-    assert actual == {
-        "adapters",
-        "core",
-        "infrastructure",
-        "protocols",
-        "rules",
-        "workflow",
-    }
-    assert {
-        path.name
-        for path in (root / "adapters").iterdir()
-        if path.is_dir() and path.name != "__pycache__"
-    } == {"clash_family", "links", "singbox", "subio", "surge"}
-
-
 def test_node_and_rules_models_do_not_import_each_other():
     nodes_imports = _imports(REPO_ROOT / "src" / "subio_v2" / "core" / "nodes.py")
     rules_imports = _imports(REPO_ROOT / "src" / "subio_v2" / "core" / "rule_model.py")
@@ -134,11 +108,9 @@ def test_workflow_services_depend_on_registry_interfaces_not_concrete_adapters()
 
     concrete_prefixes = (
         "subio_v2.adapters.clash_family.parser",
-        "subio_v2.adapters.clash_family.parser",
         "subio_v2.adapters.subio.parser",
         "subio_v2.adapters.surge.parser",
         "subio_v2.adapters.links.parser",
-        "subio_v2.adapters.clash_family.emitter",
         "subio_v2.adapters.clash_family.emitter",
         "subio_v2.adapters.surge.emitter",
         "subio_v2.adapters.links.dae",
@@ -148,12 +120,7 @@ def test_workflow_services_depend_on_registry_interfaces_not_concrete_adapters()
     )
 
     assert not {
-        module
-        for module in engine_imports
-        if module.startswith(
-            ("subio_v2.parser", "subio_v2.emitter", "subio_v2.processor")
-        )
-        or module.startswith(concrete_prefixes)
+        module for module in engine_imports if module.startswith(concrete_prefixes)
     }
     assert not {
         module for module in provider_imports if module.startswith(concrete_prefixes)

@@ -3,9 +3,25 @@ import json
 import pytest
 
 from subio_v2.core.errors import ConfigError
-from subio_v2.core.nodes import ShadowsocksNode
-from subio_v2.workflow.config import ConfigLoader, RenameConfig, RenameRule
-from subio_v2.workflow.transforms import rename_nodes
+from subio_v2.core.nodes import Protocol, ShadowsocksNode
+from subio_v2.workflow.config import (
+    ConfigLoader,
+    FilterConfig,
+    RenameConfig,
+    RenameRule,
+)
+from subio_v2.workflow.transforms import filter_nodes, rename_nodes
+
+
+def make_node(name, users=None):
+    return ShadowsocksNode(
+        name=name,
+        type=Protocol.SHADOWSOCKS,
+        server="s",
+        port=1,
+        password="p",
+        users=users,
+    )
 
 
 def test_regex_rename_keeps_rule_order_original_names_and_dialer():
@@ -25,6 +41,22 @@ def test_regex_rename_keeps_rule_order_original_names_and_dialer():
     assert [node.name for node in nodes] == ["via-HongKong-1-new", "via-HongKong-2-new"]
     assert nodes[0].original_name == "HK-001-fast"
     assert nodes[1].dialer_proxy == nodes[0].name
+
+
+def test_filter_processor_include_exclude_and_original_name():
+    n1 = make_node("香港-A")
+    n2 = make_node("普通-香港")
+    n3 = make_node("JP-1")
+    rename_nodes(
+        [n1, n2, n3],
+        RenameConfig(add_prefix="PRE-", replace=(RenameRule("普通-", ""),)),
+    )
+
+    out = filter_nodes(
+        [n1, n2, n3], FilterConfig(include=r"香港|HK", exclude=r"普通")
+    )
+
+    assert sorted(node.name for node in out) == ["PRE-香港-A"]
 
 
 def test_regex_named_capture_and_deletion_keep_literal_rules_literal():

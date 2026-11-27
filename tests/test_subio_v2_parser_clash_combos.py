@@ -202,17 +202,67 @@ proxies:
     )
 
 
-def test_wireguard_allowed_ips_and_reserved():
+def test_parser_preserves_additional_protocol_fields():
     yaml_text = """
 proxies:
-  - name: wg
-    type: wireguard
+  - name: vm-full
+    type: vmess
     server: s
-    port: 51820
-    private-key: pk
-    public-key: pub
-    ip: ["10.0.0.2/32","fd00::/8"]
+    port: 443
+    uuid: u
+    cipher: auto
+    global-padding: true
+    packet-encoding: packetmix
+    network: ws
+    ws-opts:
+      path: /ws
+      headers: {Host: h}
+      max-early-data: 2048
+      early-data-header-name: Early-Data
+    smux:
+      brutal-opts: {enabled: true, up: 5, down: 10}
+  - name: vless-full
+    type: vless
+    server: s
+    port: 443
+    uuid: v
+    packet-encoding: packetmix
+  - name: ss-basic
+    type: ss
+    server: s
+    port: 1
+    cipher: aes-256-gcm
+    password: p
+    udp: false
+  - name: anytls-full
+    type: anytls
+    server: s
+    port: 8443
+    password: ap
+    idle-session-check-interval: 15
+    idle-session-timeout: 60
+    min-idle-session: 3
+  - name: h2-more
+    type: hysteria2
+    server: s
+    port: 8443
+    password: hpw
+    ports: 443,444-450
+    hop-interval: 60
 """
-    wg = ClashParser().parse_result(yaml_text).nodes[0]
-    assert wg.interface_ip == ["10.0.0.2/32", "fd00::/8"]
-    assert wg.allowed_ips is None
+    vm, vless, ss, anytls, h2 = ClashParser(source_kind="local").parse_result(
+        yaml_text
+    ).nodes
+
+    assert vm.global_padding is True
+    assert vm.packet_encoding == "packetmix"
+    assert vm.transport.max_early_data == 2048
+    assert vm.transport.early_data_header_name == "Early-Data"
+    assert vm.smux.brutal_opts == {"enabled": True, "up": 5, "down": 10}
+    assert vless.packet_encoding == "packetmix"
+    assert ss.udp is False
+    assert anytls.idle_session_check_interval == 15
+    assert anytls.idle_session_timeout == 60
+    assert anytls.min_idle_session == 3
+    assert h2.ports == "443,444-450"
+    assert h2.hop_interval == 60

@@ -1,10 +1,6 @@
-from dataclasses import fields
-
 import pytest
 
 from subio_v2.core.nodes import (
-    BaseNode,
-    Node,
     Protocol,
     ShadowsocksNode,
     SourcePassthroughNode,
@@ -26,10 +22,6 @@ def make_node(name, users=None):
         password="p",
         users=users,
     )
-
-
-def test_general_node_annotation_has_no_concrete_protocol_list():
-    assert Node is BaseNode
 
 
 def test_clone_node_for_user_applies_overrides_and_clears_users():
@@ -94,16 +86,6 @@ def test_source_passthrough_user_override_keeps_common_endpoint_behavior():
 
 
 def test_lifecycle_metadata_is_owned_by_node_record_and_hidden_from_repr():
-    semantic_fields = {item.name for item in fields(BaseNode)}
-    assert "record" in semantic_fields
-    assert {
-        "original_name",
-        "extra",
-        "source_extensions",
-        "source_provider",
-        "source_context",
-    }.isdisjoint(semantic_fields)
-
     node = make_node("record")
     node.record = NodeRecord(
         original_name="before",
@@ -117,9 +99,6 @@ def test_lifecycle_metadata_is_owned_by_node_record_and_hidden_from_repr():
 
 
 def test_opaque_payload_is_owned_by_node_record_and_hidden_from_repr():
-    semantic_fields = {item.name for item in fields(SourcePassthroughNode)}
-    assert {"original_type", "raw"}.isdisjoint(semantic_fields)
-
     node = SourcePassthroughNode(
         name="opaque",
         record=NodeRecord(

@@ -1,7 +1,11 @@
 """Round-trip tests for all Clash Meta proxy types (meta-json-schema)."""
 
+import json
+from pathlib import Path
+
 import pytest
 
+import subio_v2.adapters.clash_family.codecs as clash_registry
 from subio_v2.adapters.clash_family.emitter import ClashEmitter, StashEmitter
 from subio_v2.adapters.clash_family.parser import ClashParser, StashParser
 from subio_v2.core.dialect import DialectContext
@@ -36,15 +40,15 @@ proxies:
   - {name: vm1, type: vmess, server: s3, port: 443, uuid: u, cipher: auto, tls: true, sni: h}
   - {name: vl1, type: vless, server: s4, port: 443, uuid: v, tls: true, sni: h}
   - {name: tr1, type: trojan, server: s5, port: 443, password: tp, tls: true, sni: h}
-  - {name: sk1, type: socks5, server: s6, port: 1080}
-  - {name: ht1, type: http, server: s7, port: 8080}
+  - {name: sk1, type: socks5, server: s6, port: 1080, tls: true, sni: socks.example.com}
+  - {name: ht1, type: http, server: s7, port: 8080, tls: true, sni: tls.example.com, headers: {User-Agent: UA}, future-field: false}
   - {name: sn1, type: snell, server: s8, port: 9000, psk: key, version: 3, obfs-opts: {mode: tls, host: bing.com}}
   - {name: hy1, type: hysteria, server: s9, port: 8443, up: 10 Mbps, down: 50 Mbps, auth-str: secret}
   - {name: h21, type: hysteria2, server: s10, port: 8443, password: hpw, sni: h2}
   - {name: wg1, type: wireguard, server: s11, port: 51820, private-key: pk, public-key: pub, ip: 10.0.0.2/32}
   - {name: tc1, type: tuic, server: s12, port: 8443, uuid: 00000000-0000-0000-0000-000000000001, password: pw, sni: t}
   - {name: at1, type: anytls, server: s13, port: 8443, password: apw, sni: a}
-  - {name: sh1, type: ssh, server: s14, port: 22, username: u, password: p}
+  - {name: sh1, type: ssh, server: s14, port: 22, username: u, password: p, private-key: key, private-key-passphrase: passphrase, host-key: [host-key], host-key-algorithms: [ssh-ed25519]}
   - {name: mr1, type: mieru, server: s15, port: 2999, transport: TCP, username: mu, password: mp}
   - {name: gr1, type: gost-relay, server: s15b, port: 443, forward: true, tls: true}
   - {name: rm1, type: rematch, target-rematch-name: streaming}
@@ -62,9 +66,12 @@ proxies:
   - {name: ts1, type: tailscale, auth-key: ak}
   - {name: dr1, type: direct}
   - {name: dn1, type: dns}
+  - {name: reject1, type: reject}
 """
+    schema = Path(__file__).parent / "fixtures/mihomo/schema/proxies-88d5239.json"
+    expected_types = set(json.loads(schema.read_text())["proxy_types"])
     nodes = ClashParser(source_kind="local").parse_result(yaml_text).nodes
-    assert len(nodes) == 25
+    assert len(nodes) == len(expected_types)
     types = {n.type for n in nodes}
     assert Protocol.SHADOWSOCKS in types
     assert Protocol.SHADOWSOCKSR in types
@@ -86,7 +93,8 @@ proxies:
     assert isinstance(by_node_name["dn1"], DNSNode)
 
     proxies = _roundtrip(yaml_text)
-    assert len(proxies) == 25
+    assert len(proxies) == len(expected_types)
+    assert {proxy["type"] for proxy in proxies} == expected_types
     by_name = {p["name"]: p for p in proxies}
     assert by_name["ssr1"]["type"] == "ssr"
     assert by_name["sn1"]["obfs-opts"]["mode"] == "tls"
@@ -94,6 +102,13 @@ proxies:
     assert by_name["mr1"]["transport"] == "TCP"
     assert by_name["ts1"]["type"] == "tailscale"
     assert by_name["dr1"]["type"] == "direct"
+    assert by_name["sk1"]["sni"] == "socks.example.com"
+    assert by_name["ht1"]["sni"] == "tls.example.com"
+    assert by_name["ht1"]["headers"] == {"User-Agent": "UA"}
+    assert by_name["ht1"]["future-field"] is False
+    assert by_name["sh1"]["private-key-passphrase"] == "passphrase"
+    assert by_name["sh1"]["host-key"] == ["host-key"]
+    assert by_name["sh1"]["host-key-algorithms"] == ["ssh-ed25519"]
 
 
 def test_shadowsocks_udp_over_tcp_fields_roundtrip():
@@ -153,43 +168,6 @@ proxies:
     assert proxies[0]["udp-relay-mode"] == "quic"
 
 
-def test_unknown_future_clash_type_is_preserved_for_mihomo_roundtrip():
-    yaml_text = """
-proxies:
-  - name: future
-    type: future-protocol
-    server: example.com
-    port: 443
-    credential: secret
-    future-opts:
-      enabled: false
-      count: 0
-"""
-    nodes = ClashParser(source_kind="local").parse_result(yaml_text).nodes
-
-    assert len(nodes) == 1
-    assert isinstance(nodes[0], SourcePassthroughNode)
-    assert nodes[0].original_type == "future-protocol"
-    assert nodes[0].raw["future-opts"] == {"enabled": False, "count": 0}
-
-    proxies = ClashEmitter(platform="clash-meta").emit_result(nodes).content["proxies"]
-    assert proxies == [
-        {
-            "name": "future",
-            "type": "future-protocol",
-            "server": "example.com",
-            "port": 443,
-            "credential": "secret",
-            "future-opts": {"enabled": False, "count": 0},
-        }
-    ]
-
-    cross_platform = ClashEmitter(platform="clash").emit_result(nodes)
-    assert cross_platform.content["proxies"] == []
-    assert cross_platform.errors == []
-    assert cross_platform.issues[0].code == "conversion.ignored-source-passthrough"
-
-
 def test_clash_meta_source_context_is_normalized_to_mihomo():
     node = ClashParser(DialectContext("clash-meta", "yaml")).parse_result(
         {"proxies": [{"name": "future", "type": "future-protocol"}]}
@@ -202,7 +180,7 @@ def test_clash_meta_source_context_is_normalized_to_mihomo():
 @pytest.mark.parametrize(
     ("parser", "emitter", "cross_emitter"),
     [
-        (ClashParser(), ClashEmitter("mihomo"), StashEmitter()),
+        (ClashParser(source_kind="local"), ClashEmitter("mihomo"), StashEmitter()),
         (
             ClashParser(DialectContext("clash", "yaml")),
             ClashEmitter("clash"),
@@ -219,14 +197,23 @@ def test_unknown_yaml_type_is_lossless_only_within_its_source_platform(
             {
                 "name": "future",
                 "type": "future-protocol",
+                "server": "example.com",
+                "port": 443,
+                "credential": "secret",
                 "enabled": False,
                 "count": 0,
                 "empty": "",
+                "future-opts": {"enabled": False, "count": 0},
             }
         ]
     }
 
     node = parser.parse_result(source).nodes[0]
+    assert isinstance(node, SourcePassthroughNode)
+    assert node.type is Protocol.SOURCE_PASSTHROUGH
+    assert node.original_type == "future-protocol"
+    assert node.raw == source["proxies"][0]
+    assert clash_registry.get(node.type) is None
     same_platform = emitter.emit_result([node])
     cross_platform = cross_emitter.emit_result([node])
 

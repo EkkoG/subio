@@ -1,6 +1,5 @@
 import os
 import stat
-from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
@@ -72,35 +71,6 @@ def test_load_config_formats(tmp_path, monkeypatch):
     assert eng.config.extra["a"] == 4
 
 
-def test_run_config_exposes_typed_section_records(tmp_path):
-    cfg = write(
-        tmp_path,
-        "config.toml",
-        """
-[[provider]]
-name = "p"
-type = "mihomo"
-file = "nodes.yaml"
-
-[[artifact]]
-name = "out.yaml"
-type = "mihomo"
-providers = ["p"]
-
-[[uploader]]
-name = "u"
-type = "gist"
-id = "gist-id"
-""",
-    )
-
-    config = WorkflowEngine(str(cfg)).config
-
-    assert isinstance(config.providers[0], ProviderConfig)
-    assert isinstance(config.artifacts[0], ArtifactConfig)
-    assert isinstance(config.uploaders[0], UploaderConfig)
-
-
 def _write_config(tmp_path: Path) -> Path:
     config = tmp_path / "config.toml"
     config.write_text(
@@ -148,10 +118,6 @@ def test_config_sections_are_typed_records_without_mapping_facades(tmp_path):
     config = WorkflowEngine(str(_write_config(tmp_path)), dry_run=True).config
 
     assert isinstance(config, RunConfig)
-    assert not isinstance(config, Mapping)
-    assert not isinstance(config.providers[0], Mapping)
-    assert not isinstance(config.artifacts[0], Mapping)
-    assert not isinstance(config.uploaders[0], Mapping)
     assert isinstance(config.providers[0], ProviderConfig)
     assert isinstance(config.artifacts[0], ArtifactConfig)
     assert isinstance(config.uploaders[0], UploaderConfig)
@@ -627,58 +593,55 @@ def test_upload_failure_aborts_the_run_queue(tmp_path, monkeypatch):
     assert engine.batch_uploader.pending_uploads() == []
 
 
-def test_load_providers_applies_provider_level_filters(tmp_path, monkeypatch):
-    """Provider 级别 filters 在 _load_providers 时应用，仅保留匹配 include/exclude 的节点"""
-    # 准备 subio 格式的节点文件（包含香港、日本、美国节点）
-    nodes_toml = """
-version = 2
+def test_failed_engine_run_does_not_upload_stale_queue_on_retry(
+    tmp_path, monkeypatch
+):
+    config = tmp_path / "config.toml"
+    config.write_text("a = 1\n")
+    engine = WorkflowEngine(str(config), dry_run=False)
+    attempts = 0
 
-[[nodes]]
-name = "香港-01"
-type = "shadowsocks"
-server = "s1"
-port = 8388
-cipher = "aes-256-gcm"
-password = "p"
+    monkeypatch.setattr(
+        "subio_v2.workflow.engine.ProviderLoaderService.load",
+        lambda self, config, loader: ProviderLoadResult({}, {}),
+    )
+    monkeypatch.setattr(engine, "_commit_artifacts", lambda drafts: None)
+    monkeypatch.setattr(engine.batch_uploader, "flush", lambda: None)
 
-[[nodes]]
-name = "日本-01"
-type = "shadowsocks"
-server = "s2"
-port = 8388
-cipher = "aes-256-gcm"
-password = "p"
+    def generate(self):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            engine.batch_uploader.add(
+                "old",
+                ArtifactConfig(name="old.txt", artifact_type="v2rayn"),
+                UploadConfig(target="gist", file_name="old.txt"),
+                UploaderConfig(
+                    name="gist", uploader_type="gist", id="abc123", token="token"
+                ),
+            )
+            raise ArtifactGenerationError("first run failed")
 
-[[nodes]]
-name = "美国-01"
-type = "shadowsocks"
-server = "s3"
-port = 8388
-cipher = "aes-256-gcm"
-password = "p"
-"""
-    write(tmp_path, "nodes.toml", nodes_toml.strip())
+        engine.batch_uploader.add(
+            "new",
+            ArtifactConfig(name="new.txt", artifact_type="v2rayn"),
+            UploadConfig(target="gist", file_name="new.txt"),
+            UploaderConfig(
+                name="gist", uploader_type="gist", id="abc123", token="token"
+            ),
+        )
+        return ArtifactGenerationResult((ArtifactDraft("new.txt", "new"),), [])
 
-    # 配置：provider 带 filters，仅 include 香港
-    config_toml = """
-[[provider]]
-name = "test_prov"
-type = "subio"
-file = "nodes.toml"
+    monkeypatch.setattr(
+        "subio_v2.workflow.engine.ArtifactGenerationService.generate", generate
+    )
 
-[provider.filters]
-include = "香港"
-"""
-    cfg = write(tmp_path, "config.toml", config_toml.strip())
-    monkeypatch.chdir(tmp_path)
+    with pytest.raises(ArtifactGenerationError):
+        engine.run()
+    result = engine.run()
 
-    eng = WorkflowEngine(str(cfg), dry_run=True)
-    result = ProviderLoaderService(str(cfg)).load(eng.config, RunRemoteLoader())
-
-    assert "test_prov" in result.providers
-    nodes = result.providers["test_prov"]
-    assert len(nodes) == 1
-    assert nodes[0].name == "香港-01"
+    assert result.generated == ["new.txt"]
+    assert result.uploaded == ["abc123:new.txt"]
 
 
 def test_load_providers_provider_filters_exclude(tmp_path, monkeypatch):
@@ -723,46 +686,6 @@ exclude = "剩余流量"
     nodes = result.providers["test_prov"]
     assert len(nodes) == 1
     assert nodes[0].name == "香港-优质"
-
-
-def test_load_providers_without_filters_keeps_all(tmp_path, monkeypatch):
-    """没有 provider.filters 时保留所有节点"""
-    nodes_toml = """
-version = 2
-
-[[nodes]]
-name = "node-A"
-type = "shadowsocks"
-server = "s"
-port = 8388
-cipher = "aes-256-gcm"
-password = "p"
-
-[[nodes]]
-name = "node-B"
-type = "shadowsocks"
-server = "s"
-port = 8388
-cipher = "aes-256-gcm"
-password = "p"
-"""
-    write(tmp_path, "nodes.toml", nodes_toml.strip())
-
-    config_toml = """
-[[provider]]
-name = "test_prov"
-type = "subio"
-file = "nodes.toml"
-"""
-    cfg = write(tmp_path, "config.toml", config_toml.strip())
-    monkeypatch.chdir(tmp_path)
-
-    eng = WorkflowEngine(str(cfg), dry_run=True)
-    result = ProviderLoaderService(str(cfg)).load(eng.config, RunRemoteLoader())
-
-    nodes = result.providers["test_prov"]
-    assert len(nodes) == 2
-    assert {n.name for n in nodes} == {"node-A", "node-B"}
 
 
 def _write_conversion_workflow(

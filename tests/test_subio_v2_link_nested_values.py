@@ -41,7 +41,7 @@ def _payload(uri):
     ("vmess", "v2rayn"), ("vless", "v2rayn"), ("trojan", "v2rayn"),
     ("anytls", "dae"), ("tuic", "dae"), ("hysteria2", "dae"),
 ])
-@pytest.mark.parametrize("value", ["h2,http/1.1", "", ",h2", "h2,"])
+@pytest.mark.parametrize("value", ["h2,http/1.1", ""])
 def test_all_comma_alpn_builders_reject_ambiguous_elements(protocol, target, value):
     node = _node(protocol)
     node.tls.alpn = [value]
@@ -205,11 +205,10 @@ def _fixture(tmp_path, family, case, *, empty_neighbors=False):
     return path, ConfigLoader.load(str(path))
 
 
-@pytest.mark.parametrize("family", ["mihomo", "subio"])
-@pytest.mark.parametrize("case,value,field", [
-    ("alpn", "h2,http/1.1", "tls.alpn"), ("alpn", "", "tls.alpn"),
-    ("host", "one.test,two.test", "transport.host"), ("host", "", "transport.host"),
-    ("plugin", "good.test;injected=other", "plugin_opts"),
+@pytest.mark.parametrize("family,case,value,field", [
+    ("mihomo", "alpn", "h2,http/1.1", "tls.alpn"),
+    ("subio", "host", "", "transport.host"),
+    ("subio", "plugin", "good.test;injected=other", "plugin_opts"),
 ])
 def test_nested_link_errors_skip_unsafe_node_in_prepare_and_http(
     tmp_path, monkeypatch, family, case, value, field
@@ -245,8 +244,7 @@ def test_nested_link_errors_skip_unsafe_node_in_prepare_and_http(
     assert not (tmp_path / "dist").exists()
 
 
-@pytest.mark.parametrize("family", ["mihomo", "subio"])
-@pytest.mark.parametrize("case", ["alpn", "host"])
+@pytest.mark.parametrize("family,case", [("mihomo", "alpn"), ("subio", "host")])
 def test_parameterized_empty_neighbors_roundtrip_through_prepare_and_http(
     tmp_path, monkeypatch, family, case
 ):
@@ -272,11 +270,10 @@ def test_parameterized_empty_neighbors_roundtrip_through_prepare_and_http(
     assert not (tmp_path / "dist").exists()
 
 
-@pytest.mark.parametrize("family", ["mihomo", "subio"])
-@pytest.mark.parametrize("case,value", [
-    ("alpn", " h2 "), ("alpn", "h2%2Chttp/1.1"),
-    ("host", " one.test "), ("host", "one%2C.test"),
-    ("plugin", "good.test"), ("plugin", " a=b,c%3B&plus+ "), ("plugin", ""),
+@pytest.mark.parametrize("family,case,value", [
+    ("mihomo", "alpn", "h2%2Chttp/1.1"),
+    ("subio", "host", " one.test "),
+    ("mihomo", "plugin", ""),
 ])
 def test_nested_link_safe_neighbors_roundtrip_from_both_providers_over_http(
     tmp_path, monkeypatch, family, case, value

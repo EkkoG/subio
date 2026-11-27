@@ -7,9 +7,6 @@ from subio_v2.core.nodes import (
     MieruTransport,
     Protocol,
 )
-from tests.support_target_views import all_platform_capabilities
-
-PLATFORM_CAPABILITIES = all_platform_capabilities()
 
 
 def test_stash_mieru_round_trips_and_converts_transport_value_domain():
@@ -148,8 +145,3 @@ def test_juicity_is_stash_only_and_never_becomes_mihomo_strong_semantics():
     assert parsed_as_mihomo.nodes == []
     assert parsed_as_mihomo.issues[0].severity.value == "error"
     assert parsed_as_mihomo.issues[0].code == "parse.node"
-
-
-def test_stage10_capability_is_complete_for_mieru_and_juicity():
-    assert {"mieru", "juicity"} <= PLATFORM_CAPABILITIES["stash"]["protocols"]
-    assert "juicity" not in PLATFORM_CAPABILITIES["mihomo"]["protocols"]

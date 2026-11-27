@@ -39,6 +39,14 @@ def test_vless_link_grpc_fields_reach_surge_and_link_output(target):
     assert again.nodes[0].transport == node.transport
     assert again.nodes[0].tls.alpn == node.tls.alpn
 
+    pinned = SurgeParser().parse_result(
+        output.content.rstrip() + f", server-cert-fingerprint-sha256={'a' * 64}"
+    )
+    assert pinned.issues == []
+    rejected = get_emitter(target).emit_result(pinned.nodes)
+    assert not rejected.supported_nodes
+    assert any(issue.field == "tls.certificate_sha256" for issue in rejected.errors)
+
 
 @pytest.mark.parametrize(
     "query",
@@ -69,7 +77,8 @@ def test_unsupported_vless_security_cannot_become_a_weaker_node(query):
     assert USER_ID not in parsed.issues[0].message
 
 
-def test_vless_raw_reality_and_alpn_reach_surge():
+@pytest.mark.parametrize("target", ["v2rayn", "dae"])
+def test_vless_raw_reality_and_alpn_reach_surge_and_link_output(target):
     parsed = V2RayNParser().parse_result(
         BASE
         + f"type=raw&security=reality&pbk={PUBLIC_KEY}&sid=0123456789abcdef&flow=xtls-rprx-vision&alpn=h2#node"
@@ -80,6 +89,16 @@ def test_vless_raw_reality_and_alpn_reach_surge():
     assert output.errors == []
     assert "reality-public-key=" in output.content
     assert "alpn=h2" in output.content
+
+    parsed.nodes[0].tls.client_fingerprint = "chrome"
+    link_output = get_emitter(target).emit_result(parsed.nodes)
+    assert link_output.errors == []
+    plain = link_output.fragments.plain_list or link_output.fragments.subscription
+    assert plain is not None
+    again = V2RayNParser().parse_result(plain)
+    assert again.issues == []
+    assert again.nodes[0].tls.reality_opts == parsed.nodes[0].tls.reality_opts
+    assert again.nodes[0].tls.client_fingerprint == "chrome"
 
 
 @pytest.mark.parametrize("dialect,network", [("mihomo", "ws"), ("stash", "grpc")])
@@ -142,17 +161,6 @@ def test_mihomo_vless_encryption_cannot_be_downgraded_to_surge():
 
 
 @pytest.mark.parametrize("target", ["v2rayn", "dae"])
-def test_surge_certificate_guarantee_cannot_be_dropped_by_link_output(target):
-    parsed = SurgeParser().parse_result(
-        f"node = vless, example.com, 443, username={USER_ID}, tls=true, server-cert-fingerprint-sha256={'a' * 64}"
-    )
-    assert parsed.issues == []
-    output = get_emitter(target).emit_result(parsed.nodes)
-    assert output.supported_nodes == []
-    assert any(issue.field == "tls.certificate_sha256" for issue in output.errors)
-
-
-@pytest.mark.parametrize("target", ["v2rayn", "dae"])
 @pytest.mark.parametrize(
     "headers",
     [
@@ -194,12 +202,9 @@ def test_vless_link_rejects_a_host_header_list(target):
 
 
 @pytest.mark.parametrize("target", ["mihomo", "stash"])
-@pytest.mark.parametrize("transport", ["", ", ws=true", ", grpc=true"])
 @pytest.mark.parametrize("disable_sni", [False, True])
-def test_vless_sni_off_is_rejected_by_targets_without_a_serializer(
-    target, transport, disable_sni
-):
-    source = f"node = vless, example.com, 443, username={USER_ID}, tls=true{transport}"
+def test_vless_sni_off_is_rejected_by_targets_without_a_serializer(target, disable_sni):
+    source = f"node = vless, example.com, 443, username={USER_ID}, tls=true"
     source += ", sni=off" if disable_sni else ", sni=edge.example.com"
     parsed = SurgeParser().parse_result(source)
     assert parsed.issues == []

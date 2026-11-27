@@ -1,23 +1,120 @@
 from subio_v2.adapters.clash_family.emitter import ClashEmitter
 from subio_v2.adapters.clash_family.parser import ClashParser
-from subio_v2.adapters.links import codecs as link
-from subio_v2.adapters.links.dae import DaeEmitter
 from subio_v2.adapters.links.v2rayn import V2RayNEmitter
 from subio_v2.adapters.surge.emitter import SurgeEmitter
+from subio_v2.adapters.surge.parser import SurgeParser
 from subio_v2.core.nodes import (
-    Network,
-    Protocol,
-    TransportSettings,
-    TrojanNode,
-    VlessNode,
+    RejectMode,
+    RejectNode,
 )
 from subio_v2.core.results import IssueSeverity
+
+CERT_SHA256 = ":".join(["AA"] * 32)
 
 
 def _roundtrip(yaml_text: str) -> dict[str, dict]:
     nodes = ClashParser().parse_result(yaml_text).nodes
     proxies = ClashEmitter().emit_result(nodes).content["proxies"]
     return {proxy["name"]: proxy for proxy in proxies}
+
+
+def test_mihomo_tls_fingerprint_maps_to_server_certificate_sha256():
+    node = ClashParser().parse_result(
+        {
+            "proxies": [
+                {
+                    "name": "tls",
+                    "type": "anytls",
+                    "server": "example.com",
+                    "port": 443,
+                    "password": "secret",
+                    "fingerprint": CERT_SHA256,
+                    "client-fingerprint": "chrome",
+                    "name-cert-verify": "verify.example.com",
+                }
+            ]
+        }
+    ).nodes[0]
+
+    assert node.tls.certificate_sha256 == CERT_SHA256
+    assert node.tls.client_fingerprint == "chrome"
+    assert node.tls.verify_name == "verify.example.com"
+
+    proxy = ClashEmitter(platform="clash-meta").emit_result([node]).content[
+        "proxies"
+    ][0]
+    assert proxy["fingerprint"] == CERT_SHA256
+    assert proxy["client-fingerprint"] == "chrome"
+    assert proxy["name-cert-verify"] == "verify.example.com"
+
+
+def test_mihomo_anytls_disable_reuse_converts_to_surge_reuse_false():
+    node = ClashParser().parse_result(
+        {
+            "proxies": [
+                {
+                    "name": "reuse",
+                    "type": "anytls",
+                    "server": "example.com",
+                    "port": 443,
+                    "password": "secret",
+                    "disable-reuse": True,
+                }
+            ]
+        }
+    ).nodes[0]
+
+    emission = SurgeEmitter().emit_result([node])
+
+    assert node.reuse is False
+    assert "disable-reuse" not in node.extra
+    assert emission.errors == []
+    assert "reuse=false" in emission.content
+    mihomo_proxy = ClashEmitter(platform="clash-meta").emit_result([node]).content[
+        "proxies"
+    ][0]
+    assert mihomo_proxy["disable-reuse"] is True
+
+
+def test_mihomo_masque_uri_enters_shared_semantic_ir():
+    connect_uri = "https://masque.example.com/.well-known/masque"
+    node = ClashParser().parse_result(
+        {
+            "proxies": [
+                {
+                    "name": "masque",
+                    "type": "masque",
+                    "server": "masque.example.com",
+                    "port": 443,
+                    "private-key": "private",
+                    "public-key": "public",
+                    "ip": "10.0.0.2/32",
+                    "uri": connect_uri,
+                }
+            ]
+        }
+    ).nodes[0]
+
+    assert getattr(node, "connect_uri", None) == connect_uri
+    assert "uri" not in node.extra
+    proxy = ClashEmitter(platform="clash-meta").emit_result([node]).content[
+        "proxies"
+    ][0]
+    assert proxy["uri"] == connect_uri
+
+
+def test_mihomo_reject_uses_shared_reject_node_in_both_directions():
+    mihomo_node = ClashParser().parse_result(
+        {"proxies": [{"name": "deny", "type": "reject"}]}
+    ).nodes[0]
+    surge_node = SurgeParser().parse_result("deny = reject").nodes[0]
+    emission = ClashEmitter(platform="clash-meta").emit_result([surge_node])
+
+    assert isinstance(mihomo_node, RejectNode)
+    assert mihomo_node.mode is RejectMode.REJECT
+    assert emission.errors == []
+    assert emission.supported_nodes == [surge_node]
+    assert emission.content["proxies"][0]["type"] == "reject"
 
 
 def test_clash_roundtrip_preserves_new_and_unknown_transports():
@@ -222,30 +319,6 @@ proxies:
     assert proxies["wg-allowed-only"]["allowed-ips"] == ["10.0.0.0/8"]
 
 
-def test_socks5_tls_is_rejected_when_link_format_cannot_represent_it():
-    node = (
-        ClashParser()
-        .parse_result(
-            """
-proxies:
-  - name: socks-tls
-    type: socks5
-    server: example.com
-    port: 443
-    tls: true
-    sni: example.com
-"""
-        )
-        .nodes[0]
-    )
-
-    assert DaeEmitter().check_node(node).supported is False
-    assert V2RayNEmitter().check_node(node).supported is False
-    assert DaeEmitter().emit_subscription([node]) == ""
-    assert V2RayNEmitter().emit_list([node]) == ""
-    assert link.build_url(node) is None
-
-
 def test_emission_result_normalizes_capability_issue_fields():
     node = (
         ClashParser()
@@ -314,43 +387,6 @@ proxies:
     assert issue.target == "v2rayn"
     assert issue.stage == "emit"
     assert "No representable v2rayN link" in issue.message
-
-
-def test_v2rayn_link_builders_match_declared_http_and_h2_capabilities():
-    vless = VlessNode(
-        name="vless-http",
-        type=Protocol.VLESS,
-        server="example.com",
-        port=80,
-        uuid="u",
-        transport=TransportSettings(
-            network=Network.HTTP,
-            path=["/one", "/two"],
-            headers={"Host": "cdn.example.com"},
-        ),
-    )
-    trojan = TrojanNode(
-        name="trojan-h2",
-        type=Protocol.TROJAN,
-        server="example.com",
-        port=443,
-        password="p",
-        transport=TransportSettings(
-            network=Network.H2,
-            path="/h2",
-            host=["h2.example.com"],
-        ),
-    )
-
-    vless_url = link.build_url(vless)
-    trojan_url = link.build_url(trojan)
-
-    assert "type=http" in vless_url
-    assert "path=%2Fone%2C%2Ftwo" in vless_url
-    assert "host=cdn.example.com" in vless_url
-    assert "type=h2" in trojan_url
-    assert "path=%2Fh2" in trojan_url
-    assert "host=h2.example.com" in trojan_url
 
 
 def test_semantic_features_are_errors_when_target_would_drop_them():

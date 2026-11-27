@@ -134,8 +134,8 @@ def _transport_node(protocol: Protocol, network: str) -> Node:
     raise AssertionError(f"No transport fixture for {protocol.value}")
 
 
-def _declared_transport_cases() -> list[tuple[str, Protocol, str]]:
-    cases = []
+def _declared_transport_cases() -> list[tuple[Protocol, str, list[str]]]:
+    platforms_by_transport: dict[tuple[Protocol, str], list[str]] = {}
     for platform in LINK_PLATFORMS:
         capabilities = PLATFORM_CAPABILITIES[platform]
         for protocol in TRANSPORT_PROTOCOLS:
@@ -143,8 +143,13 @@ def _declared_transport_cases() -> list[tuple[str, Protocol, str]]:
             if not protocol_caps:
                 continue
             for network in sorted(protocol_caps.get("transports", set())):
-                cases.append((platform, protocol, network))
-    return cases
+                platforms_by_transport.setdefault((protocol, network), []).append(
+                    platform
+                )
+    return [
+        (protocol, network, platforms)
+        for (protocol, network), platforms in platforms_by_transport.items()
+    ]
 
 
 def test_capability_tables_only_keep_runtime_feature_flags():
@@ -308,13 +313,14 @@ def test_tuic_requires_a_complete_credential_form(node: TUICNode, missing_field:
 
 
 @pytest.mark.parametrize(
-    ("platform", "protocol", "network"), _declared_transport_cases()
+    ("protocol", "network", "platforms"), _declared_transport_cases()
 )
 def test_declared_link_transports_are_serialized(
-    platform: str, protocol: Protocol, network: str
+    protocol: Protocol, network: str, platforms: list[str]
 ):
     node = _transport_node(protocol, network)
-    assert NodeConversionService(platform).check_node(node).supported
+    for platform in platforms:
+        assert NodeConversionService(platform).check_node(node).supported, platform
     url = link.build_url(node)
     assert url is not None
 
@@ -341,38 +347,6 @@ def test_declared_link_transports_are_serialized(
         assert query["host"] == ["host.example.com"]
     elif network == "grpc":
         assert query["serviceName"] == ["grpc-sentinel"]
-
-
-def test_vless_reality_contract_uses_client_fingerprint():
-    node = VlessNode(
-        name="vless-reality",
-        type=Protocol.VLESS,
-        server="example.com",
-        port=443,
-        uuid="u",
-        tls=TLSSettings(
-            enabled=True,
-            client_fingerprint="chrome",
-            reality_opts={"public-key": "pk", "short-id": "sid"},
-        ),
-    )
-
-    for platform in LINK_PLATFORMS:
-        assert "reality" in PLATFORM_CAPABILITIES[platform]["vless"]["features"]
-        assert NodeConversionService(platform).check_node(node).supported
-
-    url = link.build_url(node)
-    query = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
-    assert query["security"] == ["reality"]
-    assert query["pbk"] == ["pk"]
-    assert query["sid"] == ["sid"]
-    assert query["fp"] == ["chrome"]
-
-    node.tls.certificate_sha256 = "AA:BB"
-    for platform in LINK_PLATFORMS:
-        result = NodeConversionService(platform).check_node(node)
-        assert not result.supported
-        assert any(issue.field == "tls.certificate_sha256" for issue in result.warnings)
 
 
 @pytest.mark.parametrize("protocol", [Protocol.VMESS, Protocol.TROJAN])
@@ -429,27 +403,6 @@ def test_socks5_tls_is_rejected_by_link_platforms():
         )
         assert not NodeConversionService(platform).check_node(node).supported
     assert link.build_url(node) is None
-
-
-def test_hysteria2_obfs_declared_by_dae_is_serialized():
-    node = Hysteria2Node(
-        name="hysteria2-obfs",
-        type=Protocol.HYSTERIA2,
-        server="example.com",
-        port=443,
-        password="p",
-        obfs="salamander",
-        obfs_password="secret",
-        tls=TLSSettings(enabled=True),
-    )
-
-    assert "obfs" in PLATFORM_CAPABILITIES["dae"]["hysteria2"]["features"]
-    assert NodeConversionService("dae").check_node(node).supported
-    url = link.build_url(node)
-    assert url is not None
-    query = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
-    assert query["obfs"] == ["salamander"]
-    assert query["obfs-password"] == ["secret"]
 
 
 def test_tuic_versions_follow_credentials_and_capabilities():

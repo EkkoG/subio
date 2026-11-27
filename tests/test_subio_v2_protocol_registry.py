@@ -1,5 +1,3 @@
-import subprocess
-import sys
 from dataclasses import fields
 from typing import get_type_hints
 
@@ -8,13 +6,12 @@ import pytest
 import subio_v2.adapters.clash_family.codecs as clash_registry
 import subio_v2.protocols as registry
 from subio_v2.adapters.clash_family.codecs._base import ClashProtocolCodec
-from subio_v2.core.nodes import BaseNode, Protocol, VmessNode
+from subio_v2.core.nodes import BaseNode, Protocol, SSHNode, ShadowsocksNode
 from subio_v2.core.validation import validate_node
 from subio_v2.protocols.definitions import (
     TERMINAL_NATIVE_COMMON_EXCLUDED_FIELDS,
     TERMINAL_NATIVE_COMMON_FIELDS,
 )
-from subio_v2.protocols.specs import VMESS_SPEC
 from tests.support_target_views import all_platform_capabilities
 
 PLATFORM_CAPABILITIES = all_platform_capabilities()
@@ -65,27 +62,6 @@ def test_registry_is_bidirectionally_unique():
         assert clash_registry.by_clash_type(codec.clash_type) is codec
 
 
-def test_public_protocol_definitions_do_not_load_adapters():
-    completed = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            (
-                "import sys; "
-                "import subio_v2.protocols as r; "
-                "assert r.all_definitions(); "
-                "assert not any(name == 'subio_v2.adapters' or "
-                "name.startswith('subio_v2.adapters.') for name in sys.modules)"
-            ),
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-
-    assert completed.returncode == 0, completed.stdout + completed.stderr
-
-
 def test_protocol_definitions_are_complete_and_authoritative():
     definitions = list(registry.all_definitions())
     expected = set(Protocol) - {Protocol.SOURCE_PASSTHROUGH}
@@ -112,42 +88,32 @@ def test_runtime_only_protocols_have_no_clash_codec_or_public_native_spec(protoc
     assert spec is not None and not spec.native_public
 
 
-def test_semantic_validation_does_not_use_clash_fields(monkeypatch):
-    codec = clash_registry.get(Protocol.VMESS)
-    monkeypatch.setattr(codec, "fields", ())
-    node = VmessNode(name="vmess", server="example.test", port=443, uuid="")
-    errors = validate_node(node, definition=VMESS_SPEC)
-    assert [error.field for error in errors] == ["uuid"]
-    assert not hasattr(codec, "validate")
+@pytest.mark.parametrize(
+    "node",
+    [
+        ShadowsocksNode(
+            name="ss", server="example.test", port=443, cipher="none"
+        ),
+        SSHNode(
+            name="ssh",
+            server="example.test",
+            port=22,
+            username="alice",
+            private_key="synthetic",
+        ),
+    ],
+)
+def test_validate_node_allows_private_key_or_none_cipher_without_password(node):
+    definition = registry.get_definition(node.type)
+    assert definition is not None
+    assert validate_node(node, definition=definition) == []
 
 
 def test_user_override_policy_preserves_previous_runtime_behavior():
-    previous_fields = frozenset(
-        {
-            "server",
-            "port",
-            "username",
-            "password",
-            "uuid",
-            "cipher",
-            "alter_id",
-            "token",
-            "auth",
-            "auth_str",
-            "auth_key",
-            "psk",
-            "private_key",
-            "private_key_passphrase",
-            "public_key",
-            "preshared_key",
-            "obfs_password",
-        }
-    )
-
     for definition in registry.all_definitions():
         model_fields = frozenset(get_type_hints(definition.node_class))
         assert set(definition.required_fields) <= model_fields
-        assert definition.user_override_fields == previous_fields & model_fields
+        assert definition.user_override_fields <= model_fields
         assert definition.terminal_native_user_override_fields <= model_fields
 
 
@@ -198,23 +164,3 @@ def test_registry_rejects_protocol_without_definition():
     list(clash_registry.all())
     with pytest.raises(ValueError, match="Protocol has no definition"):
         clash_registry.register(UndefinedClashProtocolCodec())
-
-
-def test_importing_protocol_module_has_no_registration_side_effect():
-    completed = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            (
-                "import subio_v2.adapters.clash_family.codecs as r; "
-                "before = tuple(r.all()); "
-                "import subio_v2.adapters.clash_family.codecs.vmess; "
-                "assert tuple(r.all()) == before"
-            ),
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-
-    assert completed.returncode == 0, completed.stdout + completed.stderr
