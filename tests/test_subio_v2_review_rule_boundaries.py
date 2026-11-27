@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 
 import pytest
 import yaml
@@ -10,6 +11,7 @@ from subio_v2.core.rule_model import (
     Predicate, RuleComment,
 )
 from subio_v2.rules.codecs import DEFAULT_RULESET_CODEC_REGISTRY, RuleSetInputSelection
+from subio_v2.rules.output import RULE_OUTPUT_DIALECTS
 from subio_v2.rules.parser import (
     MIHOMO_CLASSICAL_PARSER, STASH_CLASSICAL_PARSER, SURGE_CLASSICAL_PARSER,
 )
@@ -85,6 +87,19 @@ def test_surge_output_enforces_its_logical_depth(depth, valid):
     result = snippet(nested_rule(depth)).render_result("surge", "Proxy")
     assert bool(result.content) == valid
     assert bool(result.issues) != valid
+
+
+def test_dae_value_checks_belong_to_the_selected_output_contract():
+    dialect = replace(RULE_OUTPUT_DIALECTS["dae"], name="test-target")
+    content, issues = dialect.render(
+        source="test",
+        expression=Predicate("DOMAIN", "example.com) -> injected"),
+        source_context=DialectContext("mihomo", "text"),
+        policy="Proxy",
+    )
+    assert content is None
+    assert issues[0].code == "ruleset.invalid-target-value"
+    assert issues[0].target == "test-target"
 
 
 @pytest.mark.parametrize("target", ["mihomo", "clash", "stash", "surge", "dae"])

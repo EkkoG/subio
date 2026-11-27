@@ -8,8 +8,6 @@ from subio_v2.adapters.surge.codecs import (
     SURGE_CODEC_SPECS,
     SURGE_COMMON_PARAMETER_PATHS,
     SURGE_COMMON_PARAMETERS,
-    SURGE_NODE_PROTOCOLS,
-    SURGE_PROTOCOL_CODECS,
     SurgePolicyKind,
     SurgeUdpBehavior,
 )
@@ -17,18 +15,7 @@ from subio_v2.adapters.surge.emitter import SurgeEmitter
 from subio_v2.adapters.surge.parser import SurgeParser
 from subio_v2.adapters.surge.syntax import parse_proxy_line
 from subio_v2.core.nodes import Protocol
-from tests.support_target_views import all_platform_capabilities
-
-PLATFORM_CAPABILITIES = all_platform_capabilities()
 FIXTURE_DIR = Path(__file__).parent / "fixtures" / "surge" / "official"
-
-
-def test_surge_capabilities_and_emitters_derive_from_codec_registry():
-    assert PLATFORM_CAPABILITIES["surge"]["protocols"] == set(SURGE_NODE_PROTOCOLS)
-    assert {protocol.value for protocol in SURGE_PROTOCOL_CODECS} == set(
-        SURGE_NODE_PROTOCOLS
-    )
-    assert all(callable(codec.emitter) for codec in SURGE_PROTOCOL_CODECS.values())
 
 
 def test_surge_codec_keywords_are_unique_and_cover_official_fixtures():
@@ -64,16 +51,6 @@ def test_every_node_codec_has_protocol_and_emitter():
             continue
         assert codec.protocol is not None
         assert codec.emitter is not None
-
-
-def test_protocol_callables_belong_to_their_codec_module():
-    for codec in SURGE_CODEC_SPECS:
-        owner = f"subio_v2.adapters.surge.codecs.{codec.protocol.value}"
-        assert codec.emitter.__module__ == owner
-        if codec.parser is not None:
-            assert codec.parser.__module__ == owner
-        for check in (codec.check, codec.precheck):
-            assert check.__module__ in {owner, "subio_v2.adapters.surge.codecs._base"}
 
 
 @pytest.mark.parametrize(

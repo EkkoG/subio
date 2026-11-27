@@ -727,3 +727,34 @@ def test_invalid_snippets_fail_closed(tmp_path, fixture_name):
     )
     with pytest.raises(ConfigError):
         load_snippets(str(tmp_path))
+
+
+def test_existing_ruleset_callable_and_renderer_golden():
+    import json
+
+    golden = json.loads((FIXTURES / "golden/render.json").read_text())
+    ruleset = RuleSet(
+        ParameterizedRuleSet(
+            name=golden["name"],
+            parameters=tuple(
+                value.strip() for value in golden["arguments"].split(",")
+            ),
+            entries=tuple(
+                BoundRule(
+                    Predicate(
+                        rule["rule_type"],
+                        rule.get("matcher", ""),
+                        tuple(rule.get("options", [])),
+                    ),
+                    DefaultParameter(),
+                )
+                for rule in golden["rules"]
+            ),
+            source_context=DialectContext("mihomo", "text"),
+        )
+    )
+
+    for call in golden["calls"]:
+        renderer = ruleset.as_callable(call["platform"])
+        actual = renderer(*call.get("args", []), **call.get("kwargs", {}))
+        assert actual == call["expected"]

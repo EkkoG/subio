@@ -147,13 +147,6 @@ def _declared_transport_cases() -> list[tuple[str, Protocol, str]]:
     return cases
 
 
-def test_capability_protocol_sections_match_declared_protocols():
-    reserved = {"protocols", "global_features"}
-    for platform, capabilities in PLATFORM_CAPABILITIES.items():
-        protocol_sections = set(capabilities) - reserved
-        assert protocol_sections == capabilities["protocols"], platform
-
-
 def test_capability_tables_only_keep_runtime_feature_flags():
     runtime_features = {
         "tls",

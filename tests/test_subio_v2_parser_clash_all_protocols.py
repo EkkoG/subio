@@ -235,3 +235,29 @@ def test_unknown_yaml_type_is_lossless_only_within_its_source_platform(
     assert cross_platform.content["proxies"] == []
     assert cross_platform.errors == []
     assert cross_platform.issues[0].code == "conversion.ignored-source-passthrough"
+
+
+def test_clash_parser_invalid_yaml_raises_value_error():
+    with pytest.raises(ValueError, match="YAML parse error"):
+        ClashParser().parse_result("not: yaml: : :")
+
+
+def test_clash_parser_missing_proxies_raises_value_error():
+    with pytest.raises(ValueError, match="missing 'proxies'"):
+        ClashParser().parse_result({"hello": "world"})
+
+
+def test_clash_parse_result_reports_bad_nodes_instead_of_silently_dropping_them():
+    result = ClashParser().parse_result(
+        """
+proxies:
+  - {name: ok, type: ss, server: s, port: 1, cipher: aes-256-gcm, password: p}
+  - {name: bad, type: ss, server: s, port: notint, cipher: aes-256-gcm, password: p}
+"""
+    )
+
+    assert [node.name for node in result.nodes] == ["ok"]
+    assert len(result.issues) == 1
+    assert result.issues[0].node == "bad"
+    assert result.issues[0].stage == "parse"
+    assert result.issues[0].code == "parse.node"

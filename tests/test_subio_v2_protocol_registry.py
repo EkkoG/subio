@@ -8,11 +8,13 @@ import pytest
 import subio_v2.adapters.clash_family.codecs as clash_registry
 import subio_v2.protocols as registry
 from subio_v2.adapters.clash_family.codecs._base import ClashProtocolCodec
-from subio_v2.core.nodes import BaseNode, Protocol
+from subio_v2.core.nodes import BaseNode, Protocol, VmessNode
+from subio_v2.core.validation import validate_node
 from subio_v2.protocols.definitions import (
     TERMINAL_NATIVE_COMMON_EXCLUDED_FIELDS,
     TERMINAL_NATIVE_COMMON_FIELDS,
 )
+from subio_v2.protocols.specs import VMESS_SPEC
 from tests.support_target_views import all_platform_capabilities
 
 PLATFORM_CAPABILITIES = all_platform_capabilities()
@@ -101,6 +103,22 @@ def test_protocol_definitions_are_complete_and_authoritative():
         assert codec.definition is definition
         assert codec.node_class is definition.node_class
         assert codec.requires_endpoint is definition.requires_endpoint
+
+
+@pytest.mark.parametrize("protocol", [Protocol.NAIVE, Protocol.OPENCONNECT, Protocol.SHADOWTLS])
+def test_runtime_only_protocols_have_no_clash_codec_or_public_native_spec(protocol):
+    assert clash_registry.get(protocol) is None
+    spec = registry.get_definition(protocol)
+    assert spec is not None and not spec.native_public
+
+
+def test_semantic_validation_does_not_use_clash_fields(monkeypatch):
+    codec = clash_registry.get(Protocol.VMESS)
+    monkeypatch.setattr(codec, "fields", ())
+    node = VmessNode(name="vmess", server="example.test", port=443, uuid="")
+    errors = validate_node(node, definition=VMESS_SPEC)
+    assert [error.field for error in errors] == ["uuid"]
+    assert not hasattr(codec, "validate")
 
 
 def test_user_override_policy_preserves_previous_runtime_behavior():
