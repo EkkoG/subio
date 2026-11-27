@@ -76,9 +76,9 @@ def test_identity_file_read_error_is_safe(tmp_path, command):
 
 @pytest.mark.parametrize("arguments,reason", [
     (("convert", "--identity-file", "identity", "PRIVATE_ARG_CANARY"), b"Select one identity input"),
-    (("convert", "--unknown", "PRIVATE_ARG_CANARY"), b"unrecognized arguments: --unknown"),
+    (("convert", "--unknown", "PRIVATE_ARG_CANARY"), b"No such option '--unknown'"),
     (("decrypt", "--identity-file", "identity", "PRIVATE_ARG_CANARY", "source", "target"), b"Expected SOURCE [TARGET]"),
-    (("decrypt", "--unknown", "PRIVATE_ARG_CANARY"), b"unrecognized arguments: --unknown"),
+    (("decrypt", "--unknown", "PRIVATE_ARG_CANARY"), b"No such option '--unknown'"),
     (("decrypt",), b"Expected SECRET_KEY SOURCE [TARGET]"),
     (("convert",), b"Select one identity input"),
 ])

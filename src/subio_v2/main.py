@@ -1,10 +1,13 @@
-import argparse
 import json
 import os
+import re
 import sys
 from contextlib import ExitStack, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
+
+import click
 
 from subio_v2.core.errors import (
     ConfigError,
@@ -24,39 +27,10 @@ from subio_v2.workflow.parameters import (
     normalize_parameters,
 )
 from subio_v2.workflow.report import build_report, render_report
+from subio_v2.workflow.starter import STARTER_PRESETS, STARTER_TARGETS
 
 # Supported config file extensions in priority order
 CONFIG_EXTENSIONS = [".toml", ".yaml", ".yml", ".json", ".json5"]
-
-
-class _SafeArgumentParser(argparse.ArgumentParser):
-    def parse_args(self, args=None, namespace=None):
-        argv = list(sys.argv[1:] if args is None else args)
-        parsed, extras = self.parse_known_args(argv, namespace)
-        if extras:
-            if argv[:1] and argv[0] in {"convert", "links", "age"}:
-                extras = [
-                    value.partition("=")[0] if value.startswith("--") else "<redacted>"
-                    for value in extras
-                ]
-            self.error("unrecognized arguments: " + " ".join(extras))
-        return parsed
-
-    def error(self, message):
-        argv = sys.argv[1:]
-        secrets = []
-        if argv[:1] in (["convert"], ["links"]):
-            for index, argument in enumerate(argv):
-                option, equals, raw = argument.partition("=")
-                if option.startswith("--p") and "--param".startswith(option):
-                    if not equals:
-                        raw = argv[index + 1] if index + 1 < len(argv) else ""
-                    if not raw.startswith("--"):
-                        secrets.append(raw.partition("=")[2] if "=" in raw else raw)
-        elif argv[:1] == ["age"]:
-            secrets.extend(value for value in argv[1:] if value.upper().startswith("AGE-SECRET-KEY-"))
-        with logger.redacting(secrets):
-            super().error(logger.redact(message))
 
 
 def _atomic_write_bytes(target: str, data: bytes) -> None:
@@ -308,70 +282,37 @@ def _run_inspect(args) -> int:
     return 1 if report["status"] == "error" else 0
 
 
-def _run_serve(args) -> int:
-    try:
-        from subio_v2.server import serve
-    except ImportError:
-        logger.error("Serving requires the server extra: install subio[server]")
-        return 1
-    config_path = args.config or find_default_config()
-    if config_path is None:
-        logger.error("Render service configuration is invalid")
-        return 1
-    return serve(config_path, host=args.host, port=args.port, log_level=args.log_level,
-                 refresh_interval=args.refresh_interval,
-                 max_snapshot_age=args.max_snapshot_age)
-
-
-def _positive_seconds(value: str) -> int:
-    try:
-        seconds = int(value)
-    except ValueError:
-        raise argparse.ArgumentTypeError("Seconds must be a positive integer") from None
-    if seconds <= 0:
-        raise argparse.ArgumentTypeError("Seconds must be a positive integer")
-    return seconds
-
-
-def _serve_port(value: str) -> int:
-    try:
-        port = int(value)
-    except ValueError:
-        raise argparse.ArgumentTypeError("Port must be an integer from 1 to 65535") from None
-    if not 1 <= port <= 65535:
-        raise argparse.ArgumentTypeError("Port must be an integer from 1 to 65535")
-    return port
-
-
-def _cmd_age_keygen(args):
+def _cmd_age_keygen() -> int:
     """Generate a new X25519 key pair."""
     try:
         secret_key, public_key = age.generate_x25519_keypair()
     except Exception as e:
         logger.error(f"Key generation failed: {e}")
-        sys.exit(1)
+        return 1
 
     created = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     print(f"# created: {created}")
     print(f"# public key: {public_key}")
     print(secret_key)
+    return 0
 
 
 class _IdentityError(ValueError):
     pass
 
 
-def _cmd_age_convert(args):
+def _cmd_age_convert(args) -> int:
     """Convert a secret key to its public key."""
     try:
         public_key = age.secret_key_to_public(_age_identity(args))
     except _IdentityError as exc:
         logger.error(str(exc))
-        sys.exit(1)
+        return 1
     except Exception as exc:
         logger.error(f"Failed to convert secret key ({type(exc).__name__})")
-        sys.exit(1)
+        return 1
     print(public_key)
+    return 0
 
 
 def _age_identity(args) -> str:
@@ -388,7 +329,7 @@ def _age_identity(args) -> str:
     return identities[0]
 
 
-def _cmd_age_encrypt(args):
+def _cmd_age_encrypt(args) -> int:
     """Encrypt a file with an age public key."""
     public_key, source, target = args.public_key, args.source, args.target
 
@@ -400,16 +341,16 @@ def _cmd_age_encrypt(args):
                 data = f.read()
         except FileNotFoundError:
             logger.error(f"Source file not found: {source}")
-            sys.exit(1)
+            return 1
         except Exception as e:
             logger.error(f"Failed to read source file: {e}")
-            sys.exit(1)
+            return 1
 
     try:
         encrypted = age.encrypt_bytes(data, public_key)
     except Exception as e:
         logger.error(f"Encryption failed: {e}")
-        sys.exit(1)
+        return 1
 
     if target == "-":
         sys.stdout.buffer.write(encrypted)
@@ -419,17 +360,18 @@ def _cmd_age_encrypt(args):
             logger.success(f"Encrypted: {source} -> {target}")
         except Exception as e:
             logger.error(f"Failed to write target file: {e}")
-            sys.exit(1)
+            return 1
+    return 0
 
 
-def _cmd_age_decrypt(args):
+def _cmd_age_decrypt(args) -> int:
     """Decrypt an age-encrypted file with a secret key."""
     source, target = args.source, args.target
     try:
         secret_key = _age_identity(args)
     except _IdentityError as exc:
         logger.error(str(exc))
-        sys.exit(1)
+        return 1
 
     if source == "-":
         data = sys.stdin.buffer.read()
@@ -439,16 +381,16 @@ def _cmd_age_decrypt(args):
                 data = f.read()
         except FileNotFoundError:
             logger.error(f"Source file not found: {source}")
-            sys.exit(1)
+            return 1
         except Exception as e:
             logger.error(f"Failed to read source file: {e}")
-            sys.exit(1)
+            return 1
 
     try:
         decrypted = age.decrypt_bytes(data, secret_key)
     except Exception as e:
         logger.error(f"Decryption failed ({type(e).__name__})")
-        sys.exit(1)
+        return 1
 
     if target == "-":
         sys.stdout.buffer.write(decrypted)
@@ -458,198 +400,275 @@ def _cmd_age_decrypt(args):
             logger.success(f"Decrypted: {source} -> {target}")
         except Exception as e:
             logger.error(f"Failed to write target file: {e}")
-            sys.exit(1)
-
-
-def main():
-    parser = _SafeArgumentParser(
-        prog="subio",
-        description="SubIO v2 - Subscription converter.",
-    )
-    subparsers = parser.add_subparsers(
-        title="subcommands", dest="subcommand", metavar="<subcommand>"
-    )
-
-    from subio_v2.workflow.starter import STARTER_PRESETS, STARTER_TARGETS
-
-    init_parser = subparsers.add_parser("init", help="Create an editable starter project")
-    init_parser.add_argument("directory", nargs="?", default=".", help="New or empty directory")
-    init_parser.add_argument("--preset", choices=STARTER_PRESETS, default="basic")
-    init_parser.add_argument("--target", choices=STARTER_TARGETS, action="append",
-                             help="Output target; repeat for multiple targets (default: mihomo)")
-
-    links_parser = subparsers.add_parser("links", help="Build subscription and client import URLs")
-    links_parser.add_argument("config", nargs="?", help="Path to config file")
-    links_parser.add_argument("--base-url", required=True, help="Public service URL, including any proxy prefix")
-    links_parser.add_argument("--artifact", help="Select one concrete output filename")
-    links_parser.add_argument("--param", action="append", default=[], metavar="NAME=VALUE")
-    links_parser.add_argument("--format", dest="report_format", choices=("text", "json"), default="text")
-    links_parser.add_argument("--output", help="Write links to a private file instead of stdout")
-    links_parser.add_argument("--qr", metavar="SVG_FILE", help="Write a local QR code for one output; requires subio[qr]")
-
-    # subio convert [config] [--dry-run] [--clean-gist]
-    convert_parser = subparsers.add_parser(
-        "convert",
-        help="Convert subscriptions",
-        description="Convert proxy subscriptions using the given config file.",
-    )
-    convert_parser.add_argument("config", nargs="?", help="Path to config file")
-    convert_parser.add_argument(
-        "--dry-run",
-        action="store_true",
-        help="Generate and validate locally without contacting upload targets",
-    )
-    convert_parser.add_argument(
-        "--clean-gist",
-        action="store_true",
-        help="Clean all existing files in gist before uploading",
-    )
-    convert_parser.add_argument(
-        "--write-manifest",
-        action="store_true",
-        help="Write the generated artifact manifest under dist",
-    )
-    convert_parser.add_argument(
-        "--clean-dist",
-        action="store_true",
-        help="Remove only stale artifacts recorded by the previous manifest",
-    )
-    convert_parser.add_argument(
-        "--param",
-        action="append",
-        default=[],
-        metavar="NAME=VALUE",
-        help="Bind an artifact parameter; repeat for multiple literal values",
-    )
-
-    report_formats = ("text", "json")
-    serve_parser = subparsers.add_parser(
-        "serve", help="Serve authenticated GET renders"
-    )
-    serve_parser.add_argument("config", nargs="?", help="Path to config file")
-    serve_parser.add_argument("--host", default="127.0.0.1", metavar="HOST",
-                              help="Bind address (default: 127.0.0.1; use 0.0.0.0 for all IPv4 interfaces)")
-    serve_parser.add_argument("--port", type=_serve_port, default=8000,
-                              metavar="PORT", help="Listening port (default: 8000)")
-    serve_parser.add_argument("--log-level", type=str.lower, choices=tuple(LOG_LEVELS), default="info",
-                              help="Service log threshold (default: info; debug adds resource details)")
-    serve_parser.add_argument("--refresh-interval", type=_positive_seconds, default=300,
-                              metavar="SECONDS", help="Wait between resource refreshes (default: 300)")
-    serve_parser.add_argument("--max-snapshot-age", type=_positive_seconds, default=900,
-                              metavar="SECONDS", help="Maximum resource age, at least refresh interval (default: 900)")
-
-    check_parser = subparsers.add_parser(
-        "check",
-        help="Validate and render without writing artifacts or uploading",
-        description="Run the complete workflow prepare stage without side effects.",
-    )
-    check_parser.add_argument("config", nargs="?", help="Path to config file")
-    check_parser.add_argument("--format", dest="report_format", choices=report_formats, default="text")
-    check_parser.add_argument("--output", help="Write the report to a file")
-    check_parser.add_argument(
-        "--compare-dist",
-        action="store_true",
-        help="Compare generated artifact hashes with the dist directory",
-    )
-
-    inspect_parser = subparsers.add_parser(
-        "inspect",
-        help="Inspect providers or generated artifacts",
-    )
-    inspect_sub = inspect_parser.add_subparsers(
-        title="inspect targets", dest="inspect_command", metavar="<target>"
-    )
-    for target in ("providers", "artifacts"):
-        target_parser = inspect_sub.add_parser(target)
-        target_parser.add_argument("config", nargs="?", help="Path to config file")
-        target_parser.add_argument(
-            "--format", dest="report_format", choices=report_formats, default="text"
-        )
-        target_parser.add_argument("--output", help="Write the report to a file")
-
-    # subio age {keygen,convert,encrypt,decrypt}
-    age_parser = subparsers.add_parser(
-        "age",
-        help="Age encryption utilities",
-        description="Age encryption utilities for managing keys and files.",
-    )
-    age_sub = age_parser.add_subparsers(
-        title="commands", dest="age_command", metavar="<command>"
-    )
-
-    keygen = age_sub.add_parser("keygen", help="Generate a new X25519 key pair")
-    keygen.set_defaults(age_func=_cmd_age_keygen)
-
-    convert = age_sub.add_parser("convert", help="Convert secret key to public key")
-    convert.add_argument("secret_key", nargs="?", help="Legacy age secret key in argv")
-    convert.add_argument("--identity-file", help="File with one X25519 identity")
-    convert.set_defaults(age_func=_cmd_age_convert)
-
-    encrypt = age_sub.add_parser("encrypt", help="Encrypt a file with age public key")
-    encrypt.add_argument("public_key", help="Age public key (age1...)")
-    encrypt.add_argument("source", help="Source file path (or '-' for stdin)")
-    encrypt.add_argument(
-        "target",
-        nargs="?",
-        default="-",
-        help="Target file path (or '-' for stdout, default: '-')",
-    )
-    encrypt.set_defaults(age_func=_cmd_age_encrypt)
-
-    decrypt = age_sub.add_parser("decrypt", help="Decrypt an age-encrypted file")
-    decrypt.add_argument("--identity-file", help="File with one X25519 identity")
-    decrypt.add_argument("paths", nargs="*", metavar="ARG",
-                         help="SOURCE [TARGET], or legacy SECRET_KEY SOURCE [TARGET]; '-' uses stdin/stdout")
-    decrypt.set_defaults(age_func=_cmd_age_decrypt)
-
-    args = parser.parse_args()
-    if args.subcommand == "init":
-        return _run_init(args)
-    if args.subcommand == "links":
-        return _run_links(args)
-    if args.subcommand == "serve" and args.max_snapshot_age < args.refresh_interval:
-        parser.error("Maximum snapshot age must be at least the refresh interval")
-
-    # Handle "age" subcommand
-    if args.subcommand == "age":
-        if args.age_command == "convert":
-            if (args.identity_file is not None) == (args.secret_key is not None):
-                convert.error("Select one identity input")
-        elif args.age_command == "decrypt":
-            paths = args.paths
-            if args.identity_file is None:
-                if not 2 <= len(paths) <= 3:
-                    decrypt.error("Expected SECRET_KEY SOURCE [TARGET]")
-                args.secret_key, *paths = paths
-            elif not 1 <= len(paths) <= 2:
-                decrypt.error("Expected SOURCE [TARGET]")
-            args.source = paths[0]
-            args.target = paths[1] if len(paths) == 2 else "-"
-        if hasattr(args, "age_func"):
-            args.age_func(args)
-        else:
-            age_parser.print_help()
-        return 0
-
-    # Handle "convert" subcommand
-    if args.subcommand == "convert":
-        return _run_convert(args)
-
-    if args.subcommand == "check":
-        return _run_check(args)
-
-    if args.subcommand == "serve":
-        return _run_serve(args)
-
-    if args.subcommand == "inspect":
-        if not args.inspect_command:
-            inspect_parser.print_help()
-            return 0
-        return _run_inspect(args)
-
-    # No subcommand given
-    parser.print_help()
+            return 1
     return 0
+
+
+
+class _PortType(click.ParamType):
+    name = "PORT"
+
+    def convert(self, value, param, ctx):
+        try:
+            port = int(value)
+        except (TypeError, ValueError):
+            self.fail("Port must be an integer from 1 to 65535", param, ctx)
+        if not 1 <= port <= 65535:
+            self.fail("Port must be an integer from 1 to 65535", param, ctx)
+        return port
+
+
+class _PositiveSecondsType(click.ParamType):
+    name = "SECONDS"
+
+    def convert(self, value, param, ctx):
+        try:
+            seconds = int(value)
+        except (TypeError, ValueError):
+            self.fail("Seconds must be a positive integer", param, ctx)
+        if seconds <= 0:
+            self.fail("Seconds must be a positive integer", param, ctx)
+        return seconds
+
+
+class _RedactingCommand(click.Command):
+    allow_extra_args = True
+
+    def parse_args(self, ctx, args):
+        remaining = super().parse_args(ctx, args)
+        if remaining and not ctx.resilient_parsing:
+            label = "argument" if len(remaining) == 1 else "arguments"
+            ctx.fail(f"Got unexpected extra {label} (<redacted>)")
+        return remaining
+
+
+def _validate_param_values(ctx, param, values):
+    if any(value.startswith("--") for value in values):
+        ctx.fail("Option '--param' requires an argument")
+    return values
+
+
+def _command_args(**values):
+    return SimpleNamespace(**values)
+
+
+def _run_report_command(config, report_format, output, compare_dist=False):
+    return _run_check(_command_args(
+        config=config,
+        report_format=report_format,
+        output=output,
+        compare_dist=compare_dist,
+    ))
+
+
+@click.group(
+    "subio",
+    context_settings={"help_option_names": ["-h", "--help"]},
+    invoke_without_command=True,
+    help="SubIO v2 - Subscription converter.",
+)
+@click.pass_context
+def cli(ctx):
+    """SubIO v2 - Subscription converter."""
+    if ctx.invoked_subcommand is None:
+        click.echo(ctx.get_help())
+
+
+@cli.command("init", help="Create an editable starter project",
+             epilog="DIRECTORY: New or empty directory")
+@click.argument("directory", default=".", required=False)
+@click.option("--preset", type=click.Choice(STARTER_PRESETS), default="basic")
+@click.option("--target", "targets", type=click.Choice(STARTER_TARGETS), multiple=True,
+              help="Output target; repeat for multiple targets (default: mihomo)")
+def init_command(directory, preset, targets):
+    return _run_init(_command_args(directory=directory, preset=preset, target=list(targets)))
+
+
+_CONFIG_HELP = "CONFIG: Path to config file"
+
+
+@cli.command("links", cls=_RedactingCommand, help="Build subscription and client import URLs",
+             epilog=_CONFIG_HELP)
+@click.argument("config", required=False)
+@click.option("--base-url", required=True, metavar="URL", help="Public service URL, including any proxy prefix")
+@click.option("--artifact", metavar="NAME", help="Select one concrete output filename")
+@click.option("--param", "param", multiple=True,
+              metavar="NAME=VALUE", callback=_validate_param_values)
+@click.option("--format", "report_format", type=click.Choice(("text", "json")), default="text", show_default=True)
+@click.option("--output", help="Write links to a private file instead of stdout")
+@click.option("--qr", metavar="SVG_FILE", help="Write a local QR code for one output; requires subio[qr]")
+def links_command(config, base_url, artifact, param, report_format, output, qr):
+    return _run_links(_command_args(
+        config=config, base_url=base_url, artifact=artifact, param=param,
+        report_format=report_format, output=output, qr=qr,
+    ))
+
+
+@cli.command("convert", cls=_RedactingCommand, short_help="Convert subscriptions",
+             help="Convert proxy subscriptions using the given config file.", epilog=_CONFIG_HELP)
+@click.argument("config", required=False)
+@click.option("--dry-run", is_flag=True, help="Generate and validate locally without contacting upload targets")
+@click.option("--clean-gist", is_flag=True, help="Clean all existing files in gist before uploading")
+@click.option("--write-manifest", is_flag=True, help="Write the generated artifact manifest under dist")
+@click.option("--clean-dist", is_flag=True, help="Remove only stale artifacts recorded by the previous manifest")
+@click.option("--param", "param", multiple=True,
+              metavar="NAME=VALUE", callback=_validate_param_values,
+              help="Bind an artifact parameter; repeat for multiple literal values")
+def convert_command(config, dry_run, clean_gist, write_manifest, clean_dist, param):
+    return _run_convert(_command_args(
+        config=config, dry_run=dry_run, clean_gist=clean_gist,
+        write_manifest=write_manifest, clean_dist=clean_dist, param=param,
+    ))
+
+
+@cli.command("serve", help="Serve authenticated GET renders", epilog=_CONFIG_HELP)
+@click.argument("config", required=False)
+@click.option("--host", default="127.0.0.1", metavar="HOST",
+              help="Bind address (default: 127.0.0.1; use 0.0.0.0 for all IPv4 interfaces)")
+@click.option("--port", type=_PortType(), default=8000, metavar="PORT", show_default=True,
+              help="Listening port (default: 8000)")
+@click.option("--log-level", type=click.Choice(tuple(LOG_LEVELS), case_sensitive=False), default="info",
+              show_default=True, help="Service log threshold (default: info; debug adds resource details)")
+@click.option("--refresh-interval", type=_PositiveSecondsType(), default=300, metavar="SECONDS", show_default=True,
+              help="Wait between resource refreshes (default: 300)")
+@click.option("--max-snapshot-age", type=_PositiveSecondsType(), default=900, metavar="SECONDS", show_default=True,
+              help="Maximum resource age, at least refresh interval (default: 900)")
+def serve_command(config, host, port, log_level, refresh_interval, max_snapshot_age):
+    if max_snapshot_age < refresh_interval:
+        raise click.UsageError("Maximum snapshot age must be at least the refresh interval")
+    try:
+        from subio_v2.server import serve
+    except ImportError:
+        logger.error("Serving requires the server extra: install subio[server]")
+        return 1
+    config_path = config or find_default_config()
+    if config_path is None:
+        logger.error("Render service configuration is invalid")
+        return 1
+    return serve(
+        config_path, host=host, port=port, log_level=log_level.lower(),
+        refresh_interval=refresh_interval, max_snapshot_age=max_snapshot_age,
+    )
+
+
+@cli.command("check", short_help="Validate and render without writing artifacts or uploading",
+             help="Run the complete workflow prepare stage without side effects.", epilog=_CONFIG_HELP)
+@click.argument("config", required=False)
+@click.option("--format", "report_format", type=click.Choice(("text", "json")), default="text", show_default=True)
+@click.option("--output", help="Write the report to a file")
+@click.option("--compare-dist", is_flag=True, help="Compare generated artifact hashes with the dist directory")
+def check_command(config, report_format, output, compare_dist):
+    return _run_report_command(config, report_format, output, compare_dist)
+
+
+@cli.group("inspect", invoke_without_command=True, help="Inspect providers or generated artifacts")
+@click.pass_context
+def inspect_group(ctx):
+    if ctx.invoked_subcommand is None:
+        click.echo(ctx.get_help())
+
+
+def _add_report_options(command):
+    command = click.option("--output", help="Write the report to a file")(command)
+    command = click.option("--format", "report_format", type=click.Choice(("text", "json")), default="text", show_default=True)(command)
+    command = click.argument("config", required=False)(command)
+    return command
+
+
+@inspect_group.command("providers", epilog=_CONFIG_HELP)
+@_add_report_options
+def inspect_providers_command(config, report_format, output):
+    return _run_inspect(_command_args(config=config, report_format=report_format, output=output,
+                                      inspect_command="providers"))
+
+
+@inspect_group.command("artifacts", epilog=_CONFIG_HELP)
+@_add_report_options
+def inspect_artifacts_command(config, report_format, output):
+    return _run_inspect(_command_args(config=config, report_format=report_format, output=output,
+                                      inspect_command="artifacts"))
+
+
+@cli.group("age", invoke_without_command=True, short_help="Age encryption utilities")
+@click.pass_context
+def age_group(ctx):
+    """Age encryption utilities for managing keys and files."""
+    if ctx.invoked_subcommand is None:
+        click.echo(ctx.get_help())
+
+
+@age_group.command("keygen", help="Generate a new X25519 key pair")
+def age_keygen_command():
+    return _cmd_age_keygen()
+
+
+@age_group.command("convert", cls=_RedactingCommand, help="Convert secret key to public key",
+                   epilog="SECRET_KEY: Legacy age secret key in argv")
+@click.argument("secret_key", required=False)
+@click.option("--identity-file", type=click.Path(path_type=str), help="File with one X25519 identity")
+def age_convert_command(secret_key, identity_file):
+    if (identity_file is None) == (secret_key is None):
+        raise click.UsageError("Select one identity input")
+    return _cmd_age_convert(_command_args(secret_key=secret_key, identity_file=identity_file))
+
+
+@age_group.command("encrypt", help="Encrypt a file with age public key",
+                   epilog="\b\nPUBLIC_KEY: Age public key (age1...)\n"
+                          "SOURCE: Source file path (or '-' for stdin)\n"
+                          "TARGET: Target file path (or '-' for stdout, default: '-')")
+@click.argument("public_key")
+@click.argument("source")
+@click.argument("target", required=False, default="-")
+def age_encrypt_command(public_key, source, target):
+    return _cmd_age_encrypt(_command_args(public_key=public_key, source=source, target=target))
+
+
+@age_group.command("decrypt", cls=_RedactingCommand, help="Decrypt an age-encrypted file",
+                   epilog="ARG: SOURCE [TARGET], or legacy SECRET_KEY SOURCE [TARGET]; '-' uses stdin/stdout")
+@click.option("--identity-file", type=click.Path(path_type=str), help="File with one X25519 identity")
+@click.argument("paths", nargs=-1, metavar="[ARG]...")
+def age_decrypt_command(identity_file, paths):
+    if identity_file is None:
+        if not 2 <= len(paths) <= 3:
+            raise click.UsageError("Expected SECRET_KEY SOURCE [TARGET]")
+        secret_key, source, *target = paths
+    else:
+        if not 1 <= len(paths) <= 2:
+            raise click.UsageError("Expected SOURCE [TARGET]")
+        secret_key = None
+        source, *target = paths
+    return _cmd_age_decrypt(_command_args(
+        identity_file=identity_file, secret_key=secret_key,
+        source=source, target=target[0] if target else "-",
+    ))
+
+
+def _sanitize_click_exception(exc):
+    ctx = getattr(exc, "ctx", None)
+    values = []
+    if ctx is not None:
+        for raw in ctx.params.get("param") or ():
+            name, separator, value = raw.partition("=")
+            values.append(value if separator else name)
+        if secret_key := ctx.params.get("secret_key"):
+            values.append(secret_key)
+    values.extend(re.findall(r"AGE-SECRET-KEY-[A-Za-z0-9_-]+", exc.message, re.IGNORECASE))
+    if any(values):
+        with logger.redacting(values):
+            exc.message = logger.redact(exc.message)
+    return exc
+
+
+def main(argv=None) -> int:
+    command_args = list(sys.argv[1:] if argv is None else argv)
+    try:
+        with cli.make_context("subio", command_args) as ctx:
+            return int(cli.invoke(ctx) or 0)
+    except click.exceptions.Exit as exc:
+        raise SystemExit(exc.exit_code) from None
+    except click.ClickException as exc:
+        _sanitize_click_exception(exc).show()
+        raise SystemExit(exc.exit_code) from None
 
 
 if __name__ == "__main__":

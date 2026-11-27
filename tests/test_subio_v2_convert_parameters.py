@@ -77,7 +77,7 @@ def test_actual_cli_keeps_literal_values_and_source_serializations(tmp_path, fam
     result = subprocess.run(
         [sys.executable, "-m", "subio_v2.main", "convert", str(path), "--dry-run", "--write-manifest",
          "--param=name=" + literal, "--param", "credential=" + literal,
-         "--par", "username=", "--param", "port=+1081", "--param", "enabled=true"],
+         "--param", "username=", "--param", "port=+1081", "--param", "enabled=true"],
         cwd=tmp_path, capture_output=True, text=True, timeout=10,
     )
     assert result.returncode == 0, result.stderr
@@ -282,10 +282,10 @@ def test_parameter_validation_is_not_skipped_without_artifacts(tmp_path, monkeyp
     ["--param"], ["--param", "--unknown=" + CANARY],
     ["--param", "credential=" + CANARY, "trailing-" + CANARY],
     ["--param=credential=" + CANARY, "--unknown=" + CANARY],
-    ["--par=credential=" + CANARY, "--unexpected", CANARY],
+    ["--param=credential=" + CANARY, "--unexpected", CANARY],
     ["--unknown=" + CANARY],
 ])
-def test_argparse_convert_errors_never_echo_values(tmp_path, arguments):
+def test_cli_convert_errors_never_echo_values(tmp_path, arguments):
     path, _ = _fixture(tmp_path)
     result = subprocess.run(
         [sys.executable, "-m", "subio_v2.main", "convert", str(path), *arguments],
@@ -293,9 +293,14 @@ def test_argparse_convert_errors_never_echo_values(tmp_path, arguments):
     )
     assert result.returncode == 2
     assert CANARY not in result.stdout + result.stderr
-    reason = "argument --param: expected one argument" if arguments[0] == "--param" and (
+    if arguments[0] == "--param" and (
         len(arguments) == 1 or arguments[1].startswith("--")
-    ) else "unrecognized arguments:"
+    ):
+        reason = "Option '--param' requires an argument"
+    elif any(argument.startswith(("--unknown", "--unexpected")) for argument in arguments):
+        reason = "No such option"
+    else:
+        reason = "Got unexpected extra argument"
     assert reason in result.stderr and "Traceback" not in result.stderr
     assert not (tmp_path / "dist").exists()
 
@@ -404,7 +409,7 @@ def test_diagnostic_commands_do_not_accept_param(tmp_path, monkeypatch, capsys, 
     with pytest.raises(SystemExit) as caught:
         main_mod.main()
     assert caught.value.code == 2
-    assert "unrecognized arguments" in capsys.readouterr().err
+    assert "No such option '--param'" in capsys.readouterr().err
     assert not (tmp_path / "dist").exists()
 
 

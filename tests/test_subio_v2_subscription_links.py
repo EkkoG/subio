@@ -129,7 +129,7 @@ def test_links_cli_errors_do_not_print_secrets(tmp_path, monkeypatch, capsys):
                             capture_output=True, text=True, timeout=10)
     assert result.returncode == 2
     assert CANARY not in result.stdout + result.stderr
-    assert "the following arguments are required: --base-url" in result.stderr
+    assert "No such option '--unknown'" in result.stderr
 
 
 def test_links_private_output_and_optional_local_qr(tmp_path, monkeypatch, capsys):
