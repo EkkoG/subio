@@ -20,6 +20,7 @@ from subio_v2.core.rule_model import (
     ParameterReference,
     RuleComment,
     RuleRenderResult,
+    RuleSetConfig,
 )
 from subio_v2.infrastructure.logging import logger
 from subio_v2.infrastructure.remote import (
@@ -32,7 +33,6 @@ from subio_v2.rules.codecs import (
     RuleSetInputCodecCatalog,
     RuleSetInputSelection,
 )
-from subio_v2.rules.config import RuleSetConfig
 from subio_v2.rules.output import get_rule_output_target
 from subio_v2.rules.parser import (
     MIHOMO_CLASSICAL_PARSER,
@@ -79,12 +79,18 @@ class RuleSetRenderer:
     ) -> str:
         binding = entry.policy_binding
         if isinstance(binding, DefaultParameter):
-            return str(arguments[ruleset.parameters[0]])
-        if isinstance(binding, ParameterReference):
-            return str(arguments[binding.name])
-        if isinstance(binding, LiteralPolicy):
+            value = arguments[ruleset.parameters[0]]
+        elif isinstance(binding, ParameterReference):
+            value = arguments[binding.name]
+        elif isinstance(binding, LiteralPolicy):
             return binding.value
-        raise TypeError(f"Unsupported policy binding: {type(binding).__name__}")
+        else:
+            raise TypeError(f"Unsupported policy binding: {type(binding).__name__}")
+        if not isinstance(value, str):
+            raise ValueError(
+                f"Ruleset {ruleset.name!r} policy argument must be a string"
+            )
+        return value
 
 
 RULESET_RENDERER = RuleSetRenderer()
@@ -299,7 +305,9 @@ def load_snippets(snippet_dir: str) -> RuleSetStore:
 
         try:
             validate_identifier(snippet_file, "name")
-            with open(snippet_path, "r", encoding="utf-8") as file:
+            if os.path.getsize(snippet_path) > 16 * 1024 * 1024:
+                raise ValueError("snippet exceeds maximum size limit")
+            with open(snippet_path, "r", encoding="utf-8-sig") as file:
                 text = file.read()
             lines = text.splitlines()
             if not lines:

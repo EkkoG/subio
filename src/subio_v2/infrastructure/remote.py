@@ -9,7 +9,6 @@ import json
 import math
 import os
 import sys
-import tempfile
 import time
 import zlib
 from collections.abc import Mapping
@@ -24,20 +23,63 @@ from requests.adapters import HTTPAdapter
 from urllib3.exceptions import MaxRetryError
 from urllib3.util.retry import Retry
 
+from subio_v2.infrastructure.files import atomic_write_bytes
 from subio_v2.infrastructure.logging import logger
-from subio_v2.infrastructure.files import set_private_permissions
 
 
 class RemoteLoadError(RuntimeError):
     """Sanitized remote resource failure."""
 
 
+class _BoundedRetry(Retry):
+    """Retry policy with a hard cap on Retry-After sleep duration."""
+
+    DEFAULT_MAX_RETRY_AFTER = 10.0
+
+    def __init__(self, *args: Any, max_retry_after: float = DEFAULT_MAX_RETRY_AFTER, **kwargs: Any):
+        super().__init__(*args, **kwargs)
+        self.max_retry_after = max_retry_after
+
+    def new(self, **kw: Any) -> "_BoundedRetry":
+        kw.setdefault("max_retry_after", self.max_retry_after)
+        return super().new(**kw)
+
+    def get_retry_after(self, response: Any) -> float | None:
+        retry_after = super().get_retry_after(response)
+        if retry_after is None:
+            return None
+        return min(retry_after, self.max_retry_after)
+
+
+class _BoundedRawReader:
+    """Cap raw wire bytes read from a response stream before decompression."""
+
+    def __init__(self, raw: Any, max_wire_bytes: int):
+        self._raw = raw
+        self._max_wire_bytes = max_wire_bytes
+        self._read_bytes = 0
+
+    def read(self, size: int = -1) -> bytes:
+        if self._read_bytes > self._max_wire_bytes:
+            raise RemoteLoadError("Remote compressed stream exceeds wire size limit")
+        remaining = self._max_wire_bytes - self._read_bytes + 1
+        request_size = remaining if size < 0 else min(size, remaining)
+        chunk = self._raw.read(request_size)
+        if chunk:
+            self._read_bytes += len(chunk)
+            if self._read_bytes > self._max_wire_bytes:
+                raise RemoteLoadError("Remote compressed stream exceeds wire size limit")
+        return chunk
+
+
 class _ZstdFrameInput:
     """Check frame completion while the library owns bounded decompression."""
 
-    def __init__(self, raw: Any, read_size: int):
+    def __init__(self, raw: Any, read_size: int, max_skippable_bytes: int = 64 * 1024):
         self.raw = raw
         self.read_size = read_size
+        self.max_skippable_bytes = max_skippable_bytes
+        self._skippable_bytes = 0
         self._chunks = self._frames()
         self._pending = b""
 
@@ -71,9 +113,13 @@ class _ZstdFrameInput:
             value = int.from_bytes(magic, "little")
             if 0x184D2A50 <= value <= 0x184D2A5F:
                 length = self._exact(4)
+                skip_size = int.from_bytes(length, "little")
+                self._skippable_bytes += skip_size
+                if self._skippable_bytes > self.max_skippable_bytes:
+                    raise RemoteLoadError("Remote zstd skippable frames exceed limit")
                 yield magic
                 yield length
-                yield from self._payload(int.from_bytes(length, "little"))
+                yield from self._payload(skip_size)
                 continue
             if magic != b"\x28\xb5\x2f\xfd":
                 raise RemoteLoadError("Invalid zstd remote response")
@@ -186,13 +232,14 @@ class RunRemoteLoader:
         self._cache: dict[tuple[str, tuple[tuple[str, str], ...]], RemoteFetchResult] = {}
         self.last_result: RemoteFetchResult | None = None
         self._session = requests.Session()
-        retry_strategy = Retry(
+        retry_strategy = _BoundedRetry(
             total=3,
             connect=3,
             read=3,
             status_forcelist=[429, 500, 502, 503, 504],
             backoff_factor=1,
             raise_on_status=False,
+            max_retry_after=min(float(timeout), _BoundedRetry.DEFAULT_MAX_RETRY_AFTER),
         )
         self._retry_strategy = retry_strategy
         # urllib3 status retries drain response bodies before retrying.
@@ -213,6 +260,10 @@ class RunRemoteLoader:
             response._content_consumed = True
 
     def _get_response(self, url: str, headers: dict[str, str]) -> requests.Response:
+        # Isolate cookies to a single request/redirect chain across independent fetches.
+        cookies = getattr(self._session, "cookies", None)
+        if cookies is not None:
+            cookies.clear()
         retries = self._retry_strategy
         while True:
             self._adapter.max_retries = retries.new(
@@ -221,8 +272,15 @@ class RunRemoteLoader:
             response = self._session.get(url, headers=headers, timeout=self.timeout, stream=True)
             consumed = getattr(response.raw, "retries", None)
             if isinstance(consumed, Retry):
-                retries = consumed.new(
-                    status=retries.status, status_forcelist=retries.status_forcelist,
+                retries = self._retry_strategy.new(
+                    total=consumed.total,
+                    connect=consumed.connect,
+                    read=consumed.read,
+                    redirect=consumed.redirect,
+                    other=consumed.other,
+                    history=consumed.history,
+                    status=retries.status,
+                    status_forcelist=retries.status_forcelist,
                     respect_retry_after_header=retries.respect_retry_after_header,
                 )
             if not retries.is_retry("GET", response.status_code, bool(_header(response.headers, "Retry-After"))):
@@ -365,24 +423,35 @@ class RunRemoteLoader:
         def budget() -> int:
             return min(64 * 1024, self.max_bytes - total + 1)
 
+        max_wire_bytes = max(self.max_bytes * 2, 1024 * 1024)
+        bounded_raw = _BoundedRawReader(raw, max_wire_bytes)
+
         if encoding == "zstd":
-            # Bound both the decoder window and each decoded read.
+            # Bound wire bytes, decoder window, skippable frames and each decoded read.
             with zstandard.ZstdDecompressor(max_window_size=8 * 1024 * 1024).stream_reader(
-                _ZstdFrameInput(raw, min(64 * 1024, self.max_bytes + 1)),
+                _ZstdFrameInput(
+                    bounded_raw,
+                    min(64 * 1024, self.max_bytes + 1),
+                    max_skippable_bytes=min(64 * 1024, max_wire_bytes),
+                ),
                 read_size=min(64 * 1024, self.max_bytes + 1), read_across_frames=True,
                 closefd=False,
             ) as reader:
                 while chunk := reader.read(budget()):
                     append(chunk)
         elif encoding in {"gzip", "deflate"}:
-            data = raw.read(budget())
+            data = bounded_raw.read(budget())
             window = 16 + zlib.MAX_WBITS if encoding == "gzip" else zlib.MAX_WBITS
             decoder = zlib.decompressobj(window)
             probe = bytearray() if encoding == "deflate" else None
+            empty_members = 0
             while data:
                 if decoder.eof:
                     if encoding != "gzip":
                         raise RemoteLoadError("Unexpected data after compressed response")
+                    empty_members += 1
+                    if empty_members > 1024:
+                        raise RemoteLoadError("Remote gzip stream exceeds member limit")
                     decoder = zlib.decompressobj(window)
                 if probe is not None:
                     if len(probe) + len(data) > 64 * 1024:
@@ -396,12 +465,13 @@ class RunRemoteLoader:
                     decoder = zlib.decompressobj(-zlib.MAX_WBITS)
                     decoded = decoder.decompress(bytes(probe), budget())
                     probe = None
-                append(decoded)
                 if decoded:
+                    empty_members = 0
                     probe = None
+                append(decoded)
                 data = decoder.unconsumed_tail or decoder.unused_data
                 if not data:
-                    data = raw.read(budget())
+                    data = bounded_raw.read(budget())
             if not decoder.eof:
                 raise RemoteLoadError("Incomplete compressed remote response")
         else:
@@ -417,6 +487,8 @@ class RunRemoteLoader:
         self, cache_key: tuple[str, tuple[tuple[str, str], ...]]
     ) -> tuple[RemoteFetchResult, float] | None:
         target = self.cache_dir / f"{self._cache_key(cache_key)}.json"
+        if target.is_symlink():
+            return None
         record_limit = 4 * ((self.max_bytes + 2) // 3) + 64 * 1024
         try:
             with target.open("rb") as source:
@@ -460,6 +532,8 @@ class RunRemoteLoader:
     def _write_disk(
         self, cache_key: tuple[str, tuple[tuple[str, str], ...]], result: RemoteFetchResult
     ) -> None:
+        if self.cache_dir.is_symlink():
+            raise OSError("Refusing to write cache through symlinked directory")
         self.cache_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         os.chmod(self.cache_dir, 0o700)
         target = self.cache_dir / f"{self._cache_key(cache_key)}.json"
@@ -472,16 +546,5 @@ class RunRemoteLoader:
             "content_length": len(result.content),
             "subscription_user_info": dict(result.metadata.subscription_user_info or {}),
         }
-        fd, temporary = tempfile.mkstemp(prefix=".subio-cache-", dir=self.cache_dir)
-        try:
-            with os.fdopen(fd, "wb") as output:
-                set_private_permissions(output.fileno(), temporary)
-                output.write(json.dumps(record, sort_keys=True).encode("utf-8"))
-                output.flush()
-                os.fsync(output.fileno())
-            os.replace(temporary, target)
-        finally:
-            try:
-                os.unlink(temporary)
-            except FileNotFoundError:
-                pass
+        payload = json.dumps(record, sort_keys=True).encode("utf-8")
+        atomic_write_bytes(target, payload, prefix=".subio-cache-", suffix="")

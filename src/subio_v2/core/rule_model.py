@@ -8,6 +8,16 @@ from subio_v2.core.results import ConversionIssue
 
 
 @dataclass(frozen=True)
+class RuleSetConfig:
+    name: str
+    url: str
+    dialect: str = "mihomo"
+    behavior: str = "classical"
+    format: str = "text"
+    user_agent: str | None = None
+
+
+@dataclass(frozen=True)
 class Predicate:
     rule_type: str
     matcher: str = ""

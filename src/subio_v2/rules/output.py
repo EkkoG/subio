@@ -17,6 +17,7 @@ from subio_v2.core.rule_model import (
     BoundRule, LogicalExpression, ParameterizedRuleSet, Predicate,
     RuleComment, RuleExpression, RuleRenderResult,
 )
+from subio_v2.rules._lowering import canonical_process_matcher as _canonical_process_matcher
 from subio_v2.rules.singbox import SINGBOX_ROUTE_RULE_SERIALIZER
 from subio_v2.rules.parser import (
     MIHOMO_PREDICATES,
@@ -58,10 +59,13 @@ class RuleOutputDialect:
         lines: list[str] = []
         for entry in ruleset.entries:
             if isinstance(entry, RuleComment):
-                if any(char in _LINE_SEPARATORS for char in entry.content):
+                if any(
+                    char in _LINE_SEPARATORS or (not char.isprintable() and char != "\t")
+                    for char in entry.content
+                ):
                     issues.append(_issue(
                         ruleset.name, entry, self.name, "ruleset.invalid-target-value",
-                        "Rule comments must contain a single physical line",
+                        "Rule comments must contain a single printable line",
                     ))
                     continue
                 lines.append(entry.content)
@@ -125,7 +129,7 @@ class RuleOutputDialect:
             )
 
         for option in options:
-            if not self.supports_option(option) and option:
+            if not self.supports_option(option):
                 return None, (
                     _issue(
                         source,
@@ -181,7 +185,7 @@ class RuleOutputDialect:
                     content, default_style='"', allow_unicode=True, width=2**31 - 1,
                 ).rstrip("\n")
             content = f"{self.line_prefix}{content}"
-        return content, ()
+        return content, tuple(issues) if isinstance(expression, LogicalExpression) else ()
 
 
 def _canonical_source_form(
@@ -218,19 +222,6 @@ def _canonical_source_form(
         elif rule_type == "PROCESS-NAME":
             rule_type, matcher = _canonical_process_matcher(matcher)
     return rule_type, matcher
-
-
-def _canonical_process_matcher(matcher: str) -> tuple[str, str]:
-    has_wildcard = "*" in matcher or "?" in matcher
-    if matcher.startswith("/"):
-        if matcher.endswith("/"):
-            return "PROCESS-PATH-WILDCARD", f"{matcher}*"
-        if has_wildcard:
-            return "PROCESS-PATH-WILDCARD", matcher
-        return "PROCESS-PATH", matcher
-    if has_wildcard:
-        return "PROCESS-NAME-WILDCARD", matcher
-    return "PROCESS-NAME", matcher
 
 
 def _lower_mihomo(
@@ -331,11 +322,18 @@ def _validate_dae_values(rule_type: str, matcher: str, policy: str | None) -> st
     safe_policy = policy is not None and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]*", policy)
     safe_matcher = re.fullmatch(r"[A-Za-z0-9_.-]+", matcher)
     if rule_type in {"IP-CIDR", "IP-CIDR6"}:
-        try:
-            ipaddress.ip_network(matcher, strict=False)
-            safe_matcher = re.fullmatch(r"[0-9A-Fa-f:./]+", matcher)
-        except ValueError:
+        if "/" not in matcher:
             safe_matcher = False
+        else:
+            _, prefix = matcher.rsplit("/", 1)
+            if not prefix.isascii() or not prefix.isdigit():
+                safe_matcher = False
+            else:
+                try:
+                    ipaddress.ip_network(matcher, strict=False)
+                    safe_matcher = re.fullmatch(r"[0-9A-Fa-f:./]+", matcher)
+                except ValueError:
+                    safe_matcher = False
     if not safe_policy or (rule_type != "MATCH" and not safe_matcher):
         return "Rule matcher or policy cannot be represented safely in dae"
     return None

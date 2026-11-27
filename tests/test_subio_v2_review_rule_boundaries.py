@@ -157,3 +157,107 @@ def test_singbox_literal_closing_bracket_in_character_class(pattern):
     result = parameterize(parsed).render_result("sing-box", "Proxy")
     assert not result.issues
     assert json.loads(result.content)[0]["domain_regex"] == pattern
+
+
+def test_singbox_source_enforces_logic_depth_and_handles_deep_json():
+    codec = DEFAULT_RULESET_CODEC_REGISTRY.get(
+        RuleSetInputSelection("sing-box", "classical", "source")
+    )
+    nested: dict = {"domain": "leaf.example"}
+    for _ in range(70):
+        nested = {"type": "logical", "mode": "or", "rules": [nested]}
+    with pytest.raises(ConfigError, match="nesting exceeds"):
+        codec.parse(
+            name="deep",
+            content=json.dumps({"version": 5, "rules": [nested]}).encode(),
+            context=DialectContext("sing-box", "source"),
+        )
+
+
+def test_singbox_renders_uppercase_mihomo_network_and_rejects_concatenated_repeat_explosion():
+    codec = DEFAULT_RULESET_CODEC_REGISTRY.get(
+        RuleSetInputSelection("mihomo", "classical", "text")
+    )
+    parsed = codec.parse(
+        name="net",
+        content=b"NETWORK,TCP\n",
+        context=DialectContext("mihomo", "text"),
+    )
+    rendered = parameterize(parsed).render_result("sing-box", "Proxy")
+    assert not rendered.issues
+    assert json.loads(rendered.content) == [
+        {"network": "tcp", "action": "route", "outbound": "Proxy"}
+    ]
+
+    sb_codec = DEFAULT_RULESET_CODEC_REGISTRY.get(
+        RuleSetInputSelection("sing-box", "classical", "source")
+    )
+    bad = sb_codec.parse(
+        name="re2",
+        content=json.dumps(
+            {"version": 5, "rules": [{"domain_regex": "(a{500}b{500}){2}"}]}
+        ).encode(),
+        context=DialectContext("sing-box", "source"),
+    )
+    assert bad.issues
+    assert not bad.ruleset.entries
+
+
+def test_yaml_ruleset_rejects_aliases_and_structured_comments():
+    codec = DEFAULT_RULESET_CODEC_REGISTRY.get(
+        RuleSetInputSelection("mihomo", "domain", "yaml")
+    )
+    with pytest.raises(ConfigError, match="not valid YAML"):
+        codec.parse(
+            name="alias",
+            content=b'payload:\n  - &d "example.com"\n  - *d\n',
+            context=DialectContext("mihomo", "yaml"),
+        )
+    with pytest.raises(ConfigError, match="comments are not allowed"):
+        codec.parse(
+            name="comment",
+            content=b'payload:\n  - "# injected"\n',
+            context=DialectContext("mihomo", "yaml"),
+        )
+
+
+@pytest.mark.parametrize("bad_domain", ["+.*.example.com", "..example.com"])
+def test_domain_ruleset_rejects_malformed_suffixes(bad_domain):
+    codec = DEFAULT_RULESET_CODEC_REGISTRY.get(
+        RuleSetInputSelection("mihomo", "domain", "text")
+    )
+    with pytest.raises(ConfigError, match="invalid domain suffix"):
+        codec.parse(
+            name="bad",
+            content=f"{bad_domain}\n".encode(),
+            context=DialectContext("mihomo", "text"),
+        )
+
+
+@pytest.mark.parametrize("bad_cidr", ["192.0.2.1", "192.0.2.0/255.255.255.0"])
+def test_ipcidr_ruleset_rejects_missing_or_dotted_prefix_length(bad_cidr):
+    codec = DEFAULT_RULESET_CODEC_REGISTRY.get(
+        RuleSetInputSelection("mihomo", "ipcidr", "text")
+    )
+    with pytest.raises(ConfigError, match="invalid IP CIDR"):
+        codec.parse(
+            name="bad",
+            content=f"{bad_cidr}\n".encode(),
+            context=DialectContext("mihomo", "text"),
+        )
+
+
+def test_ruleset_rejects_non_string_policy_and_singbox_empty_outbound():
+    rules = RuleSet(
+        ParameterizedRuleSet(
+            name="test",
+            parameters=("rule",),
+            entries=(BoundRule(Predicate("DOMAIN", "example.com"), DefaultParameter()),),
+            source_context=DialectContext("mihomo", "text"),
+        )
+    )
+    with pytest.raises(ValueError, match="must be a string"):
+        rules.render_result("mihomo", None)
+    rendered = rules.render_result("sing-box", "")
+    assert rendered.issues
+    assert rendered.issues[0].code == "ruleset.invalid-target-value"

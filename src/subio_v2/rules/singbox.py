@@ -20,6 +20,14 @@ from subio_v2.core.rule_model import (
     RuleRenderResult,
     RuleSetParseResult,
 )
+from subio_v2.rules._lowering import canonical_process_matcher as _canonical_process_matcher
+from subio_v2.rules.parser import MAX_LOGIC_DEPTH
+from subio_v2.rules.singbox_regex import (
+    UnsupportedRegexError,
+    validate_re2_subset as _validate_re2_subset_impl,
+)
+
+_LINE_SEPARATORS = frozenset("\r\n\v\f\x1c\x1d\x1e\x85\u2028\u2029")
 
 _DEFAULT_FIELDS = frozenset(
     {
@@ -67,9 +75,6 @@ _UNREPRESENTABLE_FIELDS = frozenset(
     }
 )
 _PORT_RANGE_RE = re.compile(r"^(\d*):(\d*)$")
-_COUNTED_REPETITION_RE = re.compile(r"\{([0-9]+)(?:,([0-9]*))?\}")
-_RE2_ALPHA_ESCAPES = frozenset("AdDsSwWafnrtvx")
-_RE2_ESCAPED_PUNCTUATION = frozenset(r"\\.*+?()[]{}|^$-")
 
 
 class _DuplicateJsonKey(ValueError):
@@ -106,8 +111,21 @@ class SingBoxRouteRuleSerializer:
                 encoded = _encode_source_rule(
                     entry.expression, ruleset.source_context
                 )
+                outbound = resolve_policy(entry)
+                if (
+                    not isinstance(outbound, str)
+                    or not outbound
+                    or any(
+                        char in _LINE_SEPARATORS or not char.isprintable()
+                        for char in outbound
+                    )
+                ):
+                    raise _UnsupportedTargetRule(
+                        "ruleset.invalid-target-value",
+                        "Outbound tag must be a non-empty printable single-line string",
+                    )
                 encoded["action"] = "route"
-                encoded["outbound"] = resolve_policy(entry)
+                encoded["outbound"] = outbound
                 rules.append(encoded)
             except _UnsupportedTargetRule as exc:
                 expression = entry.expression
@@ -200,7 +218,7 @@ def _load_source_document(content: bytes, name: str) -> dict[str, Any]:
         )
     except _DuplicateJsonKey as exc:
         raise ConfigError(f"Ruleset {name!r} contains a duplicate JSON key") from exc
-    except (json.JSONDecodeError, ValueError) as exc:
+    except (json.JSONDecodeError, ValueError, RecursionError) as exc:
         raise ConfigError(f"Ruleset {name!r} is not valid JSON") from exc
 
     if not isinstance(document, dict):
@@ -232,12 +250,14 @@ def _reject_json_constant(value: str) -> None:
     raise ValueError(f"invalid JSON constant {value}")
 
 
-def _parse_rule(rule: dict[str, Any], path: str) -> RuleExpression:
+def _parse_rule(
+    rule: dict[str, Any], path: str, logic_depth: int = 0
+) -> RuleExpression:
     rule_type = rule.get("type", "default")
     if not isinstance(rule_type, str):
         raise ConfigError(f"Sing-box Source {path}.type must be a string")
     if rule_type == "logical":
-        return _parse_logical_rule(rule, path)
+        return _parse_logical_rule(rule, path, logic_depth=logic_depth)
     if rule_type not in {"", "default"}:
         raise _UnsupportedRule(
             f"{path}.type",
@@ -246,7 +266,14 @@ def _parse_rule(rule: dict[str, Any], path: str) -> RuleExpression:
     return _parse_default_rule(rule, path)
 
 
-def _parse_logical_rule(rule: dict[str, Any], path: str) -> RuleExpression:
+def _parse_logical_rule(
+    rule: dict[str, Any], path: str, logic_depth: int = 0
+) -> RuleExpression:
+    logic_depth += 1
+    if logic_depth > MAX_LOGIC_DEPTH:
+        raise ConfigError(
+            f"Sing-box Source {path} logical nesting exceeds {MAX_LOGIC_DEPTH} levels"
+        )
     _reject_unknown_fields(rule, _LOGICAL_FIELDS, path)
     if "mode" not in rule or "rules" not in rule:
         raise ConfigError(
@@ -270,7 +297,7 @@ def _parse_logical_rule(rule: dict[str, Any], path: str) -> RuleExpression:
         child_path = f"{path}.rules[{index}]"
         if not isinstance(child, dict):
             raise ConfigError(f"Sing-box Source {child_path} must be a JSON object")
-        operands.append(_parse_rule(child, child_path))
+        operands.append(_parse_rule(child, child_path, logic_depth=logic_depth))
 
     if len(operands) == 1:
         expression = operands[0]
@@ -424,201 +451,10 @@ def _regex_predicates(
 
 
 def _validate_re2_subset(pattern: str, path: str) -> None:
-    # Keep only syntax with the same structural meaning in Python and Go RE2.
-    _reject_ambiguous_re2_syntax(pattern, path)
     try:
-        re.compile(pattern)
-    except (re.error, RecursionError, MemoryError, OverflowError) as exc:
-        raise _UnsupportedRule(
-            path,
-            f"Sing-box Source {path} contains an invalid regular expression",
-        ) from exc
-
-    class_end = 0
-    index = 0
-    while index < len(pattern):
-        character = pattern[index]
-        if character == "\\":
-            if index + 1 >= len(pattern):
-                raise _UnsupportedRule(
-                    path,
-                    f"Sing-box Source {path} contains an invalid regular expression",
-                )
-            escaped = pattern[index + 1]
-            if escaped.isdigit() or escaped == "Z":
-                _raise_unsupported_regex(path)
-            if escaped.isalpha() and escaped not in _RE2_ALPHA_ESCAPES:
-                _raise_unsupported_regex(path)
-            if not escaped.isalnum() and escaped not in _RE2_ESCAPED_PUNCTUATION:
-                _raise_unsupported_regex(path)
-            index += 2
-            continue
-        if index < class_end:
-            index += 1
-            continue
-        if character == "[":
-            class_end = _character_class_end(pattern, index)
-            index += 1
-            continue
-        if pattern.startswith("(?", index):
-            _raise_unsupported_regex(path)
-        if character in "*+?" and pattern[index + 1 : index + 2] == "+":
-            _raise_unsupported_regex(path)
-        if character == "{":
-            repetition = _COUNTED_REPETITION_RE.match(pattern, index)
-            if repetition is None:
-                _raise_unsupported_regex(path)
-            bounds = [
-                int(bound) for bound in repetition.groups() if bound not in {None, ""}
-            ]
-            if any(bound > 1000 for bound in bounds):
-                _raise_unsupported_regex(path)
-            if pattern[repetition.end() : repetition.end() + 1] == "+":
-                _raise_unsupported_regex(path)
-            index = repetition.end()
-            continue
-        if character == "}":
-            _raise_unsupported_regex(path)
-        index += 1
-
-    _validate_repeat_expansion(pattern, path)
-
-
-def _reject_ambiguous_re2_syntax(pattern: str, path: str) -> None:
-    index = 0
-    while index < len(pattern):
-        character = pattern[index]
-        if character == "\\":
-            index += 2
-            continue
-        if character == "[":
-            class_end = _character_class_end(pattern, index)
-            if "[:" in pattern[index + 1 : class_end]:
-                _raise_unsupported_regex(path)
-            index = class_end
-            continue
-        if character == "{":
-            closing = pattern.find("}", index + 1)
-            if closing != -1 and any(
-                digit.isdecimal() and not digit.isascii()
-                for digit in pattern[index + 1 : closing]
-            ):
-                _raise_unsupported_regex(path)
-            repetition = _COUNTED_REPETITION_RE.match(pattern, index)
-            if repetition is not None and any(
-                _has_leading_zero(bound)
-                for bound in repetition.groups()
-                if bound not in {None, ""}
-            ):
-                _raise_unsupported_regex(path)
-            if repetition is not None:
-                index = repetition.end()
-                continue
-        index += 1
-
-
-def _has_leading_zero(value: str) -> bool:
-    return len(value) > 1 and value.startswith("0")
-
-
-def _validate_repeat_expansion(pattern: str, path: str) -> None:
-    group_products = [1]
-    pending_product: int | None = None
-    can_repeat = False
-    index = 0
-
-    while index < len(pattern):
-        character = pattern[index]
-        if character == "\\":
-            if pending_product is not None:
-                group_products[-1] = max(group_products[-1], pending_product)
-            pending_product = 1
-            can_repeat = True
-            index += 2
-            continue
-        if character == "[":
-            if pending_product is not None:
-                group_products[-1] = max(group_products[-1], pending_product)
-            pending_product = 1
-            can_repeat = True
-            index = _character_class_end(pattern, index)
-            continue
-        if character == "(":
-            if pending_product is not None:
-                group_products[-1] = max(group_products[-1], pending_product)
-            pending_product = None
-            can_repeat = False
-            group_products.append(1)
-            index += 1
-            continue
-        if character == ")":
-            if pending_product is not None:
-                group_products[-1] = max(group_products[-1], pending_product)
-            pending_product = group_products.pop()
-            can_repeat = True
-            index += 1
-            continue
-        if character == "|":
-            if pending_product is not None:
-                group_products[-1] = max(group_products[-1], pending_product)
-            pending_product = None
-            can_repeat = False
-            index += 1
-            continue
-        if character in "*+?":
-            if pending_product is None or not can_repeat:
-                _raise_unsupported_regex(path)
-            can_repeat = False
-            index += 1
-            if pattern[index : index + 1] == "?":
-                index += 1
-            continue
-        if character == "{":
-            repetition = _COUNTED_REPETITION_RE.match(pattern, index)
-            if repetition is None or pending_product is None or not can_repeat:
-                _raise_unsupported_regex(path)
-            minimum_text, maximum_text = repetition.groups()
-            multiplier = (
-                int(minimum_text) if maximum_text in {None, ""} else int(maximum_text)
-            )
-            if pending_product * multiplier > 1000:
-                _raise_unsupported_regex(path)
-            pending_product *= multiplier
-            can_repeat = False
-            index = repetition.end()
-            if pattern[index : index + 1] == "?":
-                index += 1
-            continue
-
-        if pending_product is not None:
-            group_products[-1] = max(group_products[-1], pending_product)
-        pending_product = 1
-        can_repeat = True
-        index += 1
-
-
-def _character_class_end(pattern: str, start: int) -> int:
-    index = start + 1
-    if pattern[index : index + 1] == "^":
-        index += 1
-    if pattern[index : index + 1] == "]":
-        index += 1
-    while index < len(pattern):
-        if pattern[index] == "\\":
-            index += 2
-            continue
-        if pattern[index] == "]":
-            return index + 1
-        index += 1
-    return index
-
-
-def _raise_unsupported_regex(path: str) -> None:
-    raise _UnsupportedRule(
-        path,
-        f"Sing-box Source {path} uses regular-expression syntax outside the "
-        "supported Go RE2-compatible subset",
-    )
+        _validate_re2_subset_impl(pattern, path)
+    except UnsupportedRegexError as exc:
+        raise _UnsupportedRule(exc.field, exc.message) from exc
 
 
 def _ip_predicates(
@@ -725,7 +561,9 @@ def _apply_invert(expression: RuleExpression, invert: bool) -> RuleExpression:
     return LogicalExpression("NOT", (expression,))
 
 
-def _with_source_line(expression: RuleExpression, source_line: int) -> RuleExpression:
+def _with_source_line(
+    expression: RuleExpression, source_line: int, depth: int = 0
+) -> RuleExpression:
     if isinstance(expression, Predicate):
         return Predicate(
             expression.rule_type,
@@ -733,10 +571,15 @@ def _with_source_line(expression: RuleExpression, source_line: int) -> RuleExpre
             expression.options,
             source_line,
         )
+    if depth > MAX_LOGIC_DEPTH * 2:
+        raise ConfigError(
+            f"Sing-box Source rule nesting exceeds {MAX_LOGIC_DEPTH} levels"
+        )
     return LogicalExpression(
         expression.operator,
         tuple(
-            _with_source_line(operand, source_line) for operand in expression.operands
+            _with_source_line(operand, source_line, depth + 1)
+            for operand in expression.operands
         ),
         expression.options,
         source_line,
@@ -744,10 +587,19 @@ def _with_source_line(expression: RuleExpression, source_line: int) -> RuleExpre
 
 
 def _encode_source_rule(
-    expression: RuleExpression, source_context: DialectContext
+    expression: RuleExpression,
+    source_context: DialectContext,
+    *,
+    logic_depth: int = 0,
 ) -> dict[str, Any]:
     if isinstance(expression, Predicate):
         return _encode_source_predicate(expression, source_context)
+    logic_depth += 1
+    if logic_depth > MAX_LOGIC_DEPTH:
+        raise _UnsupportedTargetRule(
+            "ruleset.unsupported-target-rule",
+            f"Logical nesting exceeds {MAX_LOGIC_DEPTH} levels for sing-box",
+        )
     if expression.options:
         option = expression.options[0]
         raise _UnsupportedTargetRule(
@@ -762,7 +614,9 @@ def _encode_source_rule(
                 "ruleset.unsupported-target-rule",
                 "Logical NOT requires exactly one operand for sing-box",
             )
-        encoded = _encode_source_rule(expression.operands[0], source_context)
+        encoded = _encode_source_rule(
+            expression.operands[0], source_context, logic_depth=logic_depth
+        )
         if encoded.get("invert") is True:
             encoded.pop("invert")
         else:
@@ -784,7 +638,8 @@ def _encode_source_rule(
         return {"domain_suffix": f".{leading_dot}"}
 
     rules = [
-        _encode_source_rule(operand, source_context) for operand in expression.operands
+        _encode_source_rule(operand, source_context, logic_depth=logic_depth)
+        for operand in expression.operands
     ]
     if len(rules) == 1:
         return rules[0]
@@ -865,11 +720,13 @@ def _encode_source_predicate(
                 "ruleset.unsupported-target-rule",
                 f"Rule type {predicate.rule_type} has an invalid IP CIDR",
             ) from exc
-    elif rule_type == "NETWORK" and matcher not in {"tcp", "udp"}:
-        raise _UnsupportedTargetRule(
-            "ruleset.unsupported-target-rule",
-            f"Network {matcher!r} cannot be rendered for sing-box",
-        )
+    elif rule_type == "NETWORK":
+        matcher = matcher.lower()
+        if matcher not in {"tcp", "udp"}:
+            raise _UnsupportedTargetRule(
+                "ruleset.unsupported-target-rule",
+                f"Network {predicate.matcher!r} cannot be rendered for sing-box",
+            )
     elif rule_type in {"DOMAIN-REGEX", "PROCESS-PATH-REGEX"}:
         try:
             _validate_re2_subset(matcher, predicate.rule_type)
@@ -878,19 +735,6 @@ def _encode_source_predicate(
                 "ruleset.unsupported-target-rule", exc.message
             ) from exc
     return {field: matcher}
-
-
-def _canonical_process_matcher(matcher: str) -> tuple[str, str]:
-    has_wildcard = "*" in matcher or "?" in matcher
-    if matcher.startswith("/"):
-        if matcher.endswith("/"):
-            return "PROCESS-PATH-WILDCARD", f"{matcher}*"
-        if has_wildcard:
-            return "PROCESS-PATH-WILDCARD", matcher
-        return "PROCESS-PATH", matcher
-    if has_wildcard:
-        return "PROCESS-NAME-WILDCARD", matcher
-    return "PROCESS-NAME", matcher
 
 
 def _encode_source_port(matcher: str, *, source: bool) -> dict[str, Any]:

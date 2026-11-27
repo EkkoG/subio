@@ -32,7 +32,16 @@ SUPPORTED_RULESET_DIALECTS = frozenset({"mihomo", "sing-box", "stash", "surge"})
 
 
 class _UniqueKeySafeLoader(yaml.SafeLoader):
-    pass
+    def compose_node(self, parent, index):
+        if self.check_event(yaml.AliasEvent):
+            event = self.get_event()
+            raise yaml.composer.ComposerError(
+                None,
+                None,
+                "YAML aliases are not allowed in ruleset payloads",
+                event.start_mark,
+            )
+        return super().compose_node(parent, index)
 
 
 def _construct_unique_mapping(loader, node, deep=False):
@@ -186,6 +195,7 @@ class ScalarRuleSetCodec:
             values=values,
             context=context,
             behavior=self.behavior,
+            allow_comments=self.format_name == "text",
         )
 
 
@@ -206,6 +216,7 @@ class MrsRuleSetCodec:
             values=values,
             context=context,
             behavior=self.behavior,
+            allow_comments=False,
         )
 
 
@@ -215,13 +226,23 @@ def _parse_scalar_values(
     values: list[tuple[int, str]],
     context: DialectContext,
     behavior: str,
+    allow_comments: bool = True,
 ) -> RuleSetParseResult:
     entries: list[RuleSetEntry] = []
     for line_number, raw_value in values:
         value = raw_value.strip()
         if not value:
+            if not allow_comments:
+                raise ConfigError(
+                    f"Invalid ruleset {name!r} at line {line_number}: empty rule entry"
+                )
             continue
         if value.startswith("#") or value.startswith("//"):
+            if not allow_comments:
+                raise ConfigError(
+                    f"Invalid ruleset {name!r} at line {line_number}: "
+                    "comments are not allowed in structured ruleset entries"
+                )
             prefix_length = 2 if value.startswith("//") else 1
             comment = f"# {value[prefix_length:].strip()}".rstrip()
             entries.append(RuleComment(comment, line_number))
@@ -277,14 +298,25 @@ def _load_yaml_payload(content: bytes, name: str) -> list[str]:
 def _parse_domain(
     value: str, dialect: str, source: str, line_number: int
 ) -> RuleExpression:
-    if "," in value or any(char.isspace() for char in value):
+    if (
+        "," in value
+        or any(char.isspace() or not char.isprintable() for char in value)
+    ):
         raise ConfigError(
             f"Invalid ruleset {source!r} at line {line_number}: invalid domain entry"
         )
     if value.startswith("+."):
         rule_type, matcher = "DOMAIN-SUFFIX", value[2:]
+        if not matcher or matcher.startswith(".") or "*" in matcher:
+            raise ConfigError(
+                f"Invalid ruleset {source!r} at line {line_number}: invalid domain suffix"
+            )
     elif value.startswith("."):
         matcher = value[1:]
+        if not matcher or matcher.startswith(".") or "*" in matcher:
+            raise ConfigError(
+                f"Invalid ruleset {source!r} at line {line_number}: invalid domain suffix"
+            )
         if dialect in {"mihomo", "stash"}:
             return LogicalExpression(
                 operator="AND",
@@ -322,6 +354,15 @@ def _domain_label_pattern_to_regex(value: str) -> str:
 
 
 def _parse_ipcidr(value: str, source: str, line_number: int) -> Predicate:
+    if "/" not in value:
+        raise ConfigError(
+            f"Invalid ruleset {source!r} at line {line_number}: invalid IP CIDR"
+        )
+    _, prefix = value.rsplit("/", 1)
+    if not prefix.isascii() or not prefix.isdigit():
+        raise ConfigError(
+            f"Invalid ruleset {source!r} at line {line_number}: invalid IP CIDR"
+        )
     try:
         network = ipaddress.ip_network(value, strict=False)
     except ValueError as exc:

@@ -201,3 +201,47 @@ def test_stale_ruleset_metadata_is_visible_in_report():
         "remote.stale-cache"
     ]
     assert "ruleset rules: remote=stale" in render_report(report, "text")
+
+
+def test_remote_loader_caps_retry_after_and_blocks_gzip_member_flood():
+    import io
+    import zlib
+    from subio_v2.infrastructure.remote import _BoundedRetry
+
+    retry = _BoundedRetry(total=3, max_retry_after=5.0)
+
+    class FakeResp:
+        headers = {"Retry-After": "86400"}
+
+    assert retry.get_retry_after(FakeResp()) == 5.0
+
+    # 1100 empty gzip members produce 0 bytes but must be rejected.
+    compressor = zlib.compressobj(wbits=16 + zlib.MAX_WBITS)
+    empty_member = compressor.compress(b"") + compressor.flush()
+    flood = empty_member * 1100
+
+    class FakeResponse:
+        headers = {"Content-Encoding": "gzip"}
+        raw = io.BytesIO(flood)
+
+    loader = RunRemoteLoader(max_bytes=1024)
+    try:
+        with pytest.raises(RemoteLoadError, match="member limit|wire size limit"):
+            loader._read_response_content(FakeResponse())
+    finally:
+        loader.close()
+
+
+def test_remote_loader_disk_cache_ignores_symlinked_cache_file(tmp_path):
+    secret = tmp_path / "secret.json"
+    secret.write_text("{}", encoding="utf-8")
+    cache_dir = tmp_path / "cache"
+    cache_dir.mkdir()
+    loader = RunRemoteLoader(cache_enabled=True, cache_dir=cache_dir)
+    try:
+        key = ("https://example.test/sub", ())
+        target = cache_dir / f"{loader._cache_key(key)}.json"
+        target.symlink_to(secret)
+        assert loader._read_disk(key) is None
+    finally:
+        loader.close()

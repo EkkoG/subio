@@ -12,7 +12,7 @@ import toml
 import yaml
 
 from subio_v2.core.errors import ConfigError, ConfigParseError
-from subio_v2.rules.config import RuleSetConfig
+from subio_v2.core.rule_model import RuleSetConfig
 from subio_v2.workflow.parameters import ParameterSpec, parse_parameter_specs
 from subio_v2.workflow.selectors import SelectorSpec
 
@@ -259,8 +259,8 @@ class RunConfig:
             allow_conversion_errors=bool(
                 copied.get("allow_conversion_errors", False)
             ),
-            age_secret_key=str(copied.get("age_secret_key", "")),
-            age_public_key=str(copied.get("age_public_key", "")),
+            age_secret_key=copied.get("age_secret_key") or "",
+            age_public_key=copied.get("age_public_key") or "",
             log_level=copied.get("log_level"),
             extra=_freeze_mapping(
                 {key: value for key, value in copied.items() if key not in known}

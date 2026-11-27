@@ -11,8 +11,10 @@ MRS_MAGIC = b"MRS\x01"
 MRS_BEHAVIOR = {"domain": 0, "ipcidr": 1}
 MAX_MRS_INPUT_SIZE = 16 * 1024 * 1024
 MAX_MRS_OUTPUT_SIZE = 64 * 1024 * 1024
+MAX_MRS_WINDOW_SIZE = 8 * 1024 * 1024
 MAX_MRS_ITEMS = 1_000_000
 MAX_MRS_DOMAIN_LENGTH = 255
+MAX_MRS_TOTAL_DOMAIN_BYTES = 32 * 1024 * 1024
 
 
 class _Reader:
@@ -58,11 +60,26 @@ def decode_mrs(content: bytes, behavior: str) -> list[str]:
             and frame_size > MAX_MRS_OUTPUT_SIZE
         ):
             raise ConfigError("MRS decompressed output exceeds the size limit")
-        payload = zstandard.ZstdDecompressor().decompress(
-            content,
-            max_output_size=MAX_MRS_OUTPUT_SIZE,
-            allow_extra_data=False,
-        )
+        chunks: list[bytes] = []
+        total = 0
+        decompressor = zstandard.ZstdDecompressor(
+            max_window_size=MAX_MRS_WINDOW_SIZE
+        ).decompressobj(write_size=64 * 1024)
+        offset = 0
+        while offset < len(content):
+            if decompressor.eof:
+                raise ConfigError("Invalid MRS zstd stream: unexpected trailing data")
+            piece = content[offset : offset + 64 * 1024]
+            offset += len(piece)
+            chunk = decompressor.decompress(piece)
+            total += len(chunk)
+            if total > MAX_MRS_OUTPUT_SIZE:
+                raise ConfigError("MRS decompressed output exceeds the size limit")
+            if chunk:
+                chunks.append(chunk)
+        if not decompressor.eof or decompressor.unused_data:
+            raise ConfigError("Invalid MRS zstd stream: incomplete or trailing data")
+        payload = b"".join(chunks)
     except zstandard.ZstdError as exc:
         raise ConfigError(f"Invalid MRS zstd stream: {exc}") from exc
     if len(payload) > MAX_MRS_OUTPUT_SIZE:
@@ -84,7 +101,7 @@ def decode_mrs(content: bytes, behavior: str) -> list[str]:
     reader.read(extra_length)
 
     if behavior == "domain":
-        rules = _decode_domain_set(reader)
+        rules = _decode_domain_set(reader, count)
         if len(rules) != count:
             raise ConfigError("MRS domain rule count does not match its payload")
     else:
@@ -97,7 +114,7 @@ def decode_mrs(content: bytes, behavior: str) -> list[str]:
     return rules
 
 
-def _decode_domain_set(reader: _Reader) -> list[str]:
+def _decode_domain_set(reader: _Reader, count: int) -> list[str]:
     if reader.byte() != 1:
         raise ConfigError("Unsupported MRS domain-set version")
 
@@ -122,17 +139,24 @@ def _decode_domain_set(reader: _Reader) -> list[str]:
         raise ConfigError("Invalid MRS domain trie bitmap structure")
 
     keys: list[str] = []
+    total_domain_bytes = 0
+    max_keys = min(count * 2, MAX_MRS_ITEMS)
     current = bytearray()
 
     def traverse(node_id: int, bitmap_index: int) -> None:
+        nonlocal total_domain_bytes
         if len(current) > MAX_MRS_DOMAIN_LENGTH:
             raise ConfigError("MRS domain exceeds the length limit")
         if leaves.bit(node_id):
             try:
-                keys.append(bytes(current).decode("utf-8")[::-1])
+                domain = bytes(current).decode("utf-8")[::-1]
             except UnicodeDecodeError as exc:
                 raise ConfigError("Invalid UTF-8 domain in MRS payload") from exc
-            if len(keys) > MAX_MRS_ITEMS:
+            total_domain_bytes += len(current)
+            if total_domain_bytes > MAX_MRS_TOTAL_DOMAIN_BYTES:
+                raise ConfigError("MRS domain payload exceeds total size limit")
+            keys.append(domain)
+            if len(keys) > max_keys:
                 raise ConfigError("MRS domain rule count exceeds the limit")
 
         while True:
@@ -161,7 +185,7 @@ def _decode_ipcidr_set(reader: _Reader, count: int) -> list[str]:
         raise ConfigError("Unsupported MRS ipcidr-set version")
 
     length = reader.int64()
-    if length < 1 or length > MAX_MRS_ITEMS:
+    if length < 1 or length > MAX_MRS_ITEMS or length > reader.remaining // 32:
         raise ConfigError("Invalid MRS IP range count")
 
     prefixes: list[str] = []
