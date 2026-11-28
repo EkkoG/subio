@@ -100,8 +100,8 @@ def _run_init(args) -> int:
     except (OSError, ValueError) as exc:
         logger.error(f"Project initialization failed: {exc}")
         return 1
-    logger.success(f"Project created: {config_path}")
-    logger.info("Replace the example servers and passwords before client use")
+    logger.success(f"Created starter project: {config_path}")
+    logger.info("Update the example servers and credentials before using with a client.")
     return 0
 
 
@@ -472,21 +472,22 @@ def _run_report_command(config, report_format, output, compare_dist=False):
     "subio",
     context_settings={"help_option_names": ["-h", "--help"]},
     invoke_without_command=True,
-    help="SubIO v2 - Subscription converter.",
+    help="Convert and manage proxy subscriptions.",
 )
 @click.pass_context
 def cli(ctx):
-    """SubIO v2 - Subscription converter."""
+    """Convert and manage proxy subscriptions."""
     if ctx.invoked_subcommand is None:
         click.echo(ctx.get_help())
 
 
-@cli.command("init", help="Create an editable starter project",
-             epilog="DIRECTORY: New or empty directory")
+@cli.command("init", help="Create a starter project.",
+             epilog="DIRECTORY: Target directory (must be new or empty)")
 @click.argument("directory", default=".", required=False)
-@click.option("--preset", type=click.Choice(STARTER_PRESETS), default="basic")
+@click.option("--preset", type=click.Choice(STARTER_PRESETS), default="basic", show_default=True,
+              help="Starter project layout")
 @click.option("--target", "targets", type=click.Choice(STARTER_TARGETS), multiple=True,
-              help="Output target; repeat for multiple targets (default: mihomo)")
+              help="Output target (repeatable; default: mihomo)")
 def init_command(directory, preset, targets):
     return _run_init(_command_args(directory=directory, preset=preset, target=list(targets)))
 
@@ -494,16 +495,18 @@ def init_command(directory, preset, targets):
 _CONFIG_HELP = "CONFIG: Path to config file"
 
 
-@cli.command("links", cls=_RedactingCommand, help="Build subscription and client import URLs",
+@cli.command("links", cls=_RedactingCommand, help="Print subscription and client import URLs.",
              epilog=_CONFIG_HELP)
 @click.argument("config", required=False)
-@click.option("--base-url", required=True, metavar="URL", help="Public service URL, including any proxy prefix")
-@click.option("--artifact", metavar="NAME", help="Select one concrete output filename")
+@click.option("--base-url", required=True, metavar="URL", help="Public server URL, including any path prefix")
+@click.option("--artifact", metavar="NAME", help="Filter to a single output filename")
 @click.option("--param", "param", multiple=True,
-              metavar="NAME=VALUE", callback=_validate_param_values)
-@click.option("--format", "report_format", type=click.Choice(("text", "json")), default="text", show_default=True)
-@click.option("--output", help="Write links to a private file instead of stdout")
-@click.option("--qr", metavar="SVG_FILE", help="Write a local QR code for one output; requires subio[qr]")
+              metavar="NAME=VALUE", callback=_validate_param_values,
+              help="Bind a template parameter (repeatable, literal value)")
+@click.option("--format", "report_format", type=click.Choice(("text", "json")), default="text", show_default=True,
+              help="Output format")
+@click.option("--output", help="Write links to a file instead of stdout")
+@click.option("--qr", metavar="SVG_FILE", help="Write a QR code SVG for a single output (requires subio[qr])")
 def links_command(config, base_url, artifact, param, report_format, output, qr):
     return _run_links(_command_args(
         config=config, base_url=base_url, artifact=artifact, param=param,
@@ -512,16 +515,16 @@ def links_command(config, base_url, artifact, param, report_format, output, qr):
 
 
 @cli.command("convert", cls=_RedactingCommand, short_help="Convert subscriptions",
-             help="Convert proxy subscriptions using the given config file.", epilog=_CONFIG_HELP)
+             help="Build subscription artifacts from a config file.", epilog=_CONFIG_HELP)
 @click.argument("config", required=False)
-@click.option("--dry-run", is_flag=True, help="Generate and validate locally without contacting upload targets")
-@click.option("--clean-gist", is_flag=True, help="Clean all existing files in gist before uploading")
-@click.option("--write-manifest", is_flag=True, help="Write the generated artifact manifest under dist")
-@click.option("--clean-dist", is_flag=True, help="Remove only stale artifacts recorded by the previous manifest")
+@click.option("--dry-run", is_flag=True, help="Build and validate locally without uploading")
+@click.option("--clean-gist", is_flag=True, help="Remove existing files from the Gist before pushing")
+@click.option("--write-manifest", is_flag=True, help="Write a manifest file to dist/")
+@click.option("--clean-dist", is_flag=True, help="Remove stale files tracked by the previous manifest")
 @click.option("--param", "param", multiple=True,
               metavar="NAME=VALUE", callback=_validate_param_values,
-              help="Bind an artifact parameter; repeat for multiple literal values")
-@click.option("-v", "--verbose", is_flag=True, help="Show detailed per-node diagnostics and upload queue")
+              help="Bind a template parameter (repeatable, literal value)")
+@click.option("-v", "--verbose", is_flag=True, help="Show per-node diagnostics and upload details")
 def convert_command(config, dry_run, clean_gist, write_manifest, clean_dist, param, verbose):
     return _run_convert(_command_args(
         config=config, dry_run=dry_run, clean_gist=clean_gist,
@@ -530,18 +533,18 @@ def convert_command(config, dry_run, clean_gist, write_manifest, clean_dist, par
     ))
 
 
-@cli.command("serve", help="Serve authenticated GET renders", epilog=_CONFIG_HELP)
+@cli.command("serve", help="Start the HTTP rendering server.", epilog=_CONFIG_HELP)
 @click.argument("config", required=False)
-@click.option("--host", default="127.0.0.1", metavar="HOST",
-              help="Bind address (default: 127.0.0.1; use 0.0.0.0 for all IPv4 interfaces)")
+@click.option("--host", default="127.0.0.1", metavar="HOST", show_default=True,
+              help="Address to bind (use 0.0.0.0 for all IPv4 interfaces)")
 @click.option("--port", type=_PortType(), default=8000, metavar="PORT", show_default=True,
-              help="Listening port (default: 8000)")
+              help="Port to listen on")
 @click.option("--log-level", type=click.Choice(tuple(LOG_LEVELS), case_sensitive=False), default="info",
-              show_default=True, help="Service log threshold (default: info; debug adds resource details)")
+              show_default=True, help="Minimum log level (use debug for resource details)")
 @click.option("--refresh-interval", type=_PositiveSecondsType(), default=300, metavar="SECONDS", show_default=True,
-              help="Wait between resource refreshes (default: 300)")
+              help="Seconds between resource refreshes")
 @click.option("--max-snapshot-age", type=_PositiveSecondsType(), default=900, metavar="SECONDS", show_default=True,
-              help="Maximum resource age, at least refresh interval (default: 900)")
+              help="Maximum snapshot age in seconds (must be >= refresh interval)")
 def serve_command(config, host, port, log_level, refresh_interval, max_snapshot_age):
     if max_snapshot_age < refresh_interval:
         raise click.UsageError("Maximum snapshot age must be at least the refresh interval")
@@ -560,17 +563,18 @@ def serve_command(config, host, port, log_level, refresh_interval, max_snapshot_
     )
 
 
-@cli.command("check", short_help="Validate and render without writing artifacts or uploading",
-             help="Run the complete workflow prepare stage without side effects.", epilog=_CONFIG_HELP)
+@cli.command("check", short_help="Validate config and templates",
+             help="Validate config, providers, and templates without writing files or uploading.", epilog=_CONFIG_HELP)
 @click.argument("config", required=False)
-@click.option("--format", "report_format", type=click.Choice(("text", "json")), default="text", show_default=True)
+@click.option("--format", "report_format", type=click.Choice(("text", "json")), default="text", show_default=True,
+              help="Output format")
 @click.option("--output", help="Write the report to a file")
-@click.option("--compare-dist", is_flag=True, help="Compare generated artifact hashes with the dist directory")
+@click.option("--compare-dist", is_flag=True, help="Compare generated output hashes against dist/")
 def check_command(config, report_format, output, compare_dist):
     return _run_report_command(config, report_format, output, compare_dist)
 
 
-@cli.group("inspect", invoke_without_command=True, help="Inspect providers or generated artifacts")
+@cli.group("inspect", invoke_without_command=True, help="Inspect loaded providers or generated artifacts.")
 @click.pass_context
 def inspect_group(ctx):
     if ctx.invoked_subcommand is None:
@@ -579,29 +583,29 @@ def inspect_group(ctx):
 
 def _add_report_options(command):
     command = click.option("--output", help="Write the report to a file")(command)
-    command = click.option("--format", "report_format", type=click.Choice(("text", "json")), default="text", show_default=True)(command)
+    command = click.option("--format", "report_format", type=click.Choice(("text", "json")), default="text", show_default=True, help="Output format")(command)
     command = click.argument("config", required=False)(command)
     return command
 
 
-@inspect_group.command("providers", epilog=_CONFIG_HELP)
+@inspect_group.command("providers", help="Inspect loaded providers.", epilog=_CONFIG_HELP)
 @_add_report_options
 def inspect_providers_command(config, report_format, output):
     return _run_inspect(_command_args(config=config, report_format=report_format, output=output,
                                       inspect_command="providers"))
 
 
-@inspect_group.command("artifacts", epilog=_CONFIG_HELP)
+@inspect_group.command("artifacts", help="Inspect generated artifacts.", epilog=_CONFIG_HELP)
 @_add_report_options
 def inspect_artifacts_command(config, report_format, output):
     return _run_inspect(_command_args(config=config, report_format=report_format, output=output,
                                       inspect_command="artifacts"))
 
 
-@cli.group("age", invoke_without_command=True, short_help="Age encryption utilities")
+@cli.group("age", invoke_without_command=True, short_help="Age encryption helpers")
 @click.pass_context
 def age_group(ctx):
-    """Age encryption utilities for managing keys and files."""
+    """Age encryption helpers for keys and files."""
     if ctx.invoked_subcommand is None:
         click.echo(ctx.get_help())
 
@@ -611,20 +615,20 @@ def age_keygen_command():
     return _cmd_age_keygen()
 
 
-@age_group.command("convert", cls=_RedactingCommand, help="Convert secret key to public key",
-                   epilog="SECRET_KEY: Legacy age secret key in argv")
+@age_group.command("convert", cls=_RedactingCommand, help="Derive the public key from a secret key",
+                   epilog="SECRET_KEY: Legacy age secret key argument")
 @click.argument("secret_key", required=False)
-@click.option("--identity-file", type=click.Path(path_type=str), help="File with one X25519 identity")
+@click.option("--identity-file", type=click.Path(path_type=str), help="File containing one X25519 identity")
 def age_convert_command(secret_key, identity_file):
     if (identity_file is None) == (secret_key is None):
         raise click.UsageError("Select one identity input")
     return _cmd_age_convert(_command_args(secret_key=secret_key, identity_file=identity_file))
 
 
-@age_group.command("encrypt", help="Encrypt a file with age public key",
+@age_group.command("encrypt", help="Encrypt a file with an age public key",
                    epilog="\b\nPUBLIC_KEY: Age public key (age1...)\n"
-                          "SOURCE: Source file path (or '-' for stdin)\n"
-                          "TARGET: Target file path (or '-' for stdout, default: '-')")
+                          "SOURCE: Input file path (or '-' for stdin)\n"
+                          "TARGET: Output file path (or '-' for stdout; default: '-')")
 @click.argument("public_key")
 @click.argument("source")
 @click.argument("target", required=False, default="-")
@@ -634,7 +638,7 @@ def age_encrypt_command(public_key, source, target):
 
 @age_group.command("decrypt", cls=_RedactingCommand, help="Decrypt an age-encrypted file",
                    epilog="ARG: SOURCE [TARGET], or legacy SECRET_KEY SOURCE [TARGET]; '-' uses stdin/stdout")
-@click.option("--identity-file", type=click.Path(path_type=str), help="File with one X25519 identity")
+@click.option("--identity-file", type=click.Path(path_type=str), help="File containing one X25519 identity")
 @click.argument("paths", nargs=-1, metavar="[ARG]...")
 def age_decrypt_command(identity_file, paths):
     if identity_file is None:

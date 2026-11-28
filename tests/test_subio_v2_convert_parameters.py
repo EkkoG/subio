@@ -82,7 +82,7 @@ def test_actual_cli_keeps_literal_values_and_source_serializations(tmp_path, fam
     )
     assert result.returncode == 0, result.stderr
     assert CANARY not in result.stdout + result.stderr
-    assert "out.yaml" in result.stdout and "Finished" in result.stdout
+    assert "out.yaml" in result.stdout and "Done in" in result.stdout
     assert "Traceback" not in result.stderr
     target = tmp_path / "dist" / "out.yaml"
     output = yaml.safe_load(target.read_text())
@@ -127,7 +127,7 @@ def test_defaults_only_convert_loads_config_once_and_redacts_live_diagnostics(
     output = capsys.readouterr()
     assert CANARY not in output.out + output.err
     assert "constructor <redacted>" in output.out and "run <redacted>" in output.out
-    assert "out.yaml" in output.out and "Finished" in output.out
+    assert "out.yaml" in output.out and "Done in" in output.out
     assert yaml.safe_load((tmp_path / "dist" / "out.yaml").read_text())["values"]["credential"] == CANARY
     logger.info("LOGGER-RESTORED")
     assert "LOGGER-RESTORED" in capsys.readouterr().out
@@ -144,7 +144,7 @@ def test_ordinary_convert_keeps_constructor_and_workflow_diagnostics(tmp_path, m
     assert _main(monkeypatch, path) == 0
     output = capsys.readouterr().out
     assert "ordinary constructor" in output and "Providers (1)" in output
-    assert "Artifacts (1)" in output and "out.yaml" in output and "Finished" in output
+    assert "Artifacts (1)" in output and "out.yaml" in output and "Done in" in output
 
 
 def test_convert_prints_progress_before_failure_and_keeps_the_actual_reason(tmp_path, monkeypatch, capsys):
@@ -152,7 +152,7 @@ def test_convert_prints_progress_before_failure_and_keeps_the_actual_reason(tmp_
 
     def fail(engine, drafts):
         progress = capsys.readouterr().out
-        assert "SubIO v2 · convert" in progress and "out.yaml" in progress
+        assert "subio convert" in progress and "out.yaml" in progress
         assert CANARY not in progress
         logger.error("Publishing out.yaml failed: permission denied; credential=" + CANARY)
         raise PermissionError(13, "Permission denied", CANARY)
@@ -389,7 +389,7 @@ def test_valid_yaml_default_with_literal_escape_still_generates(tmp_path, monkey
     assert output["proxies"][0]["password"] == output["values"]["credential"] == CANARY + "\\q"
     captured = capsys.readouterr()
     assert CANARY not in captured.out + captured.err
-    assert "Finished" in captured.out
+    assert "Done in" in captured.out
 
 
 def test_missing_final_template_parameter_is_safe_and_blocks_publication(tmp_path, monkeypatch, capsys):
@@ -472,7 +472,7 @@ def test_parameterized_parse_issues_print_details_and_preserve_existing_policy(
     assert CANARY not in output.out + output.err
     assert "port must be an integer or integer text" in " ".join(output.out.split())
     if allow_errors:
-        assert "1 error (allowed)" in output.out
+        assert "1 error (ignored)" in output.out
         assert yaml.safe_load((tmp_path / "dist" / "out.yaml").read_text())["proxies"] == []
     else:
         assert not (tmp_path / "dist").exists()

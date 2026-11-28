@@ -56,7 +56,7 @@ def network_features(node: Node, policy, target: str) -> list[IssueDraft]:
     return [
         IssueDraft(
             IssueSeverity.INFO,
-            f"{label} is not supported by {target}, will be ignored",
+            f"{label} is not supported by {target} (ignored)",
             attr,
         )
         for attr, label in (
@@ -97,7 +97,7 @@ def unsupported_grpc_parameters(node: Node, target: str) -> list[IssueDraft]:
             issues.append(
                 IssueDraft(
                     IssueSeverity.ERROR,
-                    f"This gRPC field cannot be represented by {target}",
+                    f"Unsupported gRPC field for {target}",
                     f"transport.{attr}",
                     code="conversion.unsupported-platform-field",
                 )
@@ -112,7 +112,7 @@ def wireguard_peer_keepalive(node: Node) -> list[IssueDraft]:
     return [
         IssueDraft(
             IssueSeverity.ERROR,
-            "This target cannot preserve different per-peer keepalive settings",
+            "Target does not support different per-peer keepalive values",
             "persistent_keepalive",
             code="conversion.unsupported-platform-field",
         )
@@ -122,11 +122,13 @@ def wireguard_peer_keepalive(node: Node) -> list[IssueDraft]:
 def ignored_fields(fields: list[str], target: str) -> list[IssueDraft]:
     if not fields:
         return []
-    names = ", ".join(sorted(fields))
+    sorted_fields = sorted(fields)
+    names = ", ".join(sorted_fields)
+    noun = "field" if len(sorted_fields) == 1 else "fields"
     return [
         IssueDraft(
             IssueSeverity.WARNING,
-            f"Node fields cannot be represented by {target}: {names}",
+            f"Dropped unsupported {noun} for {target}: {names}",
             names,
             code="conversion.unsupported-platform-field",
         )
@@ -207,7 +209,7 @@ def check_smux(node: Node, proto_caps: dict, platform: str) -> list[IssueDraft]:
     return [
         IssueDraft(
             severity=IssueSeverity.WARNING,
-            message=f"SMUX is not supported by {platform}, will be ignored",
+            message=f"SMUX is not supported by {platform} (ignored)",
             field="smux",
         )
     ]
@@ -315,7 +317,7 @@ def check_snell_options(
         warnings.append(
             IssueDraft(
                 severity=IssueSeverity.ERROR,
-                message=f"Snell udp-port cannot be represented by {platform}",
+                message=f"Snell udp-port is not supported by {platform}",
                 field="udp_port",
                 code="conversion.unconsumed-source-field",
             )

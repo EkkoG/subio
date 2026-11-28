@@ -13,6 +13,7 @@ from subio_v2.infrastructure.logging import (
     format_bytes,
     format_count,
     format_duration,
+    friendly_error_reason,
     pad_display,
     summarize_names,
 )
@@ -52,6 +53,11 @@ def test_formatting_helpers_handle_units_plurals_cjk_and_line_ranges():
     assert compact_line_fields(["line 2", "line 3", "line 4", "line 5", "line 6"]) == "lines 2-6"
     assert compact_line_fields(["line 2", "line 3", "line 7"]) == "lines 2-3, 7"
     assert compact_line_fields(["line 5"]) == "line 5"
+
+    assert friendly_error_reason(TimeoutError("secret")) == "request timed out"
+    assert friendly_error_reason(PermissionError("secret")) == "permission denied"
+    assert friendly_error_reason(FileNotFoundError("secret")) == "file not found"
+    assert friendly_error_reason(ValueError("secret")) == "ValueError"
 
 
 def test_structured_logger_methods_redact_secrets_and_keep_markup_literal():
@@ -93,8 +99,8 @@ def test_config_validator_groups_repeated_platform_alias_warnings(monkeypatch):
     )
 
     assert warnings == [
-        "2 providers use platform type alias 'clash-meta'; use 'mihomo' instead (备用, 主力机场2)",
-        "5 artifacts use platform type alias 'clash-meta'; use 'mihomo' instead (clash-for-{user}.yml ×2, clash-for-a.yml, clash-for-b.yml, +1 more)",
+        "2 providers use alias 'clash-meta' — use 'mihomo' instead (备用, 主力机场2)",
+        "5 artifacts use alias 'clash-meta' — use 'mihomo' instead (clash-for-{user}.yml ×2, clash-for-a.yml, clash-for-b.yml, +1 more)",
     ]
 
 
@@ -184,7 +190,7 @@ def test_uploader_renders_clean_diff_stat_and_hides_queue_spam_unless_verbose(mo
     output = stream.getvalue()
     assert "Upload" in output
     assert "Gist abc123" in output
-    assert "1 file updated" in output
+    assert "Pushed 1 file" in output
     assert "├─ a.yml | 10 +++++-----" in output
     assert "├─ b.yml |  2 ++" in output
     assert "╰─ 2 files changed, 7 insertions(+), 5 deletions(-)" in output

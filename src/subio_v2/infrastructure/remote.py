@@ -248,7 +248,7 @@ class RunRemoteLoader:
         except Exception as exc:
             if disk is not None and self.stale_if_error:
                 logger.warning(
-                    "Using stale cached remote resource after the request failed"
+                    "Request failed; falling back to stale cache"
                 )
                 result = replace(
                     disk[0], metadata=replace(disk[0].metadata, state="stale")
@@ -269,7 +269,7 @@ class RunRemoteLoader:
         try:
             self._write_disk(cache_key, result)
         except OSError:
-            logger.warning("Could not persist remote resource cache")
+            logger.warning("Failed to write remote cache")
 
     def close(self) -> None:
         session = self._session

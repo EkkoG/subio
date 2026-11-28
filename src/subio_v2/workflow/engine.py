@@ -97,9 +97,9 @@ class WorkflowEngine:
     def run(self) -> WorkflowResult:
         started_at = time.monotonic()
         logger.header(
-            "SubIO v2 · convert",
+            "subio convert",
             self.config_path,
-            badge="dry-run" if self.dry_run else None,
+            badge="(dry run)" if self.dry_run else None,
         )
         self.batch_uploader.begin()
         try:
@@ -146,9 +146,9 @@ class WorkflowEngine:
             )
         summary_parts.append((format_count(len(generated), "artifact"), "dim"))
         if self.dry_run:
-            summary_parts.append(("dry-run", "warning"))
+            summary_parts.append(("dry run", "warning"))
         elif queued_uploads:
-            summary_parts.append((f"{len(queued_uploads)} uploaded", "dim"))
+            summary_parts.append((f"{len(queued_uploads)} pushed", "dim"))
         warning_count = sum(
             1 for issue in artifact_result.issues if issue.severity == IssueSeverity.WARNING
         )
@@ -159,9 +159,9 @@ class WorkflowEngine:
             summary_parts.append((format_count(warning_count, "warning"), "warning"))
         if error_count:
             summary_parts.append(
-                (f"{format_count(error_count, 'allowed error')}", "warning")
+                (format_count(error_count, "ignored error"), "warning")
             )
-        logger.summary(True, f"Finished in {elapsed}", summary_parts)
+        logger.summary(True, f"Done in {elapsed}", summary_parts)
         return WorkflowResult(
             generated=generated,
             uploaded=[] if self.dry_run else queued_uploads,

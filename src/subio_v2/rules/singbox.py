@@ -596,7 +596,7 @@ def _encode_source_rule(
         option = expression.options[0]
         raise _UnsupportedTargetRule(
             "ruleset.unsupported-target-option",
-            f"Rule option {option!r} cannot be rendered for sing-box",
+            f"Unsupported rule option {option!r} for sing-box",
         )
 
     operator = expression.operator.upper()
@@ -617,7 +617,7 @@ def _encode_source_rule(
     if operator not in {"AND", "OR"}:
         raise _UnsupportedTargetRule(
             "ruleset.unsupported-target-rule",
-            f"Logical rule type {expression.operator} cannot be rendered for sing-box",
+            f"Unsupported logical rule {expression.operator} for sing-box",
         )
     if not expression.operands:
         raise _UnsupportedTargetRule(
@@ -664,7 +664,7 @@ def _encode_source_predicate(
             option = co_options[0]
             raise _UnsupportedTargetRule(
                 "ruleset.unsupported-target-option",
-                f"Rule option {option!r} cannot be rendered for sing-box",
+                f"Unsupported rule option {option!r} for sing-box",
             )
         rule_type = "SRC-IP-CIDR"
         options = ()
@@ -672,7 +672,7 @@ def _encode_source_predicate(
         option = options[0]
         raise _UnsupportedTargetRule(
             "ruleset.unsupported-target-option",
-            f"Rule option {option!r} cannot be rendered for sing-box",
+            f"Unsupported rule option {option!r} for sing-box",
         )
 
     if rule_type in {"MATCH", "FINAL"}:
@@ -697,12 +697,12 @@ def _encode_source_predicate(
     if field is None:
         raise _UnsupportedTargetRule(
             "ruleset.unsupported-target-rule",
-            f"Rule type {rule_type} cannot be rendered for sing-box",
+            f"Unsupported rule {rule_type} for sing-box",
         )
     if not matcher:
         raise _UnsupportedTargetRule(
             "ruleset.unsupported-target-rule",
-            f"Rule type {predicate.rule_type} has an empty matcher",
+            f"Rule {predicate.rule_type} is missing a matcher",
         )
     if rule_type in {"IP-CIDR", "IP-CIDR6", "SRC-IP-CIDR"}:
         try:
@@ -710,14 +710,14 @@ def _encode_source_predicate(
         except ValueError as exc:
             raise _UnsupportedTargetRule(
                 "ruleset.unsupported-target-rule",
-                f"Rule type {predicate.rule_type} has an invalid IP CIDR",
+                f"Invalid IP CIDR in {predicate.rule_type} rule",
             ) from exc
     elif rule_type == "NETWORK":
         matcher = matcher.lower()
         if matcher not in {"tcp", "udp"}:
             raise _UnsupportedTargetRule(
                 "ruleset.unsupported-target-rule",
-                f"Network {predicate.matcher!r} cannot be rendered for sing-box",
+                f"Unsupported network {predicate.matcher!r} for sing-box",
             )
     elif rule_type in {"DOMAIN-REGEX", "PROCESS-PATH-REGEX"}:
         try:
@@ -734,7 +734,7 @@ def _encode_source_port(matcher: str, *, source: bool) -> dict[str, Any]:
     if not parts or any(not part for part in parts):
         raise _UnsupportedTargetRule(
             "ruleset.unsupported-target-rule",
-            f"Port matcher {matcher!r} cannot be rendered for sing-box",
+            f"Unsupported port matcher {matcher!r} for sing-box",
         )
     rules = [_encode_source_port_part(part, source=source) for part in parts]
     if len(rules) == 1:
@@ -760,7 +760,7 @@ def _encode_source_port_part(value: str, *, source: bool) -> dict[str, Any]:
             return {range_field: f"{start_text}:{end_text}"}
     raise _UnsupportedTargetRule(
         "ruleset.unsupported-target-rule",
-        f"Port matcher {value!r} cannot be rendered for sing-box",
+        f"Unsupported port matcher {value!r} for sing-box",
     )
 
 

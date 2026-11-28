@@ -32,7 +32,7 @@ def test_structure_simplification_external_contract_fixture(tmp_path: Path):
     completed = _run_fixture(project)
 
     assert completed.returncode == 0, completed.stdout + completed.stderr
-    assert "Gist fixture-gist  1 file would be uploaded" in (
+    assert "Gist fixture-gist  Would upload 1 file" in (
         completed.stdout + completed.stderr
     )
     assert "Protocol 'vless' is not supported by surge" not in (

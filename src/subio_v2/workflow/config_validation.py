@@ -129,26 +129,26 @@ class ConfigValidator:
             if len(names) == 1:
                 if deprecated:
                     logger.warning(
-                        f"{section} {names[0]!r} uses deprecated platform type {platform!r}; "
-                        f"use {replacement!r} for modern Mihomo configurations"
+                        f"{section} {names[0]!r} uses deprecated type {platform!r} "
+                        f"— use {replacement!r} for Mihomo configs"
                     )
                 else:
                     logger.warning(
-                        f"{section} {names[0]!r} uses platform type alias {platform!r}; "
-                        f"use {replacement!r} instead"
+                        f"{section} {names[0]!r} uses alias {platform!r} "
+                        f"— use {replacement!r} instead"
                     )
                 continue
             preview = summarize_names(names, limit=0 if logger.is_verbose else 3)
             plural = f"{section.lower()}s"
             if deprecated:
                 logger.warning(
-                    f"{len(names)} {plural} use deprecated platform type {platform!r}; "
-                    f"use {replacement!r} for modern Mihomo configurations ({preview})"
+                    f"{len(names)} {plural} use deprecated type {platform!r} "
+                    f"— use {replacement!r} for Mihomo configs ({preview})"
                 )
             else:
                 logger.warning(
-                    f"{len(names)} {plural} use platform type alias {platform!r}; "
-                    f"use {replacement!r} instead ({preview})"
+                    f"{len(names)} {plural} use alias {platform!r} "
+                    f"— use {replacement!r} instead ({preview})"
                 )
 
     @staticmethod

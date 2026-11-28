@@ -180,7 +180,7 @@ def validate_vless(node: VlessNode) -> list[IssueDraft]:
         issues.append(
             IssueDraft(
                 severity=IssueSeverity.WARNING,
-                message="Surge uses its own TLS ClientHello and cannot select a client fingerprint",
+                message="Surge uses its own TLS fingerprint (client-fingerprint ignored)",
                 field="tls.client_fingerprint",
                 code="conversion.unsupported-platform-field",
             )

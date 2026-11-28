@@ -291,10 +291,10 @@ providers = ["legacy-source"]
     WorkflowEngine(str(cfg), dry_run=True)
 
     assert messages == [
-        "Provider 'legacy-source' uses deprecated platform type 'clash'; "
-        "use 'mihomo' for modern Mihomo configurations",
-        "Artifact 'legacy.yml' uses deprecated platform type 'clash'; "
-        "use 'mihomo' for modern Mihomo configurations",
+        "Provider 'legacy-source' uses deprecated type 'clash' "
+        "— use 'mihomo' for Mihomo configs",
+        "Artifact 'legacy.yml' uses deprecated type 'clash' "
+        "— use 'mihomo' for Mihomo configs",
     ]
 
 
@@ -334,10 +334,10 @@ providers = ["alias-source"]
     WorkflowEngine(str(cfg), dry_run=True)
 
     assert messages == [
-        "Provider 'alias-source' uses platform type alias 'clash-meta'; "
-        "use 'mihomo' instead",
-        "Artifact 'alias.yml' uses platform type alias 'clash-meta'; "
-        "use 'mihomo' instead",
+        "Provider 'alias-source' uses alias 'clash-meta' "
+        "— use 'mihomo' instead",
+        "Artifact 'alias.yml' uses alias 'clash-meta' "
+        "— use 'mihomo' instead",
     ]
 
 
@@ -794,7 +794,7 @@ proxies:
     )
     monkeypatch.chdir(tmp_path)
 
-    with pytest.raises(ArtifactGenerationError, match="no emit-capable nodes"):
+    with pytest.raises(ArtifactGenerationError, match="No usable nodes"):
         WorkflowEngine(str(cfg), dry_run=True).run()
 
 

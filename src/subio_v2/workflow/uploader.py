@@ -120,14 +120,14 @@ class GistBatchUploader:
 
         section_count = len(self._pending) if len(self._pending) > 1 else None
         if self.dry_run:
-            logger.section("Upload (dry-run)", section_count)
+            logger.section("Upload (dry run)", section_count)
             for gist_id, data in self._pending.items():
                 file_names = list(data["files"])
                 logger.item(
                     "·",
                     "info",
                     f"Gist {gist_id}",
-                    [(f"{format_count(len(file_names), 'file')} would be uploaded", "dim")],
+                    [(f"Would upload {format_count(len(file_names), 'file')}", "dim")],
                 )
                 if logger.is_verbose:
                     for idx, file_name in enumerate(file_names):
@@ -228,7 +228,7 @@ class GistBatchUploader:
                 self._run_git(["git", "clone", clone_url, repo_dir], git_env, token)
 
                 if clean:
-                    status.update(f"Cleaning existing files in Gist {gist_id}...")
+                    status.update(f"Cleaning Gist {gist_id}...")
                     for item in os.listdir(repo_dir):
                         if item == ".git":
                             continue
@@ -271,7 +271,7 @@ class GistBatchUploader:
                         "dim",
                         f"Gist {gist_id}",
                         [
-                            (f"{format_count(len(files), 'file')} · unchanged", "dim"),
+                            (f"Up to date ({format_count(len(files), 'file')})", "dim"),
                             (elapsed, "dim"),
                         ],
                     )
@@ -286,7 +286,7 @@ class GistBatchUploader:
                     token,
                 )
 
-                status.update(f"Pushing {format_count(len(files), 'file')} to Gist {gist_id}...")
+                status.update(f"Pushing to Gist {gist_id}...")
                 commit_msg = f"update {', '.join(file_names)}"
                 self._run_git(
                     ["git", "-C", repo_dir, "commit", "-m", commit_msg],
@@ -296,14 +296,14 @@ class GistBatchUploader:
                 self._run_git(["git", "-C", repo_dir, "push"], git_env, token)
 
             elapsed = format_duration(time.monotonic() - started_at)
-            meta = [f"{format_count(len(files), 'file')} updated"]
+            summary = f"Pushed {format_count(len(files), 'file')}"
             if clean:
-                meta.append("cleaned")
+                summary += " (cleaned)"
             logger.item(
                 "✓",
                 "success",
                 f"Gist {gist_id}",
-                [(" · ".join(meta), "none"), (elapsed, "dim")],
+                [(summary, "none"), (elapsed, "dim")],
             )
             stat_lines = [
                 line[1:] if line.startswith(" ") else line
@@ -318,7 +318,7 @@ class GistBatchUploader:
                 "✗",
                 "error",
                 f"Gist {gist_id}",
-                [("upload failed", "error")],
+                [("push failed", "error")],
                 level="error",
             )
             raise

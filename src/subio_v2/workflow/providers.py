@@ -16,6 +16,7 @@ from subio_v2.infrastructure.logging import (
     format_bytes,
     format_count,
     format_duration,
+    friendly_error_reason,
     logger,
     pad_display,
 )
@@ -259,16 +260,13 @@ class ProviderLoaderService:
                                 f"Failed to parse provider '{name}': {exc}"
                             ) from exc
                 except Exception as exc:
-                    root = exc
-                    while root.__cause__ is not None:
-                        root = root.__cause__
                     logger.item(
                         "✗",
                         "error",
                         name,
                         [
                             (pad_display(provider_type, resolved_type_width), "badge"),
-                            (type(root).__name__, "error"),
+                            (friendly_error_reason(exc), "error"),
                         ],
                         label_width=resolved_name_width,
                         level="error",
@@ -284,10 +282,10 @@ class ProviderLoaderService:
                 if provider_config.url:
                     state = prepared.metadata.state if prepared.metadata else "network"
                     state_label = {
-                        "memory": "dedup",
+                        "memory": "reused",
                         "cache": "cached",
-                        "not-modified": "304",
-                        "stale": "stale",
+                        "not-modified": "cached (304)",
+                        "stale": "stale cache",
                     }.get(state, "remote")
                     meta_parts.append(state_label)
                 elif provider_config.file:
@@ -369,9 +367,9 @@ class ProviderLoaderService:
             try:
                 content = remote_loader.fetch(config.url, headers=headers)
             except RemoteLoadError as exc:
-                cause = type(exc.__cause__).__name__ if exc.__cause__ else type(exc).__name__
+                reason = friendly_error_reason(exc)
                 raise ProviderLoadError(
-                    f"Failed to fetch provider '{provider_name}': {cause}"
+                    f"Failed to fetch provider '{provider_name}': {reason}"
                 ) from exc
             return content
         if not config.file:

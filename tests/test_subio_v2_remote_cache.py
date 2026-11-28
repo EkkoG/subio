@@ -146,7 +146,7 @@ def test_remote_loader_can_explicitly_use_stale_cache_on_error(tmp_path, monkeyp
     assert stale.content == b"payload"
     assert stale.metadata.state == "stale"
     assert warnings == [
-        "Using stale cached remote resource after the request failed"
+        "Request failed; falling back to stale cache"
     ]
 
 

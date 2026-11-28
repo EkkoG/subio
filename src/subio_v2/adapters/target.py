@@ -181,7 +181,7 @@ class TargetValidationService:
                     self.issue_for_node(
                         node,
                         IssueSeverity.ERROR,
-                        f"Node is not supported by {self.platform}",
+                        f"Unsupported node for {self.platform}",
                         field="type",
                         stage="capability",
                     )
@@ -193,12 +193,12 @@ class TargetValidationService:
                 fields = extension_semantic_fields(extension)
                 if not fields:
                     continue
+                noun = "field" if len(fields) == 1 else "fields"
                 issues.append(
                     self.issue_for_node(
                         node,
                         IssueSeverity.WARNING,
-                        "Source-only fields cannot be represented by this target: "
-                        + ", ".join(fields),
+                        f"Dropped unsupported {noun}: " + ", ".join(fields),
                         field=f"source_extensions.{source_dialect}",
                         stage="conversion",
                         code="conversion.unconsumed-source-field",
@@ -209,10 +209,11 @@ class TargetValidationService:
             smux = getattr(node, "smux", None)
             if (smux is not None and smux.extra and source_context is not None
                     and source_context.dialect != self.target_context.dialect):
+                smux_fields = sorted(smux.extra)
+                noun = "field" if len(smux_fields) == 1 else "fields"
                 issues.append(self.issue_for_node(
                     node, IssueSeverity.WARNING,
-                    "Source-only SMUX fields cannot be represented by this target: "
-                    + ", ".join(sorted(smux.extra)),
+                    f"Dropped unsupported SMUX {noun}: " + ", ".join(smux_fields),
                     field=f"smux.extra.{source_context.dialect}", stage="conversion",
                     code="conversion.unconsumed-source-field",
                 ))
@@ -221,12 +222,13 @@ class TargetValidationService:
                 and source_context is not None
                 and source_context.dialect != self.target_context.dialect
             ):
+                extra_fields = sorted(node.extra)
+                noun = "field" if len(extra_fields) == 1 else "fields"
                 issues.append(
                     self.issue_for_node(
                         node,
                         IssueSeverity.WARNING,
-                        "Source-only fields cannot be represented by this target: "
-                        + ", ".join(sorted(node.extra)),
+                        f"Dropped unsupported {noun}: " + ", ".join(extra_fields),
                         field=f"extra.{source_context.dialect}",
                         stage="conversion",
                         code="conversion.unconsumed-source-field",
@@ -245,12 +247,12 @@ class TargetValidationService:
                     for block, values in transport.extra.items()
                     for key in values
                 )
+                noun = "field" if len(fields) == 1 else "fields"
                 issues.append(
                     self.issue_for_node(
                         node,
                         IssueSeverity.WARNING,
-                        "Source-only fields cannot be represented by this target: "
-                        + ", ".join(fields),
+                        f"Dropped unsupported {noun}: " + ", ".join(fields),
                         field=f"transport.extra.{source_context.dialect}",
                         stage="conversion",
                         code="conversion.unconsumed-source-field",

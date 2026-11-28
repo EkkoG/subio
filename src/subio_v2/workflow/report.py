@@ -201,7 +201,7 @@ def _stale_issue(kind: str, name: str) -> ConversionIssue:
         source=name,
         target=None,
         field=None,
-        message=f"Using stale cached {kind} resource after the request failed",
+        message=f"Request failed; using stale {kind} cache",
         stage="remote",
         code="remote.stale-cache",
     )

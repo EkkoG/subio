@@ -58,6 +58,40 @@ def format_count(count: int, singular: str, plural: str | None = None) -> str:
     return f"{count} {noun}"
 
 
+def friendly_error_reason(exc: BaseException) -> str:
+    """Map common transport/IO exceptions to concise, safe user-facing reasons."""
+    chain: list[BaseException] = []
+    current: BaseException | None = exc
+    while current is not None and current not in chain:
+        chain.append(current)
+        current = current.__cause__
+
+    for item in reversed(chain):
+        name = type(item).__name__
+        if name in {
+            "ReadTimeout",
+            "ReadTimeoutError",
+            "ConnectTimeout",
+            "ConnectTimeoutError",
+            "Timeout",
+            "TimeoutError",
+        }:
+            return "request timed out"
+        if name == "SSLError":
+            return "TLS handshake failed"
+        if name in {"ConnectionError", "NewConnectionError", "MaxRetryError"}:
+            return "connection failed"
+        if name == "HTTPError":
+            response = getattr(item, "response", None)
+            status = getattr(response, "status_code", None)
+            return f"HTTP {status}" if isinstance(status, int) else "HTTP error"
+        if isinstance(item, FileNotFoundError):
+            return "file not found"
+        if isinstance(item, PermissionError):
+            return "permission denied"
+    return type(chain[-1]).__name__
+
+
 def display_width(text: str) -> int:
     """Return terminal cell width of text (handling CJK and emoji)."""
     return cell_len(text)

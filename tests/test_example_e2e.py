@@ -410,7 +410,7 @@ providers = ["remote-surge"]
         surge_output = (tmp_path / "dist" / "remote-surge.conf").read_text()
         assert "remote-edge-ss = ss" in surge_output
         assert "DEST-PORT,8443,DIRECT" in surge_output
-        assert "2 files would be uploaded" in completed.stdout
+        assert "Would upload 2 files" in completed.stdout
     finally:
         server.shutdown()
         thread.join(timeout=5)

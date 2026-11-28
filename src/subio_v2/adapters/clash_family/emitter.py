@@ -42,12 +42,12 @@ class ClashEmitter(BaseEmitter):
             proxies.append(proxy)
             emitted_nodes.append(node)
             if dropped_fields:
+                noun = "field" if len(dropped_fields) == 1 else "fields"
                 issues.append(
                     self.issue_for_node(
                         node,
                         IssueSeverity.WARNING,
-                        "Source fields cannot be represented by this target: "
-                        + ", ".join(dropped_fields),
+                        f"Dropped unsupported {noun}: " + ", ".join(dropped_fields),
                         field="node",
                         stage="conversion",
                         code="conversion.unconsumed-source-field",

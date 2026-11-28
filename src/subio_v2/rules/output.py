@@ -103,7 +103,7 @@ class RuleOutputDialect:
             if logic_depth > limit:
                 return None, (_issue(
                     source, expression, self.name, "ruleset.unsupported-target-rule",
-                    f"Logical nesting exceeds {limit} levels for {self.name}",
+                    f"Logical rule exceeds {self.name}'s max nesting depth ({limit})",
                 ),)
         rule_type, matcher, options = self.lower_expression(
             expression, source_context
@@ -115,7 +115,7 @@ class RuleOutputDialect:
         ):
             return None, (_issue(
                 source, expression, self.name, "ruleset.invalid-target-value",
-                "Rule values must contain a single physical line",
+                "Rule values cannot contain line breaks",
             ),)
         if not self.supports_rule(rule_type):
             return None, (
@@ -124,7 +124,7 @@ class RuleOutputDialect:
                     expression,
                     self.name,
                     "ruleset.unsupported-target-rule",
-                    f"Rule type {rule_type} cannot be rendered for {self.name}",
+                    f"Unsupported rule {rule_type} for {self.name}",
                 ),
             )
 
@@ -136,7 +136,7 @@ class RuleOutputDialect:
                         expression,
                         self.name,
                         "ruleset.unsupported-target-option",
-                        f"Rule option {option!r} cannot be rendered for {self.name}",
+                        f"Unsupported rule option {option!r} for {self.name}",
                     ),
                 )
 

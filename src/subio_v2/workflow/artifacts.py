@@ -265,14 +265,14 @@ class ArtifactGenerationService:
                 actual_filename,
                 [
                     (pad_display(artifact_type, type_width), "badge"),
-                    ("preflight failed", "error"),
+                    ("validation failed", "error"),
                 ],
                 label_width=name_width,
                 level="error",
             )
             BaseEmitter.log_issues(preflight_issues)
             raise ArtifactGenerationError(
-                f"Artifact '{display_name}' failed node preflight",
+                f"Node validation failed for '{display_name}'",
                 issues=preflight_issues,
             )
 
@@ -345,7 +345,7 @@ class ArtifactGenerationService:
             issue_parts.append(format_count(len(warnings), "warning"))
         if errors:
             label = format_count(len(errors), "error")
-            issue_parts.append(f"{label} (allowed)" if allow_errors else label)
+            issue_parts.append(f"{label} (ignored)" if allow_errors else label)
 
         columns: list[tuple[str, str]] = [
             (pad_display(artifact_type, type_width), "badge"),
@@ -366,7 +366,7 @@ class ArtifactGenerationService:
                 (" · ".join(issue_parts), "error" if blocking_error else "warning")
             )
         elif empty_error:
-            columns.append(("empty", "error"))
+            columns.append(("no nodes", "error"))
 
         if blocking_error or empty_error:
             icon, icon_style, row_level = "✗", "error", "error"
@@ -387,13 +387,13 @@ class ArtifactGenerationService:
 
         if blocking_error:
             raise ArtifactGenerationError(
-                f"Artifact '{display_name}' has {len(errors)} conversion error(s)",
+                f"'{display_name}' failed with {format_count(len(errors), 'conversion error')}",
                 issues=errors,
             )
         if empty_error:
             raise ArtifactGenerationError(
-                f"Artifact '{display_name}' has no emit-capable nodes; "
-                "set allow_empty=true to permit this",
+                f"No usable nodes for '{display_name}' "
+                "(set allow_empty = true to allow an empty output)",
                 issues=artifact_issues,
             )
         assert draft is not None

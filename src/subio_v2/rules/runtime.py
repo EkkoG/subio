@@ -28,6 +28,7 @@ from subio_v2.infrastructure.logging import (
     format_bytes,
     format_count,
     format_duration,
+    friendly_error_reason,
     logger,
     pad_display,
 )
@@ -317,12 +318,11 @@ def load_rulesets(
                 parsed = codec.parse(name=callable_name, content=content, context=context)
                 model = _parameterize_headless(parsed.ruleset, parsed.issues)
             except Exception as exc:
-                cause = type(exc.__cause__).__name__ if exc.__cause__ else type(exc).__name__
                 logger.item(
                     "✗",
                     "error",
                     name,
-                    [(cause, "error")],
+                    [(friendly_error_reason(exc), "error")],
                     label_width=name_width,
                     level="error",
                 )
@@ -333,10 +333,10 @@ def load_rulesets(
             meta = metadata_sink.get(name) if metadata_sink is not None else None
             state = meta.state if meta is not None else "network"
             state_tag = {
-                "memory": "dedup",
+                "memory": "reused",
                 "cache": "cached",
-                "not-modified": "304",
-                "stale": "stale",
+                "not-modified": "cached (304)",
+                "stale": "stale cache",
             }.get(state)
             details = [format_bytes(len(content))]
             details.append(state_tag or format_duration(elapsed))
