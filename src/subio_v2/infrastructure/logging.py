@@ -28,7 +28,6 @@ custom_theme = Theme(
     }
 )
 
-_DIFF_STAT_BAR_RE = re.compile(r"^(.*?\|\s*\S+\s+)(\+*)(-*)$")
 _LINE_FIELD_RE = re.compile(r"^line\s+(\d+)$")
 
 
@@ -412,22 +411,50 @@ class Logger:
             text.append(self._redact(extra), style=extra_style)
         self._print(text)
 
-    def diff_stat_line(self, branch: str, line: str):
+    def diff_file_line(
+        self,
+        branch: str,
+        status: str,
+        filename: str,
+        added: int | None,
+        deleted: int | None,
+        *,
+        name_width: int = 0,
+        add_width: int = 0,
+        del_width: int = 0,
+    ):
         if not self._enabled("info"):
             return
-        redacted = self._redact(line)
+        icon, icon_style = {
+            "A": ("+", "diff_add"),
+            "D": ("-", "diff_del"),
+            "M": ("~", "warning"),
+        }.get(status, ("~", "dim"))
+        redacted_name = self._redact(filename)
         text = Text()
         text.append(f"    {branch} ", style="tree")
-        match = _DIFF_STAT_BAR_RE.match(redacted)
-        if match:
-            head, adds, dels = match.groups()
-            text.append(head, style="dim")
-            if adds:
-                text.append(adds, style="diff_add")
-            if dels:
-                text.append(dels, style="diff_del")
+        text.append(f"{icon} ", style=icon_style)
+        if name_width > 0:
+            text.append(pad_display(redacted_name, name_width), style="none")
         else:
-            text.append(redacted, style="dim")
+            text.append(redacted_name, style="none")
+        if added is None and deleted is None:
+            text.append("  binary", style="dim")
+        else:
+            if add_width > 0:
+                add_text = f"+{added:,}" if added else ""
+                text.append("  ", style="none")
+                text.append(
+                    pad_display(add_text, add_width, align="right"),
+                    style="diff_add" if add_text else "none",
+                )
+            if del_width > 0:
+                del_text = f"-{deleted:,}" if deleted else ""
+                text.append("  ", style="none")
+                text.append(
+                    pad_display(del_text, del_width, align="right"),
+                    style="diff_del" if del_text else "none",
+                )
         self._print(text)
 
     def summary(

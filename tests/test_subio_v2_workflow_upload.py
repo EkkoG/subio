@@ -141,8 +141,12 @@ def test_gist_token_is_not_put_in_git_argv(monkeypatch):
         if args[:2] == ["git", "clone"]:
             Path(args[-1]).mkdir()
         return_code = 1 if args[-2:] == ["--cached", "--quiet"] else 0
-        stdout = " out.txt | 1 +" if args[-2:] == ["--cached", "--stat"] else ""
-        if "ls-files" in args:
+        stdout = ""
+        if "--numstat" in args:
+            stdout = "1\t0\tout.txt\0"
+        elif "--name-status" in args:
+            stdout = "A\0out.txt\0"
+        elif "ls-files" in args:
             stdout = "out.txt\0"
         return subprocess.CompletedProcess(args, return_code, stdout=stdout, stderr="")
 

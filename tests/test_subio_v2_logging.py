@@ -69,7 +69,7 @@ def test_structured_logger_methods_redact_secrets_and_keep_markup_literal():
         log.section(f"Providers {literal}", 2)
         log.item("✓", "success", f"{literal}-{secret}", [("mihomo", "badge"), (secret, "dim")], label_width=24)
         log.tree_line("├─", "warn", "warning", f"{literal} {secret}", extra=f"({secret})")
-        log.diff_stat_line("╰─", f" {literal}-{secret}.yml | 12 +++++---")
+        log.diff_file_line("╰─", "M", f"{literal}-{secret}.yml", 12, 3, name_width=24, add_width=3, del_width=2)
         log.summary(True, f"Finished {literal}", [(secret, "dim")])
 
     output = stream.getvalue()
@@ -164,8 +164,15 @@ def test_uploader_renders_clean_diff_stat_and_hides_queue_spam_unless_verbose(mo
     batch = GistBatchUploader()
     upload(
         "content",
-        ArtifactConfig(name="a.yml", artifact_type="mihomo", upload=(UploadConfig(target="g"),)),
-        [UploaderConfig(name="g", uploader_type="gist", id="abc123", token="ENV_TEST_GIST_TOKEN")],
+        ArtifactConfig(name="a.yml", artifact_type="mihomo", upload=(UploadConfig(target="my-gist"),)),
+        [
+            UploaderConfig(
+                name="my-gist",
+                uploader_type="gist",
+                id="5c0e1e8218c5c0f3a492696f1010575b",
+                token="ENV_TEST_GIST_TOKEN",
+            )
+        ],
         batch,
     )
     assert "Queued" not in stream.getvalue()
@@ -175,12 +182,10 @@ def test_uploader_renders_clean_diff_stat_and_hides_queue_spam_unless_verbose(mo
             Path(args[-1]).mkdir()
         rc = 1 if args[-2:] == ["--cached", "--quiet"] else 0
         stdout = ""
-        if args[-2:] == ["--cached", "--stat"]:
-            stdout = (
-                " a.yml | 10 +++++-----\n"
-                " b.yml |  2 ++\n"
-                " 2 files changed, 7 insertions(+), 5 deletions(-)\n"
-            )
+        if "--numstat" in args:
+            stdout = "1111\t1111\ta.yml\x00120\t0\tb.yml\x000\t45\told.yml\x00"
+        elif "--name-status" in args:
+            stdout = "M\x00a.yml\x00A\x00b.yml\x00D\x00old.yml\x00"
         elif "ls-files" in args:
             stdout = "a.yml\0"
         return subprocess.CompletedProcess(args, rc, stdout=stdout, stderr="")
@@ -188,10 +193,11 @@ def test_uploader_renders_clean_diff_stat_and_hides_queue_spam_unless_verbose(mo
     monkeypatch.setattr("subio_v2.workflow.uploader.subprocess.run", fake_run)
     batch.flush()
     output = stream.getvalue()
-    assert "Upload" in output
-    assert "Gist abc123" in output
-    assert "Pushed 1 file" in output
-    assert "├─ a.yml | 10 +++++-----" in output
-    assert "├─ b.yml |  2 ++" in output
-    assert "╰─ 2 files changed, 7 insertions(+), 5 deletions(-)" in output
+    assert "Uploads (1)" in output
+    assert "my-gist" in output and "gist" in output and "5c0e1e82" in output
+    assert "3 changes" in output
+    assert "+1,231" in output and "-1,156" in output
+    assert "├─ ~ a.yml" in output and "+1,111" in output and "-1,111" in output
+    assert "├─ + b.yml" in output and "+120" in output
+    assert "╰─ - old.yml" in output and "-45" in output
     assert "secret-token" not in output
