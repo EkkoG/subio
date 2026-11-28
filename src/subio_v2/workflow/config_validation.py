@@ -6,7 +6,7 @@ from subio_v2.adapters.catalog import get_format, resolve_format
 from subio_v2.core.errors import ConfigError
 from subio_v2.infrastructure import age
 from subio_v2.infrastructure.files import validate_safe_filename
-from subio_v2.infrastructure.logging import logger
+from subio_v2.infrastructure.logging import logger, summarize_names
 from subio_v2.workflow.parameters import parse_parameter_specs
 from subio_v2.workflow.selectors import validate_selector_graph
 
@@ -115,21 +115,40 @@ class ConfigValidator:
                 for entry in config.get(section, [])
             ]
 
+        groups: dict[tuple[str, str, bool, str], list[str]] = {}
         for section, name, platform in entries:
             resolution = (
                 resolve_format(platform) if isinstance(platform, str) else None
             )
-            if resolution is None:
+            if resolution is None or not (resolution.deprecated or resolution.alias):
                 continue
-            if resolution.deprecated:
+            key = (section, platform, resolution.deprecated, resolution.replacement)
+            groups.setdefault(key, []).append(name)
+
+        for (section, platform, deprecated, replacement), names in groups.items():
+            if len(names) == 1:
+                if deprecated:
+                    logger.warning(
+                        f"{section} {names[0]!r} uses deprecated platform type {platform!r}; "
+                        f"use {replacement!r} for modern Mihomo configurations"
+                    )
+                else:
+                    logger.warning(
+                        f"{section} {names[0]!r} uses platform type alias {platform!r}; "
+                        f"use {replacement!r} instead"
+                    )
+                continue
+            preview = summarize_names(names, limit=0 if logger.is_verbose else 3)
+            plural = f"{section.lower()}s"
+            if deprecated:
                 logger.warning(
-                    f"{section} {name!r} uses deprecated platform type {platform!r}; "
-                    f"use {resolution.replacement!r} for modern Mihomo configurations"
+                    f"{len(names)} {plural} use deprecated platform type {platform!r}; "
+                    f"use {replacement!r} for modern Mihomo configurations ({preview})"
                 )
-            elif resolution.alias:
+            else:
                 logger.warning(
-                    f"{section} {name!r} uses platform type alias {platform!r}; "
-                    f"use {resolution.replacement!r} instead"
+                    f"{len(names)} {plural} use platform type alias {platform!r}; "
+                    f"use {replacement!r} instead ({preview})"
                 )
 
     @staticmethod

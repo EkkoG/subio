@@ -1,6 +1,7 @@
 import copy
 import hashlib
 import os
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 
@@ -10,7 +11,14 @@ from subio_v2.core.nodes import Node
 from subio_v2.core.parameters import ParameterValue
 from subio_v2.core.results import ConversionIssue, ParseResult
 from subio_v2.infrastructure import age
-from subio_v2.infrastructure.logging import logger
+from subio_v2.infrastructure.logging import (
+    compute_column_width,
+    format_bytes,
+    format_count,
+    format_duration,
+    logger,
+    pad_display,
+)
 from subio_v2.infrastructure.remote import (
     RemoteLoadError,
     RemoteMetadata,
@@ -44,6 +52,8 @@ class PreparedProvider:
     metadata: RemoteMetadata | None = field(default=None, repr=False)
     _static: ProviderLoadResult | None = field(default=None, repr=False)
     _document: object = field(default=None, repr=False)
+    content_bytes: int = field(default=0, repr=False)
+    decrypted: bool = field(default=False, repr=False)
 
     def bind(self, parameters: Mapping[str, ParameterValue]) -> ProviderLoadResult:
         if self._static is not None:
@@ -77,6 +87,20 @@ class ProviderLoaderService:
         self.config_path = config_path
         self.global_age_secret_key = global_age_secret_key
         self._prepared_content: dict[tuple[str | None, ...], bytes] = {}
+        self._show_section = True
+        self._name_width: int | None = None
+        self._type_width: int | None = None
+
+    def configure_layout(
+        self,
+        *,
+        show_section: bool = True,
+        name_width: int | None = None,
+        type_width: int | None = None,
+    ) -> None:
+        self._show_section = show_section
+        self._name_width = name_width
+        self._type_width = type_width
 
     def prepare(
         self, config: ProviderConfig, remote_loader: RunRemoteLoader
@@ -112,6 +136,10 @@ class ProviderLoaderService:
             content_bytes = self._prepared_content[source_key]
         if not content_bytes:
             raise ProviderLoadError(f"Provider '{config.name}' returned empty content")
+        was_encrypted = bool(
+            (config.age_secret_key or self.global_age_secret_key)
+            and age.is_age_encrypted(content_bytes)
+        )
         content = self._decode_content(content_bytes, config)
         digest = hashlib.sha256(content_bytes).hexdigest()
         metadata = (
@@ -121,7 +149,12 @@ class ProviderLoaderService:
         try:
             if config.parameterized:
                 return PreparedProvider(
-                    config, digest, metadata, _document=parser.decode_source(content)
+                    config,
+                    digest,
+                    metadata,
+                    _document=parser.decode_source(content),
+                    content_bytes=len(content_bytes),
+                    decrypted=was_encrypted,
                 )
             parsed = parser.parse_result(content)
         except Exception as exc:
@@ -134,7 +167,32 @@ class ProviderLoaderService:
         return PreparedProvider(
             config, digest, metadata,
             _static=self._finish_parse(parsed, config, digest, metadata),
+            content_bytes=len(content_bytes),
+            decrypted=was_encrypted,
         )
+
+    @staticmethod
+    def log_prepared_provider(
+        config: ProviderConfig,
+        prepared: PreparedProvider,
+        *,
+        name_width: int,
+        type_width: int,
+    ) -> None:
+        source_label = config.file or "remote"
+        meta_parts = [
+            source_label,
+            format_bytes(prepared.content_bytes),
+            prepared.content_sha256[:8],
+        ]
+        columns: list[tuple[str, str]] = [
+            (pad_display(config.provider_type, type_width), "badge"),
+            (pad_display("template", 10, align="right"), "tag"),
+            (" · ".join(meta_parts), "dim"),
+        ]
+        if prepared.decrypted:
+            columns.append(("age", "tag"))
+        logger.item("·", "info", config.name, columns, label_width=name_width)
 
     def load(
         self,
@@ -150,16 +208,37 @@ class ProviderLoaderService:
         provider_metadata: dict[str, RemoteMetadata] = {}
         provider_summaries: dict[str, ProviderSummary] = {}
         known_node_names: dict[str, frozenset[str]] = {}
+        total = len(config.providers)
+        if not total:
+            return ProviderLoadResult(
+                providers,
+                provider_issues,
+                provider_metadata,
+                provider_summaries,
+                known_node_names,
+            )
+        resolved_name_width = (
+            self._name_width
+            if self._name_width is not None
+            else compute_column_width(
+                (item.name for item in config.providers), min_width=14, max_width=32
+            )
+        )
+        resolved_type_width = (
+            self._type_width
+            if self._type_width is not None
+            else compute_column_width(
+                (item.provider_type for item in config.providers), min_width=6, max_width=12
+            )
+        )
+        if self._show_section:
+            logger.section("Providers", total)
         with logger.status("Loading providers...") as status:
-            for provider_config in config.providers:
+            for index, provider_config in enumerate(config.providers, start=1):
                 name = provider_config.name
                 provider_type = provider_config.provider_type
                 status.update(
-                    f"Loading provider: {name} ({provider_type})"
-                )
-                logger.info(
-                    f"Processing provider: {name} "
-                    f"({provider_type})"
+                    f"Loading provider {index}/{total}: {name} ({provider_type})"
                 )
                 if provider_config.allow_unsafe_external:
                     logger.warning(
@@ -167,24 +246,74 @@ class ProviderLoaderService:
                         "the generated Surge configuration may contain program entries "
                         "supplied by that remote provider"
                     )
-                prepared = self._prepare(provider_config, remote_loader, snapshot=False)
-                # A one-shot load owns this result; no reusable snapshot needs a copy.
-                result = prepared._static
-                if result is None:
-                    try:
-                        result = prepared.bind(parameters or {})
-                    except Exception as exc:
-                        raise ProviderLoadError(
-                            f"Failed to parse provider '{name}': {exc}"
-                        ) from exc
+                started_at = time.monotonic()
+                try:
+                    prepared = self._prepare(provider_config, remote_loader, snapshot=False)
+                    # A one-shot load owns this result; no reusable snapshot needs a copy.
+                    result = prepared._static
+                    if result is None:
+                        try:
+                            result = prepared.bind(parameters or {})
+                        except Exception as exc:
+                            raise ProviderLoadError(
+                                f"Failed to parse provider '{name}': {exc}"
+                            ) from exc
+                except Exception as exc:
+                    root = exc
+                    while root.__cause__ is not None:
+                        root = root.__cause__
+                    logger.item(
+                        "✗",
+                        "error",
+                        name,
+                        [
+                            (pad_display(provider_type, resolved_type_width), "badge"),
+                            (type(root).__name__, "error"),
+                        ],
+                        label_width=resolved_name_width,
+                        level="error",
+                    )
+                    raise
+                elapsed = time.monotonic() - started_at
                 nodes = result.providers[name]
                 provider_issues.update(result.issues)
                 provider_metadata.update(result.metadata)
                 provider_summaries.update(result.summaries)
                 known_node_names.update(result.known_node_names)
-                logger.info(
-                    f"Provider {name} loaded: "
-                    f"{len(nodes)} nodes"
+                meta_parts: list[str] = []
+                if provider_config.url:
+                    state = prepared.metadata.state if prepared.metadata else "network"
+                    state_label = {
+                        "memory": "dedup",
+                        "cache": "cached",
+                        "not-modified": "304",
+                        "stale": "stale",
+                    }.get(state, "remote")
+                    meta_parts.append(state_label)
+                elif provider_config.file:
+                    meta_parts.append(provider_config.file)
+                meta_parts.append(format_bytes(prepared.content_bytes))
+                meta_parts.append(prepared.content_sha256[:8])
+                if provider_config.url and (
+                    prepared.metadata is None or prepared.metadata.state == "network"
+                ):
+                    meta_parts.append(format_duration(elapsed))
+                columns: list[tuple[str, str]] = [
+                    (pad_display(provider_type, resolved_type_width), "badge"),
+                    (
+                        pad_display(format_count(len(nodes), "node"), 10, align="right"),
+                        "warning" if not nodes else "none",
+                    ),
+                    (" · ".join(meta_parts), "dim"),
+                ]
+                if prepared.decrypted:
+                    columns.append(("age", "tag"))
+                logger.item(
+                    "✓",
+                    "success",
+                    name,
+                    columns,
+                    label_width=resolved_name_width,
                 )
                 providers[name] = nodes
         return ProviderLoadResult(
@@ -244,11 +373,6 @@ class ProviderLoaderService:
                 raise ProviderLoadError(
                     f"Failed to fetch provider '{provider_name}': {cause}"
                 ) from exc
-            digest = hashlib.sha256(content).hexdigest()[:12]
-            logger.dim(
-                f"Fetched provider {provider_name}: {len(content)} bytes "
-                f"(sha256:{digest})"
-            )
             return content
         if not config.file:
             raise ProviderLoadError(
@@ -266,11 +390,6 @@ class ProviderLoaderService:
                     raise ProviderLoadError(
                         f"Failed to read provider '{provider_name}' ({type(exc).__name__})"
                     ) from exc
-                digest = hashlib.sha256(content).hexdigest()[:12]
-                logger.dim(
-                    f"Read provider {provider_name} from {path}: "
-                    f"{len(content)} bytes (sha256:{digest})"
-                )
                 return content
         raise ProviderLoadError(
             f"File for provider '{provider_name}' not found: {path}"
@@ -289,9 +408,6 @@ class ProviderLoaderService:
             try:
                 if age.is_age_encrypted(content):
                     content = age.decrypt_bytes(content, *secret_keys)
-                    logger.dim(
-                        f"Decrypted age-encrypted content for {provider_name}"
-                    )
             except Exception as exc:
                 raise ProviderLoadError(
                     f"Failed to decrypt provider '{provider_name}': {exc}"

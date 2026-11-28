@@ -16,7 +16,13 @@ from subio_v2.core.nodes import Node
 from subio_v2.core.parameters import ParameterValue
 from subio_v2.core.results import ConversionIssue, EmissionFragments, IssueSeverity
 from subio_v2.infrastructure import age
-from subio_v2.infrastructure.logging import logger
+from subio_v2.infrastructure.logging import (
+    compute_column_width,
+    format_bytes,
+    format_count,
+    logger,
+    pad_display,
+)
 from subio_v2.protocols.user_overrides import get_nodes_for_user
 from subio_v2.rules.runtime import RuleSetStore
 from subio_v2.workflow.config import ArtifactConfig, RunConfig
@@ -104,24 +110,41 @@ class ArtifactGenerationService:
         summaries: list[ArtifactSummary] = []
         filenames: set[str] = set()
         global_filter = self.config.filters
+        work_items: list[tuple[ArtifactConfig, str | None]] = []
         for artifact_config in self.config.artifacts:
-            users = artifact_config.users
-            single_user = artifact_config.user
-            if users:
-                for username in users:
-                    result = self._generate_one(
-                        artifact_config, global_filter, username
-                    )
-                    self._collect_result(
-                        result, drafts, issues, upload_requests, summaries, filenames
-                    )
+            if artifact_config.users:
+                for username in artifact_config.users:
+                    work_items.append((artifact_config, username))
             else:
-                result = self._generate_one(
-                    artifact_config, global_filter, single_user or None
-                )
-                self._collect_result(
-                    result, drafts, issues, upload_requests, summaries, filenames
-                )
+                work_items.append((artifact_config, artifact_config.user or None))
+
+        if work_items:
+            output_names = [
+                cfg.name.replace("{user}", username) if username else cfg.name
+                for cfg, username in work_items
+            ]
+            name_width = compute_column_width(
+                output_names, min_width=16, max_width=36
+            )
+            type_width = compute_column_width(
+                (cfg.artifact_type for cfg, _ in work_items), min_width=6, max_width=12
+            )
+            logger.section("Artifacts", len(work_items))
+        else:
+            name_width = 16
+            type_width = 6
+
+        for artifact_config, username in work_items:
+            result = self._generate_one(
+                artifact_config,
+                global_filter,
+                username,
+                name_width=name_width,
+                type_width=type_width,
+            )
+            self._collect_result(
+                result, drafts, issues, upload_requests, summaries, filenames
+            )
         return ArtifactGenerationResult(
             drafts=tuple(drafts),
             issues=tuple(issues),
@@ -160,6 +183,9 @@ class ArtifactGenerationService:
         artifact_config: ArtifactConfig,
         global_filter,
         username: str | None,
+        *,
+        name_width: int = 0,
+        type_width: int = 0,
     ) -> tuple[
         ArtifactDraft,
         tuple[ConversionIssue, ...],
@@ -223,6 +249,7 @@ class ArtifactGenerationService:
             nodes = self.selector_engine.select(nodes, artifact_config.selector)
 
         display_name = f"{name} (user: {username})" if username else name
+        actual_filename = name.replace("{user}", username) if username else name
         nodes, preflight_issues = self._preflight_nodes(
             nodes,
             artifact_config.artifact_type,
@@ -232,6 +259,18 @@ class ArtifactGenerationService:
             known_node_names=known_node_names,
         )
         if any(issue.severity == IssueSeverity.ERROR for issue in preflight_issues):
+            logger.item(
+                "✗",
+                "error",
+                actual_filename,
+                [
+                    (pad_display(artifact_type, type_width), "badge"),
+                    ("preflight failed", "error"),
+                ],
+                label_width=name_width,
+                level="error",
+            )
+            BaseEmitter.log_issues(preflight_issues)
             raise ArtifactGenerationError(
                 f"Artifact '{display_name}' failed node preflight",
                 issues=preflight_issues,
@@ -242,10 +281,6 @@ class ArtifactGenerationService:
             raise ArtifactGenerationError(
                 f"Unsupported artifact type '{artifact_type}' for artifact '{name}'"
             )
-        logger.info(
-            f"Generating artifact: {display_name} "
-            f"({artifact_type}) - {len(nodes)} nodes"
-        )
         try:
             emission = emitter.emit_result(nodes)
         except Exception as exc:
@@ -275,34 +310,98 @@ class ArtifactGenerationService:
         errors = [
             issue for issue in artifact_issues if issue.severity == IssueSeverity.ERROR
         ]
-        BaseEmitter.log_issues(artifact_issues)
+        warnings = [
+            issue for issue in artifact_issues if issue.severity == IssueSeverity.WARNING
+        ]
         allow_errors = bool(
             self.config.allow_conversion_errors
             or artifact_config.allow_conversion_errors
         )
-        if errors and not allow_errors:
+        blocking_error = bool(errors and not allow_errors)
+        empty_error = bool(not emission.supported_nodes and not artifact_config.allow_empty)
+
+        draft: ArtifactDraft | None = None
+        if not blocking_error and not empty_error:
+            draft = self._stage(name, rendered_content, artifact_config, username)
+
+        encrypted = bool(artifact_config.age_public_key or self.global_age_public_key)
+        encoded = (
+            draft.content.encode("utf-8")
+            if draft is not None and self.compute_digests
+            else b""
+        )
+        byte_size = (
+            len(encoded)
+            if encoded
+            else len((draft.content if draft is not None else rendered_content).encode("utf-8"))
+        )
+
+        meta_parts = [format_bytes(byte_size)]
+        if username and "{user}" not in name:
+            meta_parts.append(f"user: {username}")
+
+        issue_parts: list[str] = []
+        if warnings:
+            issue_parts.append(format_count(len(warnings), "warning"))
+        if errors:
+            label = format_count(len(errors), "error")
+            issue_parts.append(f"{label} (allowed)" if allow_errors else label)
+
+        columns: list[tuple[str, str]] = [
+            (pad_display(artifact_type, type_width), "badge"),
+            (
+                pad_display(
+                    format_count(len(emission.supported_nodes), "node"),
+                    10,
+                    align="right",
+                ),
+                "warning" if not emission.supported_nodes else "none",
+            ),
+            (" · ".join(meta_parts), "dim"),
+        ]
+        if encrypted:
+            columns.append(("age", "tag"))
+        if issue_parts:
+            columns.append(
+                (" · ".join(issue_parts), "error" if blocking_error else "warning")
+            )
+        elif empty_error:
+            columns.append(("empty", "error"))
+
+        if blocking_error or empty_error:
+            icon, icon_style, row_level = "✗", "error", "error"
+        elif warnings or errors:
+            icon, icon_style, row_level = "!", "warning", "warning"
+        else:
+            icon, icon_style, row_level = "✓", "success", "info"
+
+        logger.item(
+            icon,
+            icon_style,
+            actual_filename,
+            columns,
+            label_width=name_width,
+            level=row_level,
+        )
+        BaseEmitter.log_issues(artifact_issues)
+
+        if blocking_error:
             raise ArtifactGenerationError(
                 f"Artifact '{display_name}' has {len(errors)} conversion error(s)",
                 issues=errors,
             )
-        if errors:
-            logger.warning(
-                f"Artifact '{display_name}' is continuing with {len(errors)} "
-                "conversion error(s) because allow_conversion_errors=true"
-            )
-        if not emission.supported_nodes and not artifact_config.allow_empty:
+        if empty_error:
             raise ArtifactGenerationError(
                 f"Artifact '{display_name}' has no emit-capable nodes; "
                 "set allow_empty=true to permit this",
                 issues=artifact_issues,
             )
-        draft = self._stage(name, rendered_content, artifact_config, username)
+        assert draft is not None
         upload_request = (
             ArtifactUploadRequest(draft.content, artifact_config, username)
             if artifact_config.upload
             else None
         )
-        encoded = draft.content.encode("utf-8") if self.compute_digests else b""
         summary = ArtifactSummary(
             name=name,
             artifact_type=artifact_type,
@@ -449,7 +548,6 @@ class ArtifactGenerationService:
                 final_content = age.encrypt_bytes(final_content, public_key).decode(
                     "ascii"
                 )
-                logger.dim("Encrypted artifact output with age public key")
             except Exception as exc:
                 raise ArtifactGenerationError(
                     f"Failed to encrypt artifact '{actual_filename}': {exc}"

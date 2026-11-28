@@ -178,9 +178,13 @@ def _run_links(args) -> int:
 
 def _run_convert(args) -> int:
     parameter_mode = bool(args.param)
+    verbose = bool(getattr(args, "verbose", False))
     redactions = [raw.partition("=")[2] for raw in args.param]
     try:
-        with logger.redacting(redactions) if any(redactions) else nullcontext():
+        with (
+            logger.at_level("debug") if verbose else nullcontext(),
+            logger.redacting(redactions) if any(redactions) else nullcontext(),
+        ):
             pairs = []
             for raw in args.param:
                 name, separator, value = raw.partition("=")
@@ -198,7 +202,10 @@ def _run_convert(args) -> int:
             config = ConfigLoader.load(config_path)
         parameter_mode = parameter_mode or any(item.parameterized for item in config.providers)
         redactions.extend(_config_secrets(config))
-        with logger.redacting(redactions) if any(redactions) else nullcontext():
+        with (
+            logger.at_level("debug") if verbose else nullcontext(),
+            logger.redacting(redactions) if any(redactions) else nullcontext(),
+        ):
             engine = WorkflowEngine(
                 config_path,
                 dry_run=args.dry_run,
@@ -514,10 +521,12 @@ def links_command(config, base_url, artifact, param, report_format, output, qr):
 @click.option("--param", "param", multiple=True,
               metavar="NAME=VALUE", callback=_validate_param_values,
               help="Bind an artifact parameter; repeat for multiple literal values")
-def convert_command(config, dry_run, clean_gist, write_manifest, clean_dist, param):
+@click.option("-v", "--verbose", is_flag=True, help="Show detailed per-node diagnostics and upload queue")
+def convert_command(config, dry_run, clean_gist, write_manifest, clean_dist, param, verbose):
     return _run_convert(_command_args(
         config=config, dry_run=dry_run, clean_gist=clean_gist,
         write_manifest=write_manifest, clean_dist=clean_dist, param=param,
+        verbose=verbose,
     ))
 
 

@@ -1,12 +1,19 @@
 import os
+import time
 from dataclasses import dataclass, replace
 from pathlib import Path
 
 from subio_v2.core.errors import ConfigError
 from subio_v2.core.results import (
+    IssueSeverity,
     WorkflowResult,
 )
-from subio_v2.infrastructure.logging import logger
+from subio_v2.infrastructure.logging import (
+    compute_column_width,
+    format_count,
+    format_duration,
+    logger,
+)
 from subio_v2.infrastructure.remote import RemoteMetadata, RunRemoteLoader
 from subio_v2.rules.runtime import (
     RuleSetStore,
@@ -88,10 +95,12 @@ class WorkflowEngine:
             self._local_rulesets = RuleSetStore()
 
     def run(self) -> WorkflowResult:
-        if self.dry_run:
-            logger.info("--- Starting SubIO v2 Workflow (DRY-RUN) ---")
-        else:
-            logger.info("--- Starting SubIO v2 Workflow ---")
+        started_at = time.monotonic()
+        logger.header(
+            "SubIO v2 · convert",
+            self.config_path,
+            badge="dry-run" if self.dry_run else None,
+        )
         self.batch_uploader.begin()
         try:
             preparation = self.prepare()
@@ -125,7 +134,34 @@ class WorkflowEngine:
         except BaseException:
             self.batch_uploader.abort()
             raise
-        logger.success("--- Finished ---")
+        elapsed = format_duration(time.monotonic() - started_at)
+        summary_parts: list[tuple[str, str]] = []
+        if self.config.rulesets:
+            summary_parts.append(
+                (format_count(len(self.config.rulesets), "ruleset"), "dim")
+            )
+        if self.config.providers:
+            summary_parts.append(
+                (format_count(len(self.config.providers), "provider"), "dim")
+            )
+        summary_parts.append((format_count(len(generated), "artifact"), "dim"))
+        if self.dry_run:
+            summary_parts.append(("dry-run", "warning"))
+        elif queued_uploads:
+            summary_parts.append((f"{len(queued_uploads)} uploaded", "dim"))
+        warning_count = sum(
+            1 for issue in artifact_result.issues if issue.severity == IssueSeverity.WARNING
+        )
+        error_count = sum(
+            1 for issue in artifact_result.issues if issue.severity == IssueSeverity.ERROR
+        )
+        if warning_count:
+            summary_parts.append((format_count(warning_count, "warning"), "warning"))
+        if error_count:
+            summary_parts.append(
+                (f"{format_count(error_count, 'allowed error')}", "warning")
+            )
+        logger.summary(True, f"Finished in {elapsed}", summary_parts)
         return WorkflowResult(
             generated=generated,
             uploaded=[] if self.dry_run else queued_uploads,
@@ -151,18 +187,36 @@ class WorkflowEngine:
             provider_service = ProviderLoaderService(
                 self.config_path, self.global_age_secret_key
             )
-            prepared_providers = {
-                item.name: provider_service.prepare(item, remote_loader)
-                for item in self.config.providers if item.parameterized
-            }
+            all_providers = self.config.providers
+            name_width = compute_column_width(
+                (item.name for item in all_providers), min_width=14, max_width=32
+            )
+            type_width = compute_column_width(
+                (item.provider_type for item in all_providers), min_width=6, max_width=12
+            )
+            if all_providers:
+                logger.section("Providers", len(all_providers))
+            prepared_providers = {}
+            for item in all_providers:
+                if item.parameterized:
+                    prepared = provider_service.prepare(item, remote_loader)
+                    provider_service.log_prepared_provider(
+                        item, prepared, name_width=name_width, type_width=type_width
+                    )
+                    prepared_providers[item.name] = prepared
             ordinary_config = (
                 replace(
                     self.config,
                     providers=tuple(
-                        item for item in self.config.providers if not item.parameterized
+                        item for item in all_providers if not item.parameterized
                     ),
                 )
                 if prepared_providers else self.config
+            )
+            provider_service.configure_layout(
+                show_section=False,
+                name_width=name_width,
+                type_width=type_width,
             )
             provider_result = provider_service.load(ordinary_config, remote_loader)
             artifact_result = ArtifactGenerationService(

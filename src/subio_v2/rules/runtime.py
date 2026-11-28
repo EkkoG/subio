@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -22,7 +23,14 @@ from subio_v2.core.rule_model import (
     RuleRenderResult,
     RuleSetConfig,
 )
-from subio_v2.infrastructure.logging import logger
+from subio_v2.infrastructure.logging import (
+    compute_column_width,
+    format_bytes,
+    format_count,
+    format_duration,
+    logger,
+    pad_display,
+)
 from subio_v2.infrastructure.remote import (
     RemoteLoadError,
     RemoteMetadata,
@@ -238,55 +246,111 @@ def load_rulesets(
     if not isinstance(ruleset_configs, (list, tuple)):
         raise ConfigError("Config section 'ruleset' must be a list")
 
-    for config in ruleset_configs:
-        if isinstance(config, RuleSetConfig):
-            name = config.name
-            url = config.url
-            user_agent = config.user_agent
-            selection = RuleSetInputSelection(
-                dialect=config.dialect,
-                behavior=config.behavior,
-                format=config.format,
+    if not ruleset_configs:
+        return store
+
+    ruleset_names = [
+        config.name
+        if isinstance(config, RuleSetConfig)
+        else config.get("name", "")
+        if isinstance(config, dict)
+        else ""
+        for config in ruleset_configs
+    ]
+    name_width = compute_column_width(
+        (name for name in ruleset_names if isinstance(name, str) and name),
+        min_width=14,
+        max_width=28,
+    )
+    total = len(ruleset_configs)
+    logger.section("Rulesets", total)
+
+    with logger.status("Loading rulesets...") as status:
+        for index, config in enumerate(ruleset_configs, start=1):
+            if isinstance(config, RuleSetConfig):
+                name = config.name
+                url = config.url
+                user_agent = config.user_agent
+                selection = RuleSetInputSelection(
+                    dialect=config.dialect,
+                    behavior=config.behavior,
+                    format=config.format,
+                )
+            else:
+                if not isinstance(config, dict):
+                    raise ConfigError("Entries in 'ruleset' must be objects")
+                name = config.get("name")
+                url = config.get("url")
+                user_agent = config.get("user_agent")
+                selection = RuleSetInputSelection.from_config(config)
+            if not isinstance(name, str) or not name:
+                raise ConfigError("Every remote ruleset must define a name")
+            if not isinstance(url, str) or not url:
+                raise ConfigError(f"Ruleset {name!r} must define a URL")
+            if user_agent is not None and not isinstance(user_agent, str):
+                raise ConfigError(f"Ruleset {name!r} user_agent must be a string")
+
+            callable_name = f"remote_{name}"
+            try:
+                validate_identifier(callable_name, "name")
+            except ValueError as exc:
+                raise ConfigError(str(exc)) from exc
+
+            codec = registry.get(selection)
+            status.update(f"Loading ruleset {index}/{total}: {name}")
+            started_at = time.monotonic()
+            try:
+                content = load_remote_resource(
+                    url,
+                    user_agent,
+                    loader=loader,
+                    metadata_sink=metadata_sink,
+                    resource_name=name,
+                )
+                if not content:
+                    raise ConfigError(f"Ruleset {name!r} is empty")
+
+                context = DialectContext(
+                    dialect=selection.dialect,
+                    format=selection.format,
+                )
+                parsed = codec.parse(name=callable_name, content=content, context=context)
+                model = _parameterize_headless(parsed.ruleset, parsed.issues)
+            except Exception as exc:
+                cause = type(exc.__cause__).__name__ if exc.__cause__ else type(exc).__name__
+                logger.item(
+                    "✗",
+                    "error",
+                    name,
+                    [(cause, "error")],
+                    label_width=name_width,
+                    level="error",
+                )
+                raise
+
+            elapsed = time.monotonic() - started_at
+            rule_count = sum(1 for entry in model.entries if isinstance(entry, BoundRule))
+            meta = metadata_sink.get(name) if metadata_sink is not None else None
+            state = meta.state if meta is not None else "network"
+            state_tag = {
+                "memory": "dedup",
+                "cache": "cached",
+                "not-modified": "304",
+                "stale": "stale",
+            }.get(state)
+            details = [format_bytes(len(content))]
+            details.append(state_tag or format_duration(elapsed))
+            logger.item(
+                "✓",
+                "success",
+                name,
+                [
+                    (pad_display(format_count(rule_count, "rule"), 11, align="right"), "dim"),
+                    (" · ".join(details), "dim"),
+                ],
+                label_width=name_width,
             )
-        else:
-            if not isinstance(config, dict):
-                raise ConfigError("Entries in 'ruleset' must be objects")
-            name = config.get("name")
-            url = config.get("url")
-            user_agent = config.get("user_agent")
-            selection = RuleSetInputSelection.from_config(config)
-        if not isinstance(name, str) or not name:
-            raise ConfigError("Every remote ruleset must define a name")
-        if not isinstance(url, str) or not url:
-            raise ConfigError(f"Ruleset {name!r} must define a URL")
-        if user_agent is not None and not isinstance(user_agent, str):
-            raise ConfigError(f"Ruleset {name!r} user_agent must be a string")
-
-        callable_name = f"remote_{name}"
-        try:
-            validate_identifier(callable_name, "name")
-        except ValueError as exc:
-            raise ConfigError(str(exc)) from exc
-
-        codec = registry.get(selection)
-        logger.info(f"Loading ruleset: {name}")
-        content = load_remote_resource(
-            url,
-            user_agent,
-            loader=loader,
-            metadata_sink=metadata_sink,
-            resource_name=name,
-        )
-        if not content:
-            raise ConfigError(f"Ruleset {name!r} is empty")
-
-        context = DialectContext(
-            dialect=selection.dialect,
-            format=selection.format,
-        )
-        parsed = codec.parse(name=callable_name, content=content, context=context)
-        model = _parameterize_headless(parsed.ruleset, parsed.issues)
-        store.register(callable_name, RuleSet(model))
+            store.register(callable_name, RuleSet(model))
 
     return store
 

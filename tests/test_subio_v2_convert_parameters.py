@@ -82,7 +82,7 @@ def test_actual_cli_keeps_literal_values_and_source_serializations(tmp_path, fam
     )
     assert result.returncode == 0, result.stderr
     assert CANARY not in result.stdout + result.stderr
-    assert "Generating artifact: out.yaml" in result.stdout and "Finished" in result.stdout
+    assert "out.yaml" in result.stdout and "Finished" in result.stdout
     assert "Traceback" not in result.stderr
     target = tmp_path / "dist" / "out.yaml"
     output = yaml.safe_load(target.read_text())
@@ -127,7 +127,7 @@ def test_defaults_only_convert_loads_config_once_and_redacts_live_diagnostics(
     output = capsys.readouterr()
     assert CANARY not in output.out + output.err
     assert "constructor <redacted>" in output.out and "run <redacted>" in output.out
-    assert "Generating artifact" in output.out and "Finished" in output.out
+    assert "out.yaml" in output.out and "Finished" in output.out
     assert yaml.safe_load((tmp_path / "dist" / "out.yaml").read_text())["values"]["credential"] == CANARY
     logger.info("LOGGER-RESTORED")
     assert "LOGGER-RESTORED" in capsys.readouterr().out
@@ -143,8 +143,8 @@ def test_ordinary_convert_keeps_constructor_and_workflow_diagnostics(tmp_path, m
     )
     assert _main(monkeypatch, path) == 0
     output = capsys.readouterr().out
-    assert "ordinary constructor" in output and "Processing provider" in output
-    assert "Generating artifact" in output and "Finished" in output
+    assert "ordinary constructor" in output and "Providers (1)" in output
+    assert "Artifacts (1)" in output and "out.yaml" in output and "Finished" in output
 
 
 def test_convert_prints_progress_before_failure_and_keeps_the_actual_reason(tmp_path, monkeypatch, capsys):
@@ -152,7 +152,7 @@ def test_convert_prints_progress_before_failure_and_keeps_the_actual_reason(tmp_
 
     def fail(engine, drafts):
         progress = capsys.readouterr().out
-        assert "Starting SubIO" in progress and "Generating artifact: out.yaml" in progress
+        assert "SubIO v2 · convert" in progress and "out.yaml" in progress
         assert CANARY not in progress
         logger.error("Publishing out.yaml failed: permission denied; credential=" + CANARY)
         raise PermissionError(13, "Permission denied", CANARY)
@@ -238,7 +238,7 @@ def test_undeclared_strings_and_empty_values_work_for_both_source_modes(
         assert output["proxies"][0]["name"] == CANARY
     captured = capsys.readouterr()
     assert CANARY not in captured.out + captured.err
-    assert "Generating artifact" in captured.out
+    assert "out.yaml" in captured.out and "Artifacts (1)" in captured.out
 
 
 @pytest.mark.parametrize("arguments,reason", [
@@ -472,7 +472,7 @@ def test_parameterized_parse_issues_print_details_and_preserve_existing_policy(
     assert CANARY not in output.out + output.err
     assert "port must be an integer or integer text" in " ".join(output.out.split())
     if allow_errors:
-        assert "continuing with 1 conversion error(s)" in output.out
+        assert "1 error (allowed)" in output.out
         assert yaml.safe_load((tmp_path / "dist" / "out.yaml").read_text())["proxies"] == []
     else:
         assert not (tmp_path / "dist").exists()
