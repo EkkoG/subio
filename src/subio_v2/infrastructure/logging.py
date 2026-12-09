@@ -10,29 +10,22 @@ from rich.console import Console
 from rich.text import Text
 from rich.theme import Theme
 
-# Custom theme: restrained, legible on both dark and light terminals.
-custom_theme = Theme(
-    {
-        "info": "cyan",
-        "warning": "yellow",
-        "error": "bold red",
-        "success": "green",
-        "highlight": "magenta",
-        "accent": "bold",
-        "badge": "cyan",
-        "tag": "magenta",
-        "dim": "dim",
-        "tree": "bright_black",
-        "diff_add": "green",
-        "diff_del": "red",
-    }
-)
+custom_theme = Theme({
+    "info": "cyan", "warning": "yellow", "error": "bold red", "success": "green",
+    "highlight": "magenta", "accent": "bold", "badge": "cyan", "tag": "magenta",
+    "dim": "dim", "tree": "bright_black", "diff_add": "green", "diff_del": "red",
+})
 
 _LINE_FIELD_RE = re.compile(r"^line\s+(\d+)$")
+_TIMEOUT_ERRORS = frozenset({
+    "ReadTimeout", "ReadTimeoutError", "ConnectTimeout", "ConnectTimeoutError",
+    "Timeout", "TimeoutError",
+})
+_CONNECTION_ERRORS = frozenset({"ConnectionError", "NewConnectionError", "MaxRetryError"})
+_DIFF_ICONS = {"A": ("+", "diff_add"), "D": ("-", "diff_del"), "M": ("~", "warning")}
 
 
 def format_bytes(size: int) -> str:
-    """Format byte counts in compact human-readable units."""
     if size < 1024:
         return f"{size} B"
     if size < 1024 * 1024:
@@ -41,10 +34,8 @@ def format_bytes(size: int) -> str:
 
 
 def format_duration(seconds: float) -> str:
-    """Format elapsed durations compactly."""
     if seconds < 1.0:
-        ms = int(round(seconds * 1000))
-        return f"{ms}ms"
+        return f"{int(round(seconds * 1000))}ms"
     if seconds < 60.0:
         return f"{seconds:.1f}s"
     minutes, rem = divmod(seconds, 60.0)
@@ -52,7 +43,6 @@ def format_duration(seconds: float) -> str:
 
 
 def format_count(count: int, singular: str, plural: str | None = None) -> str:
-    """Format a count with proper singular/plural noun."""
     noun = singular if count == 1 else (plural or f"{singular}s")
     return f"{count} {noun}"
 
@@ -64,25 +54,16 @@ def friendly_error_reason(exc: BaseException) -> str:
     while current is not None and current not in chain:
         chain.append(current)
         current = current.__cause__
-
     for item in reversed(chain):
         name = type(item).__name__
-        if name in {
-            "ReadTimeout",
-            "ReadTimeoutError",
-            "ConnectTimeout",
-            "ConnectTimeoutError",
-            "Timeout",
-            "TimeoutError",
-        }:
+        if name in _TIMEOUT_ERRORS:
             return "request timed out"
         if name == "SSLError":
             return "TLS handshake failed"
-        if name in {"ConnectionError", "NewConnectionError", "MaxRetryError"}:
+        if name in _CONNECTION_ERRORS:
             return "connection failed"
         if name == "HTTPError":
-            response = getattr(item, "response", None)
-            status = getattr(response, "status_code", None)
+            status = getattr(getattr(item, "response", None), "status_code", None)
             return f"HTTP {status}" if isinstance(status, int) else "HTTP error"
         if isinstance(item, FileNotFoundError):
             return "file not found"
@@ -92,50 +73,31 @@ def friendly_error_reason(exc: BaseException) -> str:
 
 
 def display_width(text: str) -> int:
-    """Return terminal cell width of text (handling CJK and emoji)."""
     return cell_len(text)
 
 
-def compute_column_width(
-    names: Iterable[str],
-    *,
-    min_width: int = 12,
-    max_width: int = 34,
-) -> int:
-    """Choose a balanced display column width for aligned CLI rows."""
-    widest = 0
-    for name in names:
-        width = display_width(name)
-        if width <= max_width and width > widest:
-            widest = width
+def compute_column_width(names: Iterable[str], *, min_width: int = 12, max_width: int = 34) -> int:
+    widest = max((w for name in names if (w := cell_len(name)) <= max_width), default=0)
     return max(min_width, widest) if widest else min_width
 
 
 def pad_display(text: str, width: int, *, align: str = "left") -> str:
-    """Pad text to a target terminal cell width."""
-    pad = max(0, width - display_width(text))
+    pad = max(0, width - cell_len(text))
     if not pad:
         return text
-    if align == "right":
-        return (" " * pad) + text
-    return text + (" " * pad)
+    return (" " * pad) + text if align == "right" else text + (" " * pad)
 
 
 def summarize_names(names: Sequence[str], *, limit: int = 3) -> str:
-    """Deduplicate and compact a sequence of item names for inline previews."""
     counts = Counter(names)
-    ordered: list[str] = []
-    for name, count in counts.items():
-        ordered.append(f"{name} ×{count}" if count > 1 else name)
+    ordered = [f"{name} ×{count}" if count > 1 else name for name, count in counts.items()]
     if limit <= 0 or len(ordered) <= limit:
         return ", ".join(ordered)
-    shown = ordered[:limit]
-    remaining_entries = sum(counts[name] for name in list(counts)[limit:])
-    return f"{', '.join(shown)}, +{remaining_entries} more"
+    remaining = sum(counts[name] for name in list(counts)[limit:])
+    return f"{', '.join(ordered[:limit])}, +{remaining} more"
 
 
 def compact_line_fields(fields: Sequence[str | None]) -> str | None:
-    """Compact repeated 'line N' fields into readable ranges like 'lines 2-6'."""
     line_numbers: list[int] = []
     other: list[str] = []
     for field in fields:
@@ -146,21 +108,19 @@ def compact_line_fields(fields: Sequence[str | None]) -> str | None:
             line_numbers.append(int(match.group(1)))
         elif field not in other:
             other.append(field)
-
     parts: list[str] = []
     if line_numbers:
-        unique_lines = sorted(set(line_numbers))
+        unique = sorted(set(line_numbers))
         ranges: list[str] = []
-        start = prev = unique_lines[0]
-        for num in unique_lines[1:]:
+        start = prev = unique[0]
+        for num in unique[1:]:
             if num == prev + 1:
                 prev = num
             else:
                 ranges.append(f"{start}" if start == prev else f"{start}-{prev}")
                 start = prev = num
         ranges.append(f"{start}" if start == prev else f"{start}-{prev}")
-        prefix = "line" if len(unique_lines) == 1 else "lines"
-        parts.append(f"{prefix} {', '.join(ranges)}")
+        parts.append(f"{'line' if len(unique) == 1 else 'lines'} {', '.join(ranges)}")
     parts.extend(other)
     return ", ".join(parts) if parts else None
 
@@ -169,7 +129,7 @@ class _SilentStatus:
     def __enter__(self):
         return self
 
-    def __exit__(self, exc_type, exc_value, traceback):
+    def __exit__(self, *_):
         return False
 
     def update(self, message: str):
@@ -178,9 +138,7 @@ class _SilentStatus:
 
 class _RedactedStatus:
     def __init__(self, status, redact, *, on_exit=None):
-        self._status = status
-        self._redact = redact
-        self._on_exit = on_exit
+        self._status, self._redact, self._on_exit = status, redact, on_exit
 
     def __enter__(self):
         self._status.__enter__()
@@ -220,11 +178,12 @@ class Logger:
         for value in values:
             if not isinstance(value, str) or not value:
                 continue
-            variants.update((value, repr(value)[1:-1]))
-            variants.update(
-                json.dumps(value, ensure_ascii=ascii_only)[1:-1]
-                for ascii_only in (False, True)
-            )
+            variants.update((
+                value,
+                repr(value)[1:-1],
+                json.dumps(value, ensure_ascii=False)[1:-1],
+                json.dumps(value, ensure_ascii=True)[1:-1],
+            ))
         self._redactions = tuple(sorted(variants, key=len, reverse=True))
         try:
             yield
@@ -247,12 +206,19 @@ class Logger:
 
     @contextmanager
     def at_level(self, level: str):
-        previous = self._level
-        self._level = LOG_LEVELS[level]
+        previous, self._level = self._level, LOG_LEVELS[level]
         try:
             yield
         finally:
             self._level = previous
+
+    @contextmanager
+    def silenced(self):
+        previous, self._quiet = self._quiet, True
+        try:
+            yield
+        finally:
+            self._quiet = previous
 
     def _enabled(self, level: str) -> bool:
         return not self._quiet and LOG_LEVELS[level] >= self._level
@@ -267,36 +233,21 @@ class Logger:
             return
         self.console.print()
 
-    def _emit(
-        self,
-        level: str,
-        label: str,
-        icon: str,
-        style: str,
-        message: str,
-        *,
-        message_style: str = "none",
-    ):
+    def _text(self, *parts: tuple[str, str]) -> Text:
+        text = Text()
+        for value, style in parts:
+            text.append(self._redact(value), style=style)
+        return text
+
+    def _emit(self, level: str, label: str, icon: str, style: str, message: str, *, message_style: str = "none"):
         if not self._enabled(level):
             return
-        text = Text()
         if self._timestamps:
             stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
-            text.append(f"{stamp} ", style="dim")
-            text.append(f"{label}: ", style=style)
+            parts = [(f"{stamp} ", "dim"), (f"{label}: ", style), (message, message_style)]
         else:
-            text.append(f"{icon} ", style=style)
-        text.append(self._redact(message), style=message_style)
-        self._print(text)
-
-    @contextmanager
-    def silenced(self):
-        previous = self._quiet
-        self._quiet = True
-        try:
-            yield
-        finally:
-            self._quiet = previous
+            parts = [(f"{icon} ", style), (message, message_style)]
+        self._print(self._text(*parts))
 
     def info(self, message: str):
         self._emit("info", "INFO", "·", "info", message)
@@ -317,177 +268,102 @@ class Logger:
         self._emit("critical", "CRITICAL", "✗", "error", message)
 
     def step(self, message: str):
-        if not self._enabled("info"):
-            return
-        text = Text()
-        text.append("▸ ", style="bold cyan")
-        text.append(self._redact(message), style="accent")
-        self._print(text)
+        if self._enabled("info"):
+            self._print(self._text(("▸ ", "bold cyan"), (message, "accent")))
 
     def dim(self, message: str):
-        if not self._enabled("info"):
-            return
-        self._print(Text(self._redact(message), style="dim"))
+        if self._enabled("info"):
+            self._print(self._text((message, "dim")))
 
-    def header(
-        self,
-        title: str,
-        subtitle: str | None = None,
-        *,
-        badge: str | None = None,
-    ):
+    def header(self, title: str, subtitle: str | None = None, *, badge: str | None = None):
         if not self._enabled("info"):
             return
-        text = Text()
-        text.append(self._redact(title), style="accent")
+        parts: list[tuple[str, str]] = [(title, "accent")]
         if subtitle:
-            text.append("  ", style="none")
-            text.append(self._redact(subtitle), style="dim")
+            parts.extend((("  ", "none"), (subtitle, "dim")))
         if badge:
-            text.append("  ", style="none")
-            text.append(self._redact(badge), style="warning")
-        self._print(text)
+            parts.extend((("  ", "none"), (badge, "warning")))
+        self._print(self._text(*parts))
 
     def section(self, title: str, count: int | None = None):
         if not self._enabled("info"):
             return
-        text = Text()
-        text.append(self._redact(title), style="accent")
+        parts: list[tuple[str, str]] = [(title, "accent")]
         if count is not None:
-            text.append(f" ({count})", style="dim")
+            parts.append((f" ({count})", "dim"))
         self._print_blank()
-        self._print(text)
+        self._print(self._text(*parts))
 
     def item(
-        self,
-        icon: str,
-        icon_style: str,
-        label: str,
-        columns: Sequence[tuple[str, str]] = (),
-        *,
-        label_width: int = 0,
-        label_style: str = "none",
-        level: str = "info",
+        self, icon: str, icon_style: str, label: str, columns: Sequence[tuple[str, str]] = (),
+        *, label_width: int = 0, label_style: str = "none", level: str = "info",
     ):
         if not self._enabled(level):
             return
         redacted_label = self._redact(label)
-        text = Text()
-        text.append("  ", style="none")
-        text.append(f"{icon} ", style=icon_style)
-        if label_width > 0:
-            text.append(pad_display(redacted_label, label_width), style=label_style)
-        else:
-            text.append(redacted_label, style=label_style)
+        rendered_label = pad_display(redacted_label, label_width) if label_width > 0 else redacted_label
+        parts: list[tuple[str, str]] = [("  ", "none"), (f"{icon} ", icon_style), (rendered_label, label_style)]
         for value, style in columns:
-            if not value:
-                continue
-            text.append("  ", style="none")
-            text.append(self._redact(value), style=style)
-        self._print(text)
+            if value:
+                parts.extend((("  ", "none"), (value, style)))
+        self._print(self._text(*parts))
 
     def tree_line(
-        self,
-        branch: str,
-        tag: str | None,
-        tag_style: str,
-        message: str,
-        *,
-        message_style: str = "none",
-        extra: str | None = None,
-        extra_style: str = "dim",
-        level: str = "info",
+        self, branch: str, tag: str | None, tag_style: str, message: str,
+        *, message_style: str = "none", extra: str | None = None, extra_style: str = "dim", level: str = "info",
     ):
         if not self._enabled(level):
             return
-        text = Text()
-        text.append(f"    {branch} ", style="tree")
+        parts: list[tuple[str, str]] = [(f"    {branch} ", "tree")]
         if tag:
-            text.append(pad_display(self._redact(tag), 5), style=tag_style)
-            text.append(" ", style="none")
-        text.append(self._redact(message), style=message_style)
+            parts.extend(((pad_display(self._redact(tag), 5), tag_style), (" ", "none")))
+        parts.append((message, message_style))
         if extra:
-            text.append("  ", style="none")
-            text.append(self._redact(extra), style=extra_style)
-        self._print(text)
+            parts.extend((("  ", "none"), (extra, extra_style)))
+        self._print(self._text(*parts))
 
     def diff_file_line(
-        self,
-        branch: str,
-        status: str,
-        filename: str,
-        added: int | None,
-        deleted: int | None,
-        *,
-        name_width: int = 0,
-        add_width: int = 0,
-        del_width: int = 0,
+        self, branch: str, status: str, filename: str, added: int | None, deleted: int | None,
+        *, name_width: int = 0, add_width: int = 0, del_width: int = 0,
     ):
         if not self._enabled("info"):
             return
-        icon, icon_style = {
-            "A": ("+", "diff_add"),
-            "D": ("-", "diff_del"),
-            "M": ("~", "warning"),
-        }.get(status, ("~", "dim"))
+        icon, icon_style = _DIFF_ICONS.get(status, ("~", "dim"))
         redacted_name = self._redact(filename)
-        text = Text()
-        text.append(f"    {branch} ", style="tree")
-        text.append(f"{icon} ", style=icon_style)
-        if name_width > 0:
-            text.append(pad_display(redacted_name, name_width), style="none")
-        else:
-            text.append(redacted_name, style="none")
+        rendered_name = pad_display(redacted_name, name_width) if name_width > 0 else redacted_name
+        parts: list[tuple[str, str]] = [(f"    {branch} ", "tree"), (f"{icon} ", icon_style), (rendered_name, "none")]
         if added is None and deleted is None:
-            text.append("  binary", style="dim")
+            parts.append(("  binary", "dim"))
         else:
-            if add_width > 0:
-                add_text = f"+{added:,}" if added else ""
-                text.append("  ", style="none")
-                text.append(
-                    pad_display(add_text, add_width, align="right"),
-                    style="diff_add" if add_text else "none",
-                )
-            if del_width > 0:
-                del_text = f"-{deleted:,}" if deleted else ""
-                text.append("  ", style="none")
-                text.append(
-                    pad_display(del_text, del_width, align="right"),
-                    style="diff_del" if del_text else "none",
-                )
-        self._print(text)
+            for count, prefix, width, style in (
+                (added, "+", add_width, "diff_add"),
+                (deleted, "-", del_width, "diff_del"),
+            ):
+                if width > 0:
+                    text_val = f"{prefix}{count:,}" if count else ""
+                    parts.extend((("  ", "none"), (pad_display(text_val, width, align="right"), style if text_val else "none")))
+        self._print(self._text(*parts))
 
-    def summary(
-        self,
-        ok: bool,
-        message: str,
-        parts: Sequence[tuple[str, str]] = (),
-    ):
-        level = "info" if ok else "error"
-        if not self._enabled(level):
+    def summary(self, ok: bool, message: str, parts: Sequence[tuple[str, str]] = ()):
+        if not self._enabled("info" if ok else "error"):
             return
-        text = Text()
-        text.append("✓ " if ok else "✗ ", style="success" if ok else "error")
-        text.append(self._redact(message), style="accent" if ok else "error")
+        items: list[tuple[str, str]] = [
+            ("✓ " if ok else "✗ ", "success" if ok else "error"),
+            (message, "accent" if ok else "error"),
+        ]
         for value, style in parts:
-            if not value:
-                continue
-            text.append(" · ", style="tree")
-            text.append(self._redact(value), style=style)
+            if value:
+                items.extend(((" · ", "tree"), (value, style)))
         self._print_blank()
-        self._print(text)
+        self._print(self._text(*items))
 
     def status(self, message: str):
         if not self._enabled("info"):
             return _SilentStatus()
-
-        def _mark_blank():
-            self._pending_blank = True
-
         return _RedactedStatus(
             self.console.status(Text(self._redact(message), style="dim"), spinner="dots"),
             self._redact,
-            on_exit=_mark_blank,
+            on_exit=lambda: setattr(self, "_pending_blank", True),
         )
 
 

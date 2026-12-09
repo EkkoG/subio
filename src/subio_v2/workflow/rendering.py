@@ -12,26 +12,16 @@ from subio_v2.core.errors import ConfigError
 from subio_v2.core.parameters import ParameterValue
 from subio_v2.infrastructure.logging import Logger
 from subio_v2.infrastructure.remote import RunRemoteLoader
-from subio_v2.rules.runtime import (
-    RuleSetStore,
-    load_rulesets,
-    load_snippets,
-    merge_stores,
-)
-from subio_v2.workflow.artifacts import (
-    ArtifactGenerationResult,
-    ArtifactGenerationService,
-)
+from subio_v2.rules.runtime import RuleSetStore, load_rulesets, load_snippets, merge_stores
+from subio_v2.workflow.artifacts import ArtifactGenerationResult, ArtifactGenerationService
 from subio_v2.workflow.config import RunConfig
-from subio_v2.workflow.providers import (
-    PreparedProvider,
-    ProviderLoaderService,
-    ProviderLoadResult,
-)
+from subio_v2.workflow.providers import PreparedProvider, ProviderLoaderService, ProviderLoadResult
 from subio_v2.workflow.template import PreparedTemplates, resolve_template_dir
 
 if TYPE_CHECKING:
     from subio_v2.workflow.selectors import SelectorEngine
+
+_EMPTY_TEMPLATES = PreparedTemplates(MappingProxyType({}), MappingProxyType({}), frozenset())
 
 
 @dataclass(frozen=True)
@@ -59,25 +49,12 @@ class PreparedArtifact:
     def __post_init__(self) -> None:
         from subio_v2.workflow.selectors import SelectorEngine
 
-        object.__setattr__(
-            self, "subscription_user_info", _aggregate_subscription_user_info(self._providers)
-        )
-        object.__setattr__(
-            self, "_selector_engine", SelectorEngine(self._config.selectors)
-        )
+        object.__setattr__(self, "subscription_user_info", _aggregate_subscription_user_info(self._providers))
+        object.__setattr__(self, "_selector_engine", SelectorEngine(self._config.selectors))
 
-    def render(
-        self, file_name: str, parameters: Mapping[str, ParameterValue]
-    ) -> PreparedRenderResult:
+    def render(self, file_name: str, parameters: Mapping[str, ParameterValue]) -> PreparedRenderResult:
         artifact = self._config.artifacts[0]
-        selected = next(
-            (
-                (name, user)
-                for name, user in artifact.output_names()
-                if name == file_name
-            ),
-            None,
-        )
+        selected = next(((n, u) for n, u in artifact.output_names() if n == file_name), None)
         if selected is None:
             raise ConfigError("Unknown subscription filename")
         parameters = MappingProxyType(dict(parameters))
@@ -113,13 +90,11 @@ class PreparedArtifact:
         return PreparedRenderResult(providers, result)
 
 
-def _aggregate_subscription_user_info(
-    providers: tuple[PreparedProvider, ...],
-) -> Mapping[str, int]:
+def _aggregate_subscription_user_info(providers: tuple[PreparedProvider, ...]) -> Mapping[str, int]:
     seen: set[tuple[str, str]] = set()
     upload = download = total = 0
     has_traffic = unlimited = False
-    expire = None
+    expire: int | None = None
     for provider in providers:
         if not provider.config.url:
             continue
@@ -138,13 +113,10 @@ def _aggregate_subscription_user_info(
             total += info["total"]
             unlimited = unlimited or info["total"] == 0
         reported_expire = info.get("expire")
-        if reported_expire is not None:
-            if expire is None or expire == 0:
-                expire = reported_expire
-            elif 0 < reported_expire < expire:
-                expire = reported_expire
+        if reported_expire is not None and (expire is None or expire == 0 or 0 < reported_expire < expire):
+            expire = reported_expire
     total = 0 if unlimited else total
-    result = {}
+    result: dict[str, int] = {}
     if has_traffic and max(upload, download, total) <= 2**63 - 1:
         result.update(upload=upload, download=download, total=total)
     if expire is not None:
@@ -162,20 +134,17 @@ class PreparedRound:
 
 def service_error_detail(exc: BaseException) -> str:
     """Describe failures without formatting exceptions or their source text."""
-    parts = []
-    seen = set()
+    parts: list[str] = []
+    seen: set[int] = set()
     current: BaseException | None = exc
     while current is not None and id(current) not in seen and len(parts) < 8:
         seen.add(id(current))
         detail = type(current).__name__
         line, column = getattr(current, "lineno", None), getattr(current, "colno", None)
-        mark = getattr(current, "problem_mark", None)
-        if mark is not None:
+        if (mark := getattr(current, "problem_mark", None)) is not None:
             line, column = mark.line + 1, mark.column + 1
         if type(line) is int and line > 0:
-            detail += f" at line {line}"
-            if type(column) is int and column > 0:
-                detail += f", column {column}"
+            detail += f" at line {line}" + (f", column {column}" if type(column) is int and column > 0 else "")
         status = getattr(getattr(current, "response", None), "status_code", None)
         if type(status) is int and 100 <= status <= 599:
             detail += f" (HTTP {status})"
@@ -188,6 +157,10 @@ def prepare_resources(
     config_path: str, config: RunConfig, service_logger: Logger | None = None
 ) -> PreparedRound:
     """Build private per-artifact candidates; retain no loader or publication state."""
+    def _log(level: str, msg: str) -> None:
+        if service_logger:
+            getattr(service_logger, level)(msg)
+
     loader = RunRemoteLoader(
         timeout=config.remote.timeout_seconds,
         max_bytes=config.remote.max_bytes,
@@ -198,114 +171,77 @@ def prepare_resources(
     failures: dict[str, PreparationFailure] = {}
     try:
         resolved_config = os.path.abspath(config_path)
-        config_dir = os.path.dirname(resolved_config)
-        config_basename = os.path.basename(resolved_config)
-        if service_logger:
-            service_logger.debug("Preparing shared rulesets and snippets")
+        config_dir, config_basename = os.path.dirname(resolved_config), os.path.basename(resolved_config)
+        _log("debug", "Preparing shared rulesets and snippets")
         try:
             rulesets = merge_stores(
                 load_snippets(os.path.join(config_dir, "snippet")),
                 load_rulesets(config.rulesets, loader=loader),
             )
-            if service_logger:
-                service_logger.debug(f"Shared rules prepared ({len(rulesets.names)} sets)")
+            _log("debug", f"Shared rules prepared ({len(rulesets.names)} sets)")
         except Exception as exc:
             detail = service_error_detail(exc)
-            if service_logger:
-                service_logger.error(
-                    f"Shared ruleset preparation failed: {detail}"
-                )
+            _log("error", f"Shared ruleset preparation failed: {detail}")
             return PreparedRound(
                 MappingProxyType({}),
-                MappingProxyType(
-                    {
-                        name: PreparationFailure("ruleset", detail=detail)
-                        for item in config.artifacts
-                        for name, _ in item.output_names()
-                    }
-                ),
+                MappingProxyType({
+                    name: PreparationFailure("ruleset", detail=detail)
+                    for item in config.artifacts
+                    for name, _ in item.output_names()
+                }),
             )
+
         service = ProviderLoaderService(config_path, config.age_secret_key)
         referenced = {name for item in config.artifacts for name in item.providers}
-        providers = {}
+        providers: dict[str, PreparedProvider] = {}
         provider_failures: dict[str, str] = {}
         for item in config.providers:
-            if item.name in referenced:
-                started = time.monotonic()
-                if service_logger:
-                    source_kind = "remote" if item.url else "local"
-                    service_logger.debug(f"Preparing provider {item.name!r} ({source_kind}, {item.provider_type})")
-                try:
-                    providers[item.name] = service.prepare(item, loader)
-                except Exception as exc:
-                    detail = service_error_detail(exc)
-                    provider_failures[item.name] = detail
-                    if service_logger:
-                        service_logger.warning(
-                            f"Provider {item.name!r} preparation failed: {detail}"
-                        )
-                else:
-                    if service_logger:
-                        service_logger.debug(f"Provider {item.name!r} prepared ({time.monotonic() - started:.3f}s)")
+            if item.name not in referenced:
+                continue
+            started = time.monotonic()
+            _log("debug", f"Preparing provider {item.name!r} ({'remote' if item.url else 'local'}, {item.provider_type})")
+            try:
+                providers[item.name] = service.prepare(item, loader)
+            except Exception as exc:
+                detail = service_error_detail(exc)
+                provider_failures[item.name] = detail
+                _log("warning", f"Provider {item.name!r} preparation failed: {detail}")
+            else:
+                _log("debug", f"Provider {item.name!r} prepared ({time.monotonic() - started:.3f}s)")
+
         template_dir, fallback_root = resolve_template_dir(config_path)
         roots = {item.template for item in config.artifacts if item.template}
-        templates = PreparedTemplates(
-            MappingProxyType({}), MappingProxyType({}), frozenset()
-        )
+        templates: PreparedTemplates | None = _EMPTY_TEMPLATES
         template_failure = "root template could not be loaded or compiled"
         if roots:
-            if service_logger:
-                service_logger.debug(f"Capturing templates for {len(roots)} configured roots")
+            _log("debug", f"Capturing templates for {len(roots)} configured roots")
             try:
                 templates = PreparedTemplates.capture(
-                    template_dir,
-                    roots,
-                    fallback_root=fallback_root,
-                    excluded_names=frozenset({config_basename}),
+                    template_dir, roots, fallback_root=fallback_root, excluded_names=frozenset({config_basename}),
                 )
             except Exception as exc:
                 templates = None
                 template_failure = service_error_detail(exc)
-                if service_logger:
-                    service_logger.error(
-                        f"Template capture failed: {template_failure}"
-                    )
+                _log("error", f"Template capture failed: {template_failure}")
+
         for artifact in config.artifacts:
+            output_names = [name for name, _ in artifact.output_names()]
             failed_provider = next((name for name in artifact.providers if name not in providers), None)
             if failed_provider is not None:
-                if service_logger:
-                    service_logger.warning(
-                        f"Artifact {artifact.name!r} unavailable: provider preparation failed"
-                    )
+                _log("warning", f"Artifact {artifact.name!r} unavailable: provider preparation failed")
                 failure = PreparationFailure("provider", detail=provider_failures.get(failed_provider, ""))
-                failures.update({name: failure for name, _ in artifact.output_names()})
-            elif artifact.template and (
-                templates is None or artifact.template in templates.failed_roots
-            ):
-                if service_logger:
-                    service_logger.warning(
-                        f"Artifact {artifact.name!r} unavailable: "
-                        f"template {artifact.template!r} preparation failed: {template_failure}"
-                    )
-                failures.update(
-                    {
-                        name: PreparationFailure("template", detail=template_failure)
-                        for name, _ in artifact.output_names()
-                    }
-                )
+                failures.update(dict.fromkeys(output_names, failure))
+            elif artifact.template and (templates is None or artifact.template in templates.failed_roots):
+                _log("warning", f"Artifact {artifact.name!r} unavailable: template {artifact.template!r} preparation failed: {template_failure}")
+                failures.update(dict.fromkeys(output_names, PreparationFailure("template", detail=template_failure)))
             else:
                 private_artifact = replace(
-                    artifact,
-                    options=MappingProxyType(copy.deepcopy(dict(artifact.options))),
+                    artifact, options=MappingProxyType(copy.deepcopy(dict(artifact.options)))
                 )
                 private_config = replace(
                     config,
                     artifacts=(private_artifact,),
-                    providers=tuple(
-                        item
-                        for item in config.providers
-                        if item.name in artifact.providers
-                    ),
+                    providers=tuple(p for p in config.providers if p.name in artifact.providers),
                     uploaders=(),
                     options=MappingProxyType(copy.deepcopy(dict(config.options))),
                 )
@@ -313,16 +249,10 @@ def prepare_resources(
                     private_config,
                     tuple(providers[name] for name in artifact.providers),
                     rulesets,
-                    templates
-                    or PreparedTemplates(
-                        MappingProxyType({}), MappingProxyType({}), frozenset()
-                    ),
+                    templates or _EMPTY_TEMPLATES,
                 )
-                candidates.update(
-                    {name: candidate for name, _ in artifact.output_names()}
-                )
-                if service_logger:
-                    service_logger.debug(f"Artifact {artifact.name!r} prepared ({len(artifact.output_names())} outputs)")
+                candidates.update(dict.fromkeys(output_names, candidate))
+                _log("debug", f"Artifact {artifact.name!r} prepared ({len(output_names)} outputs)")
         return PreparedRound(MappingProxyType(candidates), MappingProxyType(failures))
     finally:
         loader.close()

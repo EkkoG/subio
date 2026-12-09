@@ -147,13 +147,12 @@ def test_write_artifact_basic_yaml_and_text(tmp_path, monkeypatch):
     content_yaml = {"proxies": [{"name": "n1"}, {"name": "n2"}]}
     # Ensure dist exists
     (tmp_path / "dist").mkdir(exist_ok=True)
+    clash_cfg = ArtifactConfig(name="out.yaml", artifact_type="clash")
     rendered, issues = service._render_content(
-        content_yaml, None, "clash", {}, None, [], EmissionFragments(), "out.yaml", {}
+        content_yaml, clash_cfg, None, [], EmissionFragments(), {}
     )
     assert issues == []
-    first = service._stage(
-        "out.yaml", rendered, ArtifactConfig(name="out.yaml", artifact_type="clash"), None
-    )
+    first = service._stage("out.yaml", rendered, clash_cfg, None)
     eng.publisher.commit((first,))
     out1 = (tmp_path / "dist" / "out.yaml").read_text()
     # Should be YAML text containing proxies
@@ -162,13 +161,12 @@ def test_write_artifact_basic_yaml_and_text(tmp_path, monkeypatch):
 
     # Text content with template: should use renderer result
     service = artifact_service(eng)
+    surge_cfg = ArtifactConfig(name="out.txt", artifact_type="surge", template="tpl")
     rendered, issues = service._render_content(
-        "rawtext", "tpl", "surge", {}, None, [], EmissionFragments(), "out.txt", {}
+        "rawtext", surge_cfg, None, [], EmissionFragments(), {}
     )
     assert issues == []
-    second = service._stage(
-        "out.txt", rendered, ArtifactConfig(name="out.txt", artifact_type="surge"), None
-    )
+    second = service._stage("out.txt", rendered, surge_cfg, None)
     eng.publisher.commit((second,))
     out2 = (tmp_path / "dist" / "out.txt").read_text()
     assert out2 == "rendered"

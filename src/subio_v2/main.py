@@ -9,11 +9,7 @@ from pathlib import Path
 
 import click
 
-from subio_v2.core.errors import (
-    ConfigError,
-    ConfigParseError,
-    WorkflowError,
-)
+from subio_v2.core.errors import ConfigError, ConfigParseError, WorkflowError
 from subio_v2.infrastructure import age
 from subio_v2.infrastructure.files import atomic_write_bytes, filename_aliases
 from subio_v2.infrastructure.logging import LOG_LEVELS, logger
@@ -30,20 +26,13 @@ _CONFIG_HELP = "CONFIG: Path to config file"
 
 def find_default_config() -> str | None:
     """Find default config file by checking supported extensions."""
-    for ext in CONFIG_EXTENSIONS:
-        path = f"config{ext}"
-        if os.path.exists(path):
-            return path
-    return None
+    return next((f"config{ext}" for ext in CONFIG_EXTENSIONS if os.path.exists(f"config{ext}")), None)
 
 
 def _resolve_config_path(config: str | None) -> str | None:
     path = config or find_default_config()
     if not path or not os.path.exists(path):
-        logger.error(
-            "Config file not found. Looked for: "
-            + ", ".join(f"config{ext}" for ext in CONFIG_EXTENSIONS)
-        )
+        logger.error("Config file not found. Looked for: " + ", ".join(f"config{ext}" for ext in CONFIG_EXTENSIONS))
         return None
     return path
 
@@ -59,40 +48,22 @@ def _parse_param_pairs(raw_params: tuple[str, ...]) -> tuple[tuple[str, str], ..
 
 
 def _config_secrets(config) -> list[str]:
-    secrets: list[str] = [
-        config.age_secret_key,
-        *(provider.age_secret_key for provider in config.providers),
-    ]
+    secrets = [config.age_secret_key, *(provider.age_secret_key for provider in config.providers)]
     for uploader in config.uploaders:
         if isinstance(uploader.token, str) and uploader.token:
             resolved, _ = resolve_uploader_token(uploader.token)
             if resolved:
                 secrets.append(resolved)
-    for artifact in config.artifacts:
-        for spec in artifact.params.values():
-            if isinstance(spec.default, str) and spec.default:
-                secrets.append(spec.default)
+    secrets.extend(
+        spec.default for artifact in config.artifacts for spec in artifact.params.values()
+        if isinstance(spec.default, str) and spec.default
+    )
     return secrets
 
 
-def _write_report(report: dict, output_format: str, output: str | None) -> None:
-    content = render_report(report, output_format)
-    if output:
-        atomic_write_bytes(output, content.encode("utf-8"))
-        logger.info(f"Report written to {output}")
-    elif output_format == "json":
-        sys.stdout.write(content)
-    else:
-        print(content, end="")
-
-
 def _run_report(
-    config: str | None,
-    report_format: str,
-    output: str | None,
-    *,
-    compare_dist: bool = False,
-    providers_only: bool = False,
+    config: str | None, report_format: str, output: str | None,
+    *, compare_dist: bool = False, providers_only: bool = False,
 ) -> int:
     quiet = report_format == "json" and output is None
     with (logger.silenced() if quiet else nullcontext()), ExitStack() as scopes:
@@ -107,19 +78,22 @@ def _run_report(
                 if providers_only:
                     report = build_report(engine.load_providers())
                 else:
-                    preparation = engine.prepare()
+                    prep = engine.prepare()
                     report = build_report(
-                        preparation.provider_result,
-                        preparation.artifact_result,
+                        prep.provider_result, prep.artifact_result,
                         dist_dir=Path("dist") if compare_dist else None,
-                        ruleset_metadata=preparation.ruleset_metadata,
+                        ruleset_metadata=prep.ruleset_metadata,
                     )
             except WorkflowError as exc:
-                report = build_report(
-                    fatal_error=str(exc),
-                    extra_issues=tuple(getattr(exc, "issues", ())),
-                )
-    _write_report(report, report_format, output)
+                report = build_report(fatal_error=str(exc), extra_issues=tuple(getattr(exc, "issues", ())))
+    content = render_report(report, report_format)
+    if output:
+        atomic_write_bytes(output, content.encode("utf-8"))
+        logger.info(f"Report written to {output}")
+    elif report_format == "json":
+        sys.stdout.write(content)
+    else:
+        print(content, end="")
     return 1 if report["status"] == "error" else 0
 
 
@@ -132,7 +106,6 @@ def _subscription_qr(url: str) -> bytes:
     try:
         return qrcode.make(url, image_factory=SvgPathImage).to_string()
     except (qrcode.exceptions.DataOverflowError, ValueError):
-        # qrcode 8.2 can reject auto-fit version 41 with ValueError.
         raise ParameterError("Subscription URL exceeds QR code capacity") from None
 
 
@@ -147,11 +120,7 @@ def _age_identity(secret_key: str | None, identity_file: str | None) -> str:
         content = Path(identity_file).read_text(encoding="utf-8")
     except (OSError, UnicodeError, ValueError) as exc:
         raise _IdentityError("Cannot read identity file") from exc
-    identities = [
-        line.strip()
-        for line in content.splitlines()
-        if line.strip() and not line.lstrip().startswith("#")
-    ]
+    identities = [line.strip() for line in content.splitlines() if line.strip() and not line.lstrip().startswith("#")]
     if len(identities) != 1 or age.verify_secret_key(identities[0]) is not None:
         raise _IdentityError("Identity file requires one valid X25519 identity")
     return identities[0]
@@ -161,14 +130,12 @@ def _read_cli_bytes(source: str) -> bytes | None:
     if source == "-":
         return sys.stdin.buffer.read()
     try:
-        with open(source, "rb") as f:
-            return f.read()
+        return Path(source).read_bytes()
     except FileNotFoundError:
         logger.error(f"Source file not found: {source}")
-        return None
     except Exception as exc:
         logger.error(f"Failed to read source file: {exc}")
-        return None
+    return None
 
 
 def _write_cli_bytes(target: str, data: bytes, success_message: str) -> int:
@@ -186,10 +153,7 @@ def _write_cli_bytes(target: str, data: bytes, success_message: str) -> int:
 
 class _IntRangeType(click.ParamType):
     def __init__(self, name: str, message: str, *, min_value: int, max_value: int | None = None):
-        self.name = name
-        self._message = message
-        self._min = min_value
-        self._max = max_value
+        self.name, self._message, self._min, self._max = name, message, min_value, max_value
 
     def convert(self, value, param, ctx):
         try:
@@ -220,60 +184,26 @@ def _validate_param_values(ctx, param, values):
 
 def _add_report_options(command):
     command = click.option("--output", help="Write the report to a file")(command)
-    command = click.option(
-        "--format",
-        "report_format",
-        type=click.Choice(("text", "json")),
-        default="text",
-        show_default=True,
-        help="Output format",
-    )(command)
-    command = click.argument("config", required=False)(command)
-    return command
+    command = click.option("--format", "report_format", type=click.Choice(("text", "json")), default="text", show_default=True, help="Output format")(command)
+    return click.argument("config", required=False)(command)
 
 
-@click.group(
-    "subio",
-    context_settings={"help_option_names": ["-h", "--help"]},
-    invoke_without_command=True,
-    help="Convert and manage proxy subscriptions.",
-)
+@click.group("subio", context_settings={"help_option_names": ["-h", "--help"]}, invoke_without_command=True, help="Convert and manage proxy subscriptions.")
 @click.pass_context
 def cli(ctx):
-    """Convert and manage proxy subscriptions."""
     if ctx.invoked_subcommand is None:
         click.echo(ctx.get_help())
 
 
-@cli.command(
-    "init",
-    help="Create a starter project.",
-    epilog="DIRECTORY: Target directory (must be new or empty)",
-)
+@cli.command("init", help="Create a starter project.", epilog="DIRECTORY: Target directory (must be new or empty)")
 @click.argument("directory", default=".", required=False)
-@click.option(
-    "--preset",
-    type=click.Choice(STARTER_PRESETS),
-    default="basic",
-    show_default=True,
-    help="Starter project layout",
-)
-@click.option(
-    "--target",
-    "targets",
-    type=click.Choice(STARTER_TARGETS),
-    multiple=True,
-    help="Output target (repeatable; default: mihomo)",
-)
+@click.option("--preset", type=click.Choice(STARTER_PRESETS), default="basic", show_default=True, help="Starter project layout")
+@click.option("--target", "targets", type=click.Choice(STARTER_TARGETS), multiple=True, help="Output target (repeatable; default: mihomo)")
 def init_command(directory, preset, targets):
     from subio_v2.workflow.starter import initialize_project
 
     try:
-        config_path = initialize_project(
-            Path(directory),
-            preset=preset,
-            targets=tuple(targets or ("mihomo",)),
-        )
+        config_path = initialize_project(Path(directory), preset=preset, targets=tuple(targets or ("mihomo",)))
     except (OSError, ValueError) as exc:
         logger.error(f"Project initialization failed: {exc}")
         return 1
@@ -282,31 +212,12 @@ def init_command(directory, preset, targets):
     return 0
 
 
-@cli.command(
-    "links",
-    cls=_RedactingCommand,
-    help="Print subscription and client import URLs.",
-    epilog=_CONFIG_HELP,
-)
+@cli.command("links", cls=_RedactingCommand, help="Print subscription and client import URLs.", epilog=_CONFIG_HELP)
 @click.argument("config", required=False)
 @click.option("--base-url", required=True, metavar="URL", help="Public server URL, including any path prefix")
 @click.option("--artifact", metavar="NAME", help="Filter to a single output filename")
-@click.option(
-    "--param",
-    "param",
-    multiple=True,
-    metavar="NAME=VALUE",
-    callback=_validate_param_values,
-    help="Bind a template parameter (repeatable, literal value)",
-)
-@click.option(
-    "--format",
-    "report_format",
-    type=click.Choice(("text", "json")),
-    default="text",
-    show_default=True,
-    help="Output format",
-)
+@click.option("--param", "param", multiple=True, metavar="NAME=VALUE", callback=_validate_param_values, help="Bind a template parameter (repeatable, literal value)")
+@click.option("--format", "report_format", type=click.Choice(("text", "json")), default="text", show_default=True, help="Output format")
 @click.option("--output", help="Write links to a file instead of stdout")
 @click.option("--qr", metavar="SVG_FILE", help="Write a QR code SVG for a single output (requires subio[qr])")
 def links_command(config, base_url, artifact, param, report_format, output, qr):
@@ -317,13 +228,9 @@ def links_command(config, base_url, artifact, param, report_format, output, qr):
         config_path = config or find_default_config()
         if config_path is None:
             raise ParameterError("Config file not found")
-        loaded = ConfigLoader.load(config_path)
         links = build_subscription_links(
-            loaded,
-            base_url,
-            os.environ.get("SUBIO_RENDER_TOKEN", ""),
-            artifact_name=artifact,
-            parameter_pairs=pairs,
+            ConfigLoader.load(config_path), base_url, os.environ.get("SUBIO_RENDER_TOKEN", ""),
+            artifact_name=artifact, parameter_pairs=pairs,
         )
         if qr and len(links) != 1:
             raise ParameterError("Select one output with --artifact to create a QR code")
@@ -331,12 +238,12 @@ def links_command(config, base_url, artifact, param, report_format, output, qr):
             raise ParameterError("Link output and QR output must use different files")
         qr_svg = _subscription_qr(links[0].url) if qr else None
         if qr and output:
-            output_path, qr_path = Path(output).resolve(), Path(qr).resolve()
-            output_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path, qr_path = Path(output).resolve(), Path(qr).resolve()
+            out_path.parent.mkdir(parents=True, exist_ok=True)
             qr_path.parent.mkdir(parents=True, exist_ok=True)
-            if output_path.parent.samefile(qr_path.parent):
-                aliases = filename_aliases(output_path.parent, (output_path.name, qr_path.name))
-                if aliases[output_path.name] == aliases[qr_path.name]:
+            if out_path.parent.samefile(qr_path.parent):
+                aliases = filename_aliases(out_path.parent, (out_path.name, qr_path.name))
+                if aliases[out_path.name] == aliases[qr_path.name]:
                     raise ParameterError("Link output and QR output must use different files")
         if report_format == "json":
             content = json.dumps([asdict(link) for link in links], ensure_ascii=False, indent=2) + "\n"
@@ -348,10 +255,10 @@ def links_command(config, base_url, artifact, param, report_format, output, qr):
             )
         if output:
             atomic_write_bytes(output, content.encode("utf-8"))
+        else:
+            sys.stdout.write(content)
         if qr_svg is not None:
             atomic_write_bytes(qr, qr_svg)
-        if not output:
-            sys.stdout.write(content)
     except ParameterError as exc:
         logger.error(str(exc))
         return 1
@@ -364,37 +271,22 @@ def links_command(config, base_url, artifact, param, report_format, output, qr):
     return 0
 
 
-@cli.command(
-    "convert",
-    cls=_RedactingCommand,
-    short_help="Convert subscriptions",
-    help="Build subscription artifacts from a config file.",
-    epilog=_CONFIG_HELP,
-)
+@cli.command("convert", cls=_RedactingCommand, short_help="Convert subscriptions", help="Build subscription artifacts from a config file.", epilog=_CONFIG_HELP)
 @click.argument("config", required=False)
 @click.option("--dry-run", is_flag=True, help="Build and validate locally without uploading")
 @click.option("--clean-gist", is_flag=True, help="Remove existing files from the Gist before pushing")
 @click.option("--write-manifest", is_flag=True, help="Write a manifest file to dist/")
 @click.option("--clean-dist", is_flag=True, help="Remove stale files tracked by the previous manifest")
-@click.option(
-    "--param",
-    "param",
-    multiple=True,
-    metavar="NAME=VALUE",
-    callback=_validate_param_values,
-    help="Bind a template parameter (repeatable, literal value)",
-)
+@click.option("--param", "param", multiple=True, metavar="NAME=VALUE", callback=_validate_param_values, help="Bind a template parameter (repeatable, literal value)")
 @click.option("-v", "--verbose", is_flag=True, help="Show per-node diagnostics and upload details")
 def convert_command(config, dry_run, clean_gist, write_manifest, clean_dist, param, verbose):
     parameter_mode = bool(param)
     redactions = [raw.partition("=")[2] for raw in param]
+    level_ctx = lambda: logger.at_level("debug") if verbose else nullcontext()
+    redact_ctx = lambda: logger.redacting(redactions) if any(redactions) else nullcontext()
     try:
-        with (
-            logger.at_level("debug") if verbose else nullcontext(),
-            logger.redacting(redactions) if any(redactions) else nullcontext(),
-        ):
+        with level_ctx(), redact_ctx():
             parameter_pairs = _parse_param_pairs(param)
-            # Check transport-independent limits even when there are no artifacts.
             normalize_parameters({}, parameter_pairs)
             config_path = _resolve_config_path(config)
             if config_path is None:
@@ -404,18 +296,11 @@ def convert_command(config, dry_run, clean_gist, write_manifest, clean_dist, par
             loaded = ConfigLoader.load(config_path)
         parameter_mode = parameter_mode or any(item.parameterized for item in loaded.providers)
         redactions.extend(_config_secrets(loaded))
-        with (
-            logger.at_level("debug") if verbose else nullcontext(),
-            logger.redacting(redactions) if any(redactions) else nullcontext(),
-        ):
+        with level_ctx(), redact_ctx():
             WorkflowEngine(
-                config_path,
-                dry_run=dry_run,
-                clean_gist=clean_gist,
-                write_manifest=write_manifest,
-                clean_dist=clean_dist,
-                parameter_pairs=parameter_pairs,
-                config=loaded,
+                config_path, dry_run=dry_run, clean_gist=clean_gist,
+                write_manifest=write_manifest, clean_dist=clean_dist,
+                parameter_pairs=parameter_pairs, config=loaded,
             ).run()
     except ConfigParseError as exc:
         with logger.redacting(redactions):
@@ -424,7 +309,7 @@ def convert_command(config, dry_run, clean_gist, write_manifest, clean_dist, par
     except Exception as exc:
         if not parameter_mode and not isinstance(exc, WorkflowError):
             raise
-        with logger.redacting(redactions) if any(redactions) else nullcontext():
+        with redact_ctx():
             logger.error(f"{type(exc).__name__}: {exc}" if parameter_mode else str(exc))
         return 1
     return 0
@@ -432,44 +317,11 @@ def convert_command(config, dry_run, clean_gist, write_manifest, clean_dist, par
 
 @cli.command("serve", help="Start the HTTP rendering server.", epilog=_CONFIG_HELP)
 @click.argument("config", required=False)
-@click.option(
-    "--host",
-    default="127.0.0.1",
-    metavar="HOST",
-    show_default=True,
-    help="Address to bind (use 0.0.0.0 for all IPv4 interfaces)",
-)
-@click.option(
-    "--port",
-    type=_IntRangeType("PORT", "Port must be an integer from 1 to 65535", min_value=1, max_value=65535),
-    default=8000,
-    metavar="PORT",
-    show_default=True,
-    help="Port to listen on",
-)
-@click.option(
-    "--log-level",
-    type=click.Choice(tuple(LOG_LEVELS), case_sensitive=False),
-    default="info",
-    show_default=True,
-    help="Minimum log level (use debug for resource details)",
-)
-@click.option(
-    "--refresh-interval",
-    type=_IntRangeType("SECONDS", "Seconds must be a positive integer", min_value=1),
-    default=300,
-    metavar="SECONDS",
-    show_default=True,
-    help="Seconds between resource refreshes",
-)
-@click.option(
-    "--max-snapshot-age",
-    type=_IntRangeType("SECONDS", "Seconds must be a positive integer", min_value=1),
-    default=900,
-    metavar="SECONDS",
-    show_default=True,
-    help="Maximum snapshot age in seconds (must be >= refresh interval)",
-)
+@click.option("--host", default="127.0.0.1", metavar="HOST", show_default=True, help="Address to bind (use 0.0.0.0 for all IPv4 interfaces)")
+@click.option("--port", type=_IntRangeType("PORT", "Port must be an integer from 1 to 65535", min_value=1, max_value=65535), default=8000, metavar="PORT", show_default=True, help="Port to listen on")
+@click.option("--log-level", type=click.Choice(tuple(LOG_LEVELS), case_sensitive=False), default="info", show_default=True, help="Minimum log level (use debug for resource details)")
+@click.option("--refresh-interval", type=_IntRangeType("SECONDS", "Seconds must be a positive integer", min_value=1), default=300, metavar="SECONDS", show_default=True, help="Seconds between resource refreshes")
+@click.option("--max-snapshot-age", type=_IntRangeType("SECONDS", "Seconds must be a positive integer", min_value=1), default=900, metavar="SECONDS", show_default=True, help="Maximum snapshot age in seconds (must be >= refresh interval)")
 def serve_command(config, host, port, log_level, refresh_interval, max_snapshot_age):
     if max_snapshot_age < refresh_interval:
         raise click.UsageError("Maximum snapshot age must be at least the refresh interval")
@@ -483,21 +335,12 @@ def serve_command(config, host, port, log_level, refresh_interval, max_snapshot_
         logger.error("Render service configuration is invalid")
         return 1
     return serve(
-        config_path,
-        host=host,
-        port=port,
-        log_level=log_level.lower(),
-        refresh_interval=refresh_interval,
-        max_snapshot_age=max_snapshot_age,
+        config_path, host=host, port=port, log_level=log_level.lower(),
+        refresh_interval=refresh_interval, max_snapshot_age=max_snapshot_age,
     )
 
 
-@cli.command(
-    "check",
-    short_help="Validate config and templates",
-    help="Validate config, providers, and templates without writing files or uploading.",
-    epilog=_CONFIG_HELP,
-)
+@cli.command("check", short_help="Validate config and templates", help="Validate config, providers, and templates without writing files or uploading.", epilog=_CONFIG_HELP)
 @_add_report_options
 @click.option("--compare-dist", is_flag=True, help="Compare generated output hashes against dist/")
 def check_command(config, report_format, output, compare_dist):
@@ -526,7 +369,6 @@ def inspect_artifacts_command(config, report_format, output):
 @cli.group("age", invoke_without_command=True, short_help="Age encryption helpers")
 @click.pass_context
 def age_group(ctx):
-    """Age encryption helpers for keys and files."""
     if ctx.invoked_subcommand is None:
         click.echo(ctx.get_help())
 
@@ -538,45 +380,29 @@ def age_keygen_command():
     except Exception as exc:
         logger.error(f"Key generation failed: {exc}")
         return 1
-    created = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    print(f"# created: {created}")
+    print(f"# created: {datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}")
     print(f"# public key: {public_key}")
     print(secret_key)
     return 0
 
 
-@age_group.command(
-    "convert",
-    cls=_RedactingCommand,
-    help="Derive the public key from a secret key",
-    epilog="SECRET_KEY: Legacy age secret key argument",
-)
+@age_group.command("convert", cls=_RedactingCommand, help="Derive the public key from a secret key", epilog="SECRET_KEY: Legacy age secret key argument")
 @click.argument("secret_key", required=False)
 @click.option("--identity-file", type=click.Path(path_type=str), help="File containing one X25519 identity")
 def age_convert_command(secret_key, identity_file):
     if (identity_file is None) == (secret_key is None):
         raise click.UsageError("Select one identity input")
     try:
-        public_key = age.secret_key_to_public(_age_identity(secret_key, identity_file))
+        print(age.secret_key_to_public(_age_identity(secret_key, identity_file)))
+        return 0
     except _IdentityError as exc:
         logger.error(str(exc))
-        return 1
     except Exception as exc:
         logger.error(f"Failed to convert secret key ({type(exc).__name__})")
-        return 1
-    print(public_key)
-    return 0
+    return 1
 
 
-@age_group.command(
-    "encrypt",
-    help="Encrypt a file with an age public key",
-    epilog=(
-        "\b\nPUBLIC_KEY: Age public key (age1...)\n"
-        "SOURCE: Input file path (or '-' for stdin)\n"
-        "TARGET: Output file path (or '-' for stdout; default: '-')"
-    ),
-)
+@age_group.command("encrypt", help="Encrypt a file with an age public key", epilog="\b\nPUBLIC_KEY: Age public key (age1...)\nSOURCE: Input file path (or '-' for stdin)\nTARGET: Output file path (or '-' for stdout; default: '-')")
 @click.argument("public_key")
 @click.argument("source")
 @click.argument("target", required=False, default="-")
@@ -592,12 +418,7 @@ def age_encrypt_command(public_key, source, target):
     return _write_cli_bytes(target, encrypted, f"Encrypted: {source} -> {target}")
 
 
-@age_group.command(
-    "decrypt",
-    cls=_RedactingCommand,
-    help="Decrypt an age-encrypted file",
-    epilog="ARG: SOURCE [TARGET], or legacy SECRET_KEY SOURCE [TARGET]; '-' uses stdin/stdout",
-)
+@age_group.command("decrypt", cls=_RedactingCommand, help="Decrypt an age-encrypted file", epilog="ARG: SOURCE [TARGET], or legacy SECRET_KEY SOURCE [TARGET]; '-' uses stdin/stdout")
 @click.option("--identity-file", type=click.Path(path_type=str), help="File containing one X25519 identity")
 @click.argument("paths", nargs=-1, metavar="[ARG]...")
 def age_decrypt_command(identity_file, paths):
@@ -608,8 +429,7 @@ def age_decrypt_command(identity_file, paths):
     else:
         if not 1 <= len(paths) <= 2:
             raise click.UsageError("Expected SOURCE [TARGET]")
-        secret_key = None
-        source, *target_parts = paths
+        secret_key, source, *target_parts = None, *paths
     target = target_parts[0] if target_parts else "-"
     try:
         resolved_key = _age_identity(secret_key, identity_file)
@@ -632,8 +452,8 @@ def _sanitize_click_exception(exc):
     values = []
     if ctx is not None:
         for raw in ctx.params.get("param") or ():
-            name, separator, value = raw.partition("=")
-            values.append(value if separator else name)
+            name, sep, value = raw.partition("=")
+            values.append(value if sep else name)
         if secret_key := ctx.params.get("secret_key"):
             values.append(secret_key)
     values.extend(re.findall(r"AGE-SECRET-KEY-[A-Za-z0-9_-]+", exc.message, re.IGNORECASE))
