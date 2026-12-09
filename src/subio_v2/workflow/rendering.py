@@ -4,7 +4,7 @@ import copy
 import os
 import time
 from collections.abc import Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
@@ -58,18 +58,20 @@ class PreparedArtifact:
         if selected is None:
             raise ConfigError("Unknown subscription filename")
         parameters = MappingProxyType(dict(parameters))
-        request_artifact = replace(
-            artifact,
-            users=(),
-            user=selected[1],
-            upload=(),
-            options=MappingProxyType(copy.deepcopy(dict(artifact.options))),
+        request_artifact = artifact.model_copy(
+            update={
+                "users": (),
+                "user": selected[1],
+                "upload": (),
+                "options": MappingProxyType(copy.deepcopy(dict(artifact.options))),
+            }
         )
-        config = replace(
-            self._config,
-            artifacts=(request_artifact,),
-            uploaders=(),
-            options=MappingProxyType(copy.deepcopy(dict(self._config.options))),
+        config = self._config.model_copy(
+            update={
+                "artifacts": (request_artifact,),
+                "uploaders": (),
+                "options": MappingProxyType(copy.deepcopy(dict(self._config.options))),
+            }
         )
         providers = ProviderLoadResult({}, {})
         for prepared in self._providers:
@@ -235,15 +237,16 @@ def prepare_resources(
                 _log("warning", f"Artifact {artifact.name!r} unavailable: template {artifact.template!r} preparation failed: {template_failure}")
                 failures.update(dict.fromkeys(output_names, PreparationFailure("template", detail=template_failure)))
             else:
-                private_artifact = replace(
-                    artifact, options=MappingProxyType(copy.deepcopy(dict(artifact.options)))
+                private_artifact = artifact.model_copy(
+                    update={"options": MappingProxyType(copy.deepcopy(dict(artifact.options)))}
                 )
-                private_config = replace(
-                    config,
-                    artifacts=(private_artifact,),
-                    providers=tuple(p for p in config.providers if p.name in artifact.providers),
-                    uploaders=(),
-                    options=MappingProxyType(copy.deepcopy(dict(config.options))),
+                private_config = config.model_copy(
+                    update={
+                        "artifacts": (private_artifact,),
+                        "providers": tuple(p for p in config.providers if p.name in artifact.providers),
+                        "uploaders": (),
+                        "options": MappingProxyType(copy.deepcopy(dict(config.options))),
+                    }
                 )
                 candidate = PreparedArtifact(
                     private_config,

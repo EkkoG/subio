@@ -5,7 +5,6 @@ import shutil
 import stat
 import subprocess
 import threading
-from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -28,10 +27,11 @@ def test_example_yaml_templates_support_empty_nodes(platform):
     artifact = next(
         item for item in engine.config.artifacts if item.name == platform + ".yaml"
     )
-    engine.config = replace(
-        engine.config,
-        artifacts=(replace(artifact, allow_empty=True),),
-        filters=FilterConfig(exclude=".*"),
+    engine.config = engine.config.model_copy(
+        update={
+            "artifacts": (artifact.model_copy(update={"allow_empty": True}),),
+            "filters": FilterConfig(exclude=".*"),
+        }
     )
 
     result = engine.prepare().artifact_result

@@ -33,9 +33,9 @@ def test_regex_rename_keeps_rule_order_original_names_and_dialer():
     rename_nodes(nodes, RenameConfig(
         add_prefix="via-", suffix="-new",
         replace=(
-            RenameRule(r"^HK-0*(\d+)-.*$", r"HK-\1", regex=True),
-            RenameRule("HK", "HongKong"),
-            RenameRule("", "ignored"),
+            RenameRule(old=r"^HK-0*(\d+)-.*$", new=r"HK-\1", regex=True),
+            RenameRule(old="HK", new="HongKong"),
+            RenameRule(old="", new="ignored"),
         ),
     ))
     assert [node.name for node in nodes] == ["via-HongKong-1-new", "via-HongKong-2-new"]
@@ -49,7 +49,7 @@ def test_filter_processor_include_exclude_and_original_name():
     n3 = make_node("JP-1")
     rename_nodes(
         [n1, n2, n3],
-        RenameConfig(add_prefix="PRE-", replace=(RenameRule("普通-", ""),)),
+        RenameConfig(add_prefix="PRE-", replace=(RenameRule(old="普通-", new=""),)),
     )
 
     out = filter_nodes(
@@ -62,9 +62,9 @@ def test_filter_processor_include_exclude_and_original_name():
 def test_regex_named_capture_and_deletion_keep_literal_rules_literal():
     node = ShadowsocksNode(name="[HK] 01 temporary", server="example.test", port=8388)
     rename_nodes([node], RenameConfig(replace=(
-        RenameRule(r"\[(?P<region>\w+)\]", r"\g<region>", regex=True),
-        RenameRule(" temporary", "", regex=True),
-        RenameRule(".", "literal"),
+        RenameRule(old=r"\[(?P<region>\w+)\]", new=r"\g<region>", regex=True),
+        RenameRule(old=" temporary", new="", regex=True),
+        RenameRule(old=".", new="literal"),
     )))
     assert node.name == "HK 01"
 

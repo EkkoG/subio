@@ -1,5 +1,4 @@
 import subprocess
-from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -146,14 +145,14 @@ def test_gist_effective_clean_policy_is_order_independent(global_clean):
             "a",
             ArtifactConfig(name="a", artifact_type="mihomo"),
             UploadConfig(target="g"),
-            replace(base, clean=order[0]),
+            base.model_copy(update={"clean": order[0]}),
         )
         if global_clean:
             batch.add(
                 "b",
                 ArtifactConfig(name="b", artifact_type="mihomo"),
                 UploadConfig(target="g"),
-                replace(base, clean=order[1]),
+                base.model_copy(update={"clean": order[1]}),
             )
         else:
             with pytest.raises(UploadError, match="Conflicting clean"):
@@ -161,7 +160,7 @@ def test_gist_effective_clean_policy_is_order_independent(global_clean):
                     "b",
                     ArtifactConfig(name="b", artifact_type="mihomo"),
                     UploadConfig(target="g"),
-                    replace(base, clean=order[1]),
+                    base.model_copy(update={"clean": order[1]}),
                 )
 
 

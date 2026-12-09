@@ -1,6 +1,6 @@
 """Synthetic upstream metadata stays bounded and belongs to prepared artifacts."""
 
-from dataclasses import FrozenInstanceError, replace
+from dataclasses import FrozenInstanceError
 
 import pytest
 
@@ -74,7 +74,7 @@ def test_bad_usage_never_rejects_provider_contents(tmp_path, monkeypatch, raw, d
     loader = RunRemoteLoader()
     try:
         prepared = ProviderLoaderService(str(tmp_path / "config.toml")).prepare(
-            ProviderConfig("source", "mihomo", url="https://example.test/sub"), loader
+            ProviderConfig(name="source", provider_type="mihomo", url="https://example.test/sub"), loader
         )
         bound = prepared.bind({})
         assert bound.providers["source"][0].name == "upstream"
@@ -94,15 +94,15 @@ def test_shared_loader_interleaving_keeps_fetched_source_metadata(tmp_path, monk
     monkeypatch.setattr("subio_v2.infrastructure.remote.requests.Session", lambda: session)
     loader = RunRemoteLoader()
     service = ProviderLoaderService(str(tmp_path / "config.toml"))
-    source = ProviderConfig("source", "mihomo", url="https://example.test/u")
+    source = ProviderConfig(name="source", provider_type="mihomo", url="https://example.test/u")
     rules_metadata = {}
     try:
         load_remote_resource(source.url, loader=loader, metadata_sink=rules_metadata, resource_name="u")
-        different_ua = service.prepare(replace(source, name="different", user_agent="client-a"), loader)
+        different_ua = service.prepare(source.model_copy(update={"name": "different", "user_agent": "client-a"}), loader)
         load_remote_resource("https://example.test/v", loader=loader, metadata_sink=rules_metadata, resource_name="v")
         alias = service.prepare(source, loader)
-        empty_ua = service.prepare(replace(source, name="empty", user_agent=""), loader)
-        cached_ua = service.prepare(replace(source, name="cached", user_agent="client-a"), loader)
+        empty_ua = service.prepare(source.model_copy(update={"name": "empty", "user_agent": ""}), loader)
+        cached_ua = service.prepare(source.model_copy(update={"name": "cached", "user_agent": "client-a"}), loader)
 
         assert rules_metadata["u"].subscription_user_info["upload"] == 1
         assert rules_metadata["v"].subscription_user_info["upload"] == 100
@@ -146,7 +146,6 @@ def test_actual_candidates_own_membership_dedup_and_request_independent_summary(
         _response("upload=5;download=6;total=30;expire=100"),
     ])
     monkeypatch.setattr("subio_v2.infrastructure.remote.requests.Session", lambda: session)
-    from dataclasses import replace
 
     providers = [
         _remote("first"), _remote("alias", url="https://example.test/first"),
@@ -159,12 +158,13 @@ def test_actual_candidates_own_membership_dedup_and_request_independent_summary(
         {"name": "first.yaml", "type": "mihomo", "providers": ["first"]},
         {"name": "local.yaml", "type": "mihomo", "providers": ["local"]},
     ])
-    config = replace(
-        config,
-        providers=tuple(
-            replace(item, user_agent="") if item.name == "alias" else item
-            for item in config.providers
-        ),
+    config = config.model_copy(
+        update={
+            "providers": tuple(
+                item.model_copy(update={"user_agent": ""}) if item.name == "alias" else item
+                for item in config.providers
+            )
+        }
     )
     prepared = prepare_resources(str(tmp_path / "config.toml"), config)
     assert not prepared.failures

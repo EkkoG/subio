@@ -244,10 +244,7 @@ users = ["laomu", "qiyu"]
 
     with pytest.raises(
         ConfigError,
-        match=(
-            r"Artifact entry #1 'clash-config-normal\.yml' defines users, "
-            r"so its name must contain '\{user\}'"
-        ),
+        match=r"defines users, so its name must contain '\{user\}'",
     ):
         WorkflowEngine(str(cfg), dry_run=True)
 
@@ -303,16 +300,16 @@ users = ["bob", "charlie"]
 @pytest.mark.parametrize(
     ("content", "message"),
     [
-        ("options = []", "options must be an object"),
-        ('[filters]\ninclude = ["hk"]', "include must be a string"),
+        ("options = []", "options:"),
+        ('[filters]\ninclude = ["hk"]', "filters.include:"),
         ('[filters]\ninclude = "["', "not a valid regex"),
         (
             '[[artifact]]\nname = "out"\ntype = "surge"\nproviders = "p"',
-            "providers must be a list",
+            "providers:",
         ),
         (
             '[[artifact]]\nname = "out"\ntype = "surge"\nusers = "alice"',
-            "users must be a list",
+            "users:",
         ),
         (
             '[[artifact]]\nname = "out"\ntype = "surge"\n'
@@ -322,7 +319,7 @@ users = ["bob", "charlie"]
         (
             '[[artifact]]\nname = "out"\ntype = "surge"\n'
             'upload = [{file_name = "out"}]',
-            "upload target must be a non-empty string",
+            "upload.0.to:",
         ),
         (
             '[[artifact]]\nname = "out"\ntype = "surge"\n'

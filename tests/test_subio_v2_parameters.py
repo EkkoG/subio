@@ -133,7 +133,7 @@ def test_parameter_declaration_shape_and_names_are_validated(params):
 
 @pytest.mark.parametrize("field", ["render", "route", "unknown"])
 def test_artifact_rejects_unsupported_fields(field):
-    with pytest.raises(ConfigError, match="unsupported fields"):
+    with pytest.raises(ConfigError, match="Extra inputs are not permitted"):
         RunConfig.from_mapping({"artifact": [{"name": "a", "type": "mihomo", field: {}}]})
 
 

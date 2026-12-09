@@ -293,7 +293,7 @@ def test_explicit_parameters_hide_config_load_failure(tmp_path, monkeypatch, cap
     assert _main(monkeypatch, path, "--param", "credential=" + CANARY) == 1
     output = capsys.readouterr()
     assert CANARY not in output.out + output.err
-    assert "Config syntax error (JSONDecodeError): Unterminated string" in " ".join(output.out.split())
+    assert "Config syntax error (JSONDecodeError)" in " ".join(output.out.split())
 
 
 @pytest.mark.parametrize("explicit", [False, True])
@@ -322,7 +322,7 @@ def test_malformed_yaml_defaults_fail_safely_before_engine(
     assert _main(monkeypatch, path, *arguments) == 1
     captured = capsys.readouterr()
     assert CANARY not in captured.out + captured.err
-    assert "Config syntax error (ScannerError): found unexpected end of stream" in " ".join(captured.out.split())
+    assert "Config syntax error (ScannerError)" in " ".join(captured.out.split())
     assert "line=8" in captured.out
     assert re.search(r"column=[1-9][0-9]*", captured.out)
     assert "Traceback" not in captured.out + captured.err
@@ -333,9 +333,9 @@ def test_malformed_yaml_defaults_fail_safely_before_engine(
 
 
 @pytest.mark.parametrize("extension,source,diagnostic", [
-    ("yaml", 'credential: "' + CANARY + '\\q"', "ScannerError): found unknown escape character"),
-    ("toml", 'credential = "' + CANARY + '\\q"', "TomlDecodeError): Reserved escape sequence used"),
-    ("json", '{"credential": "' + CANARY + '\\q"}', r"JSONDecodeError): Invalid \escape"),
+    ("yaml", 'credential: "' + CANARY + '\\q"', "ScannerError); line=1"),
+    ("toml", 'credential = "' + CANARY + '\\q"', "TomlDecodeError); line=1"),
+    ("json", '{"credential": "' + CANARY + '\\q"}', "JSONDecodeError); line=1"),
     ("json5", '{"credential": ' + CANARY + '}', "ValueError)"),
     ("yaml", "credential: !" + CANARY + " value", "ConstructorError); line=1"),
     ("yaml", "credential: *" + CANARY, "ComposerError); line=1"),
