@@ -1,6 +1,5 @@
 """HTTP lifecycle contracts use synthetic resources, event barriers and a fake clock."""
 
-from io import BytesIO
 import asyncio
 import socket
 import threading
@@ -347,7 +346,7 @@ def test_every_warmup_round_closes_real_loader_sessions(tmp_path, monkeypatch, o
         if url.endswith("missing"):
             raise RuntimeError("synthetic_secret_not_for_diagnostics")
         return SimpleNamespace(status_code=200, headers={}, raise_for_status=lambda: None,
-                               raw=BytesIO((tmp_path / "nodes.yaml").read_bytes()), close=lambda: None)
+                               iter_content=lambda chunk_size=65536: [(tmp_path / "nodes.yaml").read_bytes()], close=lambda: None)
 
     monkeypatch.setattr(RunRemoteLoader, "__init__", init)
     monkeypatch.setattr("requests.Session.get", get)
