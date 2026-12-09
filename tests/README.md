@@ -66,7 +66,7 @@ uv run python -m pytest tests/test_subio_v2_server.py tests/test_subio_v2_serve_
 uv run python -m pytest -m contract tests/
 ```
 
-`tests/conftest.py` 维护机器可读的 contract module 清单，用于标识对外可见的 CLI、adapter、格式与安全契约测试。
+`tests/conftest.py` 自动为所有对外可见的 CLI、adapter、格式与安全契约测试模块打上 `contract` 标记（仅排除少量纯内部结构不变式测试）。
 
 SubIO native v2 的 schema/decoder/docs 正向契约和旧 v1/`proxies` 拒绝行为包含在
 `pytest -m contract` 中。

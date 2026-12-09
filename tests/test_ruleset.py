@@ -1,6 +1,9 @@
+import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
+import yaml
 
 from subio_v2.core.dialect import DialectContext
 from subio_v2.core.errors import ConfigError
@@ -17,8 +20,11 @@ from subio_v2.rules.codecs import (
     DEFAULT_RULESET_CODEC_REGISTRY,
     RuleSetInputSelection,
 )
+from subio_v2.rules.output import RULE_OUTPUT_DIALECTS
 from subio_v2.rules.parser import (
     MIHOMO_CLASSICAL_PARSER,
+    STASH_CLASSICAL_PARSER,
+    SURGE_CLASSICAL_PARSER,
     split_rule_tokens,
 )
 from subio_v2.rules.runtime import (
@@ -150,6 +156,36 @@ def parameterize(parsed):
     )
 
 
+def parse_codec(dialect, behavior, format_name, content, *, name="test"):
+    codec = DEFAULT_RULESET_CODEC_REGISTRY.get(
+        RuleSetInputSelection(dialect, behavior, format_name)
+    )
+    return codec.parse(
+        name=name, content=content, context=DialectContext(dialect, format_name)
+    )
+
+
+def snippet(content, parameters=("rule",), parser=MIHOMO_CLASSICAL_PARSER):
+    parsed = parser.parse_snippet(
+        name="test",
+        parameter_names=parameters,
+        content=content,
+        source_context=DialectContext(parser.spec.dialect, "text"),
+    )
+    return make_ruleset(
+        parsed.entries,
+        parameters=parameters,
+        dialect=parser.spec.dialect,
+    )
+
+
+def nested_rule(depth):
+    value = "DOMAIN,example.test"
+    for _ in range(depth):
+        value = f"NOT,(({value}))"
+    return value
+
+
 @pytest.mark.parametrize(
     ("dialect", "platform", "rule_type"),
     [
@@ -266,21 +302,12 @@ def test_untyped_remote_does_not_sniff_mihomo_yaml(monkeypatch):
 
 
 def test_text_codecs_require_utf8():
-    codec = DEFAULT_RULESET_CODEC_REGISTRY.get(
-        RuleSetInputSelection("mihomo", "classical", "text")
-    )
-    parsed = codec.parse(
-        name="bom",
-        content=b"\xef\xbb\xbfDOMAIN,example.com",
-        context=DialectContext("mihomo", "text"),
+    parsed = parse_codec(
+        "mihomo", "classical", "text", b"\xef\xbb\xbfDOMAIN,example.com", name="bom"
     )
     assert parsed.ruleset.entries
     with pytest.raises(ConfigError, match="valid UTF-8"):
-        codec.parse(
-            name="bad",
-            content=b"\xff",
-            context=DialectContext("mihomo", "text"),
-        )
+        parse_codec("mihomo", "classical", "text", b"\xff", name="bad")
 
 
 @pytest.mark.parametrize(
@@ -293,37 +320,16 @@ def test_text_codecs_require_utf8():
     ],
 )
 def test_yaml_codec_rejects_noncanonical_or_unsafe_documents(payload):
-    codec = DEFAULT_RULESET_CODEC_REGISTRY.get(
-        RuleSetInputSelection("mihomo", "classical", "yaml")
-    )
     with pytest.raises(ConfigError):
-        codec.parse(
-            name="bad",
-            content=payload,
-            context=DialectContext("mihomo", "yaml"),
-        )
+        parse_codec("mihomo", "classical", "yaml", payload, name="bad")
 
 
 def test_domain_semantics_are_dialect_specific():
-    mihomo_codec = DEFAULT_RULESET_CODEC_REGISTRY.get(
-        RuleSetInputSelection("mihomo", "domain", "text")
-    )
-    surge_codec = DEFAULT_RULESET_CODEC_REGISTRY.get(
-        RuleSetInputSelection("surge", "domain", "text")
-    )
     mihomo = parameterize(
-        mihomo_codec.parse(
-            name="mihomo_domain",
-            content=b".example.com\n",
-            context=DialectContext("mihomo", "text"),
-        )
+        parse_codec("mihomo", "domain", "text", b".example.com\n", name="mihomo_domain")
     )
     surge = parameterize(
-        surge_codec.parse(
-            name="surge_domain",
-            content=b".example.com\n",
-            context=DialectContext("surge", "text"),
-        )
+        parse_codec("surge", "domain", "text", b".example.com\n", name="surge_domain")
     )
 
     assert mihomo.render("mihomo", "Proxy") == (
@@ -334,15 +340,8 @@ def test_domain_semantics_are_dialect_specific():
 
 
 def test_label_wildcard_lowers_to_exact_regex_or_issue():
-    codec = DEFAULT_RULESET_CODEC_REGISTRY.get(
-        RuleSetInputSelection("mihomo", "domain", "text")
-    )
     ruleset = parameterize(
-        codec.parse(
-            name="wildcard",
-            content=b"*.cdn.example.net\n",
-            context=DialectContext("mihomo", "text"),
-        )
+        parse_codec("mihomo", "domain", "text", b"*.cdn.example.net\n", name="wildcard")
     )
 
     assert ruleset.render("mihomo", "Proxy") == (
@@ -367,16 +366,15 @@ def test_tokenizer_preserves_quoted_commas_and_regex_backslashes():
 
 
 def test_surge_quoted_matcher_and_key_value_options_round_trip():
-    codec = DEFAULT_RULESET_CODEC_REGISTRY.get(
-        RuleSetInputSelection("surge", "classical", "text")
-    )
-    parsed = codec.parse(
-        name="quoted",
-        content=(
+    parsed = parse_codec(
+        "surge",
+        "classical",
+        "text",
+        (
             r'URL-REGEX,"^https://example\.com/a,b$",'
             'notification-text="Hit,Now"\n'
         ).encode(),
-        context=DialectContext("surge", "text"),
+        name="quoted",
     )
 
     assert parameterize(parsed).render("surge", "Proxy") == (
@@ -386,13 +384,12 @@ def test_surge_quoted_matcher_and_key_value_options_round_trip():
 
 
 def test_surge_url_regex_accepts_extended_matching_inside_rule_set():
-    codec = DEFAULT_RULESET_CODEC_REGISTRY.get(
-        RuleSetInputSelection("surge", "classical", "text")
-    )
-    parsed = codec.parse(
+    parsed = parse_codec(
+        "surge",
+        "classical",
+        "text",
+        b"URL-REGEX,^https://example.com/,extended-matching\n",
         name="extended_url",
-        content=b"URL-REGEX,^https://example.com/,extended-matching\n",
-        context=DialectContext("surge", "text"),
     )
 
     assert parameterize(parsed).render("surge", "Proxy") == (
@@ -416,13 +413,7 @@ def test_comma_port_matcher_is_not_misread_as_policy():
 
 def test_nested_logic_binds_policy_only_to_outer_expression():
     source = (FIXTURES / "snippets/outer_logic").read_text()
-    parsed = MIHOMO_CLASSICAL_PARSER.parse_snippet(
-        name="outer_logic",
-        parameter_names=("rule",),
-        content="\n".join(source.splitlines()[1:]),
-        source_context=DialectContext("mihomo", "text"),
-    )
-    ruleset = make_ruleset(parsed.entries, name="outer_logic")
+    ruleset = snippet("\n".join(source.splitlines()[1:]))
 
     assert ruleset.render("mihomo", "Proxy") == (
         "- AND,((DOMAIN-SUFFIX,example.org),"
@@ -431,32 +422,27 @@ def test_nested_logic_binds_policy_only_to_outer_expression():
 
 
 def test_surge_comments_and_inline_comments_are_normalized():
-    codec = DEFAULT_RULESET_CODEC_REGISTRY.get(
-        RuleSetInputSelection("surge", "classical", "text")
-    )
-    parsed = codec.parse(
+    parsed = parse_codec(
+        "surge",
+        "classical",
+        "text",
+        b"; heading\nDOMAIN,example.com ; tail\n",
         name="comments",
-        content=b"; heading\nDOMAIN,example.com ; tail\n",
-        context=DialectContext("surge", "text"),
     )
-    ruleset = parameterize(parsed)
-
-    assert ruleset.render("stash", "Proxy") == (
+    assert parameterize(parsed).render("stash", "Proxy") == (
         "# heading\n- DOMAIN,example.com,Proxy"
     )
 
 
 def test_external_script_dependency_is_an_issue_not_an_expression():
-    codec = DEFAULT_RULESET_CODEC_REGISTRY.get(
-        RuleSetInputSelection("stash", "classical", "text")
-    )
-    parsed = codec.parse(
+    parsed = parse_codec(
+        "stash",
+        "classical",
+        "text",
+        b"DOMAIN,example.com\nSCRIPT,quic\n",
         name="scripted",
-        content=b"DOMAIN,example.com\nSCRIPT,quic\n",
-        context=DialectContext("stash", "text"),
     )
-    ruleset = parameterize(parsed)
-    result = ruleset.render_result("stash", "Proxy")
+    result = parameterize(parsed).render_result("stash", "Proxy")
 
     assert result.content == "- DOMAIN,example.com,Proxy"
     assert [issue.code for issue in result.issues] == [
@@ -465,24 +451,26 @@ def test_external_script_dependency_is_an_issue_not_an_expression():
 
 
 def test_stash_no_track_is_preserved_only_for_stash_targets():
-    codec = DEFAULT_RULESET_CODEC_REGISTRY.get(
-        RuleSetInputSelection("stash", "classical", "text")
+    ruleset = parameterize(
+        parse_codec(
+            "stash", "classical", "text", b"DOMAIN,example.com,no-track\n", name="no_track"
+        )
     )
-    parsed = codec.parse(
-        name="no_track",
-        content=b"DOMAIN,example.com,no-track\n",
-        context=DialectContext("stash", "text"),
-    )
-    ruleset = parameterize(parsed)
-
-    assert ruleset.render("stash", "Proxy") == (
-        "- DOMAIN,example.com,Proxy,no-track"
-    )
+    assert ruleset.render("stash", "Proxy") == "- DOMAIN,example.com,Proxy,no-track"
     result = ruleset.render_result("mihomo", "Proxy")
     assert result.content == ""
     assert [issue.code for issue in result.issues] == [
         "ruleset.unsupported-target-option"
     ]
+
+    match_rules = snippet("MATCH,no-track", parser=STASH_CLASSICAL_PARSER)
+    assert match_rules.model.entries[0].expression.options == ("no-track",)
+    match_result = match_rules.render_result("stash", "Proxy")
+    assert match_result.content == "- MATCH,Proxy,no-track"
+    assert not match_result.issues
+    assert [
+        issue.code for issue in match_rules.render_result("mihomo", "Proxy").issues
+    ] == ["ruleset.unsupported-target-option"]
 
 
 def test_source_ip_rules_lower_between_mihomo_stash_and_surge():
@@ -561,21 +549,16 @@ def test_process_matcher_semantics_lower_without_same_name_misrendering():
 
 
 def test_surge_final_and_pre_matching_are_rejected():
-    codec = DEFAULT_RULESET_CODEC_REGISTRY.get(
-        RuleSetInputSelection("surge", "classical", "text")
-    )
-    final = codec.parse(
-        name="final",
-        content=b"FINAL\n",
-        context=DialectContext("surge", "text"),
-    )
+    final = parse_codec("surge", "classical", "text", b"FINAL\n", name="final")
     assert [issue.code for issue in final.issues] == ["ruleset.non-shareable-rule"]
 
     with pytest.raises(ConfigError, match="pre-matching"):
-        codec.parse(
+        parse_codec(
+            "surge",
+            "classical",
+            "text",
+            b"DOMAIN-SUFFIX,example.com,pre-matching\n",
             name="pre",
-            content=b"DOMAIN-SUFFIX,example.com,pre-matching\n",
-            context=DialectContext("surge", "text"),
         )
 
 
@@ -702,8 +685,6 @@ def test_invalid_snippets_fail_closed(tmp_path, fixture_name):
 
 
 def test_existing_ruleset_callable_and_renderer_golden():
-    import json
-
     golden = json.loads((FIXTURES / "golden/render.json").read_text())
     ruleset = RuleSet(
         ParameterizedRuleSet(
@@ -730,3 +711,250 @@ def test_existing_ruleset_callable_and_renderer_golden():
         renderer = ruleset.as_callable(call["platform"])
         actual = renderer(*call.get("args", []), **call.get("kwargs", {}))
         assert actual == call["expected"]
+
+
+def test_dae_macro_renders_function_call_syntax():
+    ruleset = make_ruleset(
+        [
+            bind(Predicate("DOMAIN", "example.com")),
+            bind(Predicate("DOMAIN-SUFFIX", "cn")),
+            bind(Predicate("DOMAIN-KEYWORD", "apple")),
+            bind(Predicate("IP-CIDR", "1.1.1.0/24")),
+            bind(Predicate("IP-CIDR6", "::1/128")),
+            bind(Predicate("MATCH")),
+        ]
+    )
+    rendered = ruleset.render("dae", "direct")
+    assert "domain(full: example.com) -> direct" in rendered
+    assert "domain(suffix: cn) -> direct" in rendered
+    assert "domain(keyword: apple) -> direct" in rendered
+    assert "dip(1.1.1.0/24) -> direct" in rendered
+    assert "dip(::1/128) -> direct" in rendered
+    assert "fallback: direct" in rendered
+    assert "- domain(" not in rendered
+
+
+def test_dae_unsupported_rule_types_return_issues():
+    ruleset = make_ruleset(
+        [
+            bind(Predicate("PROCESS-NAME", "curl")),
+            bind(Predicate("DOMAIN", "ok.com")),
+        ]
+    )
+    result = ruleset.render_result("dae", "direct")
+
+    assert result.content == "domain(full: ok.com) -> direct"
+    assert [issue.code for issue in result.issues] == [
+        "ruleset.unsupported-target-rule"
+    ]
+
+
+def test_dae_explicit_policy_kept():
+    ruleset = make_ruleset(
+        [
+            bind(
+                Predicate("DOMAIN-SUFFIX", "google.com"),
+                LiteralPolicy("my_proxy"),
+            )
+        ]
+    )
+    assert "domain(suffix: google.com) -> my_proxy" in ruleset.render(
+        "dae", "direct"
+    )
+
+
+@pytest.mark.parametrize(
+    "matcher",
+    ["foo) -> direct #", "foo bar", 'foo"bar', "foo'bar", "foo\\bar"],
+)
+def test_remote_matcher_cannot_inject_dae(matcher):
+    parsed = MIHOMO_CLASSICAL_PARSER.parse_headless(
+        name="remote",
+        lines=[(1, "DOMAIN-KEYWORD," + json.dumps(matcher))],
+        source_context=DialectContext("mihomo", "text"),
+    )
+    result = parameterize(parsed).render_result("dae", "Proxy")
+    assert not result.content
+    assert result.issues[0].code == "ruleset.invalid-target-value"
+
+
+@pytest.mark.parametrize(
+    "policy",
+    ["Proxy #direct", "Proxy) -> direct", "Proxy Auto", "Proxy\n#"],
+)
+def test_dae_policy_cannot_inject_syntax(policy):
+    result = make_ruleset([bind(Predicate("MATCH"))]).render_result("dae", policy)
+    assert not result.content and result.issues[0].severity.value == "error"
+
+
+@pytest.mark.parametrize("matcher", ["fe80::%x/64", "fe80::%x) -> direct #/64"])
+def test_ipv6_scope_cannot_enter_dae_syntax(matcher):
+    parsed = parse_codec(
+        "mihomo", "classical", "text", ("IP-CIDR6," + json.dumps(matcher)).encode(), name="remote"
+    )
+    result = parameterize(parsed).render_result("dae", "Proxy")
+    assert not result.content and result.issues[0].code == "ruleset.invalid-target-value"
+
+
+def test_dae_value_checks_belong_to_the_selected_output_contract():
+    dialect = replace(RULE_OUTPUT_DIALECTS["dae"], name="test-target")
+    content, issues = dialect.render(
+        source="test",
+        expression=Predicate("DOMAIN", "example.com) -> injected"),
+        source_context=DialectContext("mihomo", "text"),
+        policy="Proxy",
+    )
+    assert content is None
+    assert issues[0].code == "ruleset.invalid-target-value"
+    assert issues[0].target == "test-target"
+
+
+@pytest.mark.parametrize(
+    "target,policy",
+    [
+        ("mihomo", policy)
+        for policy in ("Proxy: Auto", "Proxy #private", 'Proxy "quoted"', "Proxy\\path")
+    ]
+    + [("clash", "Proxy: Auto"), ("stash", "Proxy #private")],
+)
+def test_complete_rule_is_one_yaml_string(target, policy):
+    result = make_ruleset([bind(Predicate("DOMAIN", "example.com"))]).render_result(
+        target, policy
+    )
+    assert not result.issues
+    value = yaml.safe_load(result.content)
+    assert isinstance(value[0], str)
+    assert policy in value[0].replace("\\\\", "\\").replace('\\"', '"')
+
+
+@pytest.mark.parametrize("separator", [": ", " #"])
+def test_yaml_line_characters_preserve_the_exact_policy(separator):
+    policy = "Proxy" + separator + "\U0001f680"
+    result = make_ruleset([bind(Predicate("DOMAIN", "example.test"))]).render_result(
+        "mihomo", policy
+    )
+    assert not result.issues
+    line = yaml.safe_load(result.content)[0]
+    assert snippet(line).model.entries[0].policy_binding.value == policy
+
+
+@pytest.mark.parametrize("behavior", ["classical", "domain", "ipcidr"])
+def test_complex_yaml_keys_use_the_config_error_boundary(behavior):
+    with pytest.raises(ConfigError, match="not valid YAML"):
+        parse_codec("mihomo", behavior, "yaml", b"payload: []\n? [bad]\n: ignored\n")
+
+
+def test_yaml_ruleset_rejects_aliases_structured_comments_and_multiline_entries():
+    with pytest.raises(ConfigError, match="not valid YAML"):
+        parse_codec("mihomo", "domain", "yaml", b'payload:\n  - &d "example.com"\n  - *d\n', name="alias")
+    with pytest.raises(ConfigError, match="comments are not allowed"):
+        parse_codec("mihomo", "domain", "yaml", b'payload:\n  - "# injected"\n', name="comment")
+    for behavior, separator in [
+        ("classical", sep) for sep in ("\n", "\r\n", "\u0085", "\u2028")
+    ] + [("domain", "\n"), ("ipcidr", "\n")]:
+        content = yaml.safe_dump({"payload": ["# harmless" + separator + "fallback: direct"]}).encode()
+        with pytest.raises(ConfigError, match="single line"):
+            parse_codec("mihomo", behavior, "yaml", content, name="remote")
+
+
+@pytest.mark.parametrize("name", ["platform", "self", "values", "kwargs"])
+def test_snippet_parameter_names_do_not_collide_with_python_arguments(name):
+    rules = snippet("DOMAIN,example.test", (name,))
+    assert rules.as_callable("mihomo")(**{name: "DIRECT"}) == "- DOMAIN,example.test,DIRECT"
+    assert rules.render("mihomo", **{name: "DIRECT"}) == "- DOMAIN,example.test,DIRECT"
+
+
+def test_quoted_numeric_policy_survives_port_round_trip():
+    rules = snippet('DST-PORT,80,"443"')
+    assert rules.model.entries[0].expression.matcher == "80"
+    rendered = rules.render("mihomo", "Proxy")
+    assert snippet(yaml.safe_load(rendered)[0]).model.entries == rules.model.entries
+    assert "Proxy" not in rendered
+    assert snippet("DST-PORT,80,443").model.entries[0].expression.matcher == "80,443"
+
+
+@pytest.mark.parametrize("matcher", [r"^foo\(bar$", r"^foo\)bar$", r"^foo \#bar$", r"^foo\'bar$"])
+def test_escaped_regex_structure_survives_nested_and_top_level(matcher):
+    for text in (f"DOMAIN-REGEX,{matcher}", f"NOT,((DOMAIN-REGEX,{matcher}))"):
+        rules = snippet(text)
+        reparsed = snippet(yaml.safe_load(rules.render("mihomo", "Proxy"))[0])
+        assert reparsed.model.entries[0].expression == rules.model.entries[0].expression
+
+
+@pytest.mark.parametrize(
+    "parser,limit",
+    [(MIHOMO_CLASSICAL_PARSER, 64), (STASH_CLASSICAL_PARSER, 64), (SURGE_CLASSICAL_PARSER, 10)],
+)
+def test_input_logical_depth_has_a_safe_boundary(parser, limit):
+    assert snippet(nested_rule(limit), parser=parser)
+    with pytest.raises(ConfigError, match=f"exceeds {limit} levels"):
+        snippet(nested_rule(limit + 1), parser=parser)
+    with pytest.raises(ConfigError, match=f"exceeds {limit} levels"):
+        snippet(nested_rule(1000), parser=parser)
+
+
+@pytest.mark.parametrize("depth,valid", [(10, True), (11, False)])
+def test_surge_output_enforces_its_logical_depth(depth, valid):
+    result = snippet(nested_rule(depth)).render_result("surge", "Proxy")
+    assert bool(result.content) == valid
+    assert bool(result.issues) != valid
+
+
+@pytest.mark.parametrize(
+    "target,separator,field",
+    [
+        ("mihomo", sep, "policy")
+        for sep in ("\n", "\r", "\v", "\f", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029")
+    ]
+    + [("mihomo", "\n", field) for field in ("matcher", "option", "comment")]
+    + [(target, "\n", "policy") for target in ("clash", "stash", "surge", "dae")],
+)
+def test_target_rejects_physical_line_separators(target, separator, field):
+    expression, policy = Predicate("DOMAIN", "example.test"), "Proxy"
+    if field == "matcher":
+        expression = Predicate("DOMAIN", "example" + separator + "test")
+    elif field == "policy":
+        policy += separator + "DIRECT"
+    elif field == "option":
+        expression = Predicate("IP-CIDR", "192.0.2.0/24", ("no-resolve" + separator,))
+    entries = (RuleComment("# heading" + separator + "bad"),) if field == "comment" else (bind(expression),)
+    result = make_ruleset(entries).render_result(target, policy)
+    assert not result.content
+    assert result.issues and result.issues[0].severity.value == "error"
+    if field == "policy":
+        assert result.issues[0].code == "ruleset.invalid-target-value"
+
+
+@pytest.mark.parametrize("target", ["mihomo", "clash", "stash", "surge"])
+def test_scalar_comments_are_valid_target_comments(target):
+    parsed = parse_codec("mihomo", "domain", "text", b"// heading\nexample.test\n")
+    result = parameterize(parsed).render_result(target, "Proxy")
+    assert result.content.startswith("# heading\n")
+    assert not result.issues
+    if target != "surge":
+        assert yaml.safe_load(result.content) == ["DOMAIN,example.test,Proxy"]
+
+
+@pytest.mark.parametrize("value", ["Hit #now", "Hit ;now", "Hit //now", "name'quoted", "name(unclosed"])
+def test_surge_inner_token_quotes_preserve_policy_and_option(value):
+    rules = snippet("DOMAIN,example.test", parser=SURGE_CLASSICAL_PARSER)
+    rendered = rules.render("surge", value)
+    assert snippet(rendered, parser=SURGE_CLASSICAL_PARSER).model.entries[0].policy_binding.value == value
+    expression = Predicate("DOMAIN", "example.test", ("notification-text=" + value,))
+    reparsed = snippet(
+        make_ruleset([bind(expression)], dialect="surge").render("surge", "Proxy"),
+        parser=SURGE_CLASSICAL_PARSER,
+    )
+    assert reparsed.model.entries[0].expression.options == expression.options
+
+
+@pytest.mark.parametrize("bad_domain", ["+.*.example.com", "..example.com"])
+def test_domain_ruleset_rejects_malformed_suffixes(bad_domain):
+    with pytest.raises(ConfigError, match="invalid domain suffix"):
+        parse_codec("mihomo", "domain", "text", f"{bad_domain}\n".encode(), name="bad")
+
+
+@pytest.mark.parametrize("bad_cidr", ["192.0.2.1", "192.0.2.0/255.255.255.0"])
+def test_ipcidr_ruleset_rejects_missing_or_dotted_prefix_length(bad_cidr):
+    with pytest.raises(ConfigError, match="invalid IP CIDR"):
+        parse_codec("mihomo", "ipcidr", "text", f"{bad_cidr}\n".encode(), name="bad")

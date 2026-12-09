@@ -1,11 +1,16 @@
 import io
 import json
 import os
+from types import MappingProxyType
 
 import pytest
+import yaml
 
+from subio_v2.adapters.clash_family.emitter import ClashEmitter
 from subio_v2.core.dialect import DialectContext
 from subio_v2.core.errors import TemplateRenderError
+from subio_v2.core.nodes import Protocol, ShadowsocksNode
+from subio_v2.core.results import EmissionFragments
 from subio_v2.core.rule_model import (
     BoundRule,
     DefaultParameter,
@@ -15,7 +20,8 @@ from subio_v2.core.rule_model import (
     RuleComment,
 )
 from subio_v2.rules.runtime import RuleSet, RuleSetStore
-from subio_v2.workflow.template import TemplateRenderer
+from subio_v2.workflow.selectors import SelectorEngine
+from subio_v2.workflow.template import TemplateRenderer, build_template_context
 
 
 def make_ruleset(name, entries):
@@ -231,3 +237,65 @@ def test_template_render_result_collects_ruleset_issues(tmp_path):
     ]
     assert alias_result == result
     assert alias_result.issues[0].target == "mihomo"
+
+
+def test_template_alias_uses_canonical_representation():
+    context = build_template_context(
+        platform="clash-meta",
+        rendered="rendered",
+        nodes=[ShadowsocksNode(name="node")],
+        fragments=EmissionFragments(),
+        selector_engine=SelectorEngine({}),
+    )
+    assert context["proxies_names"] == ["node"]
+    with pytest.raises(ValueError, match="nodes.endpoints"):
+        context["nodes"].endpoints()
+
+
+def test_template_node_api_is_consistent_and_secret_safe(tmp_path):
+    (tmp_path / "nodes.j2").write_text(
+        "{{ nodes.names() | join(',') }}|{{ nodes.count() }}|"
+        "{{ nodes.exists() }}|{{ nodes.summaries is undefined }}"
+    )
+    node = ShadowsocksNode(
+        name="proxy",
+        type=Protocol.SHADOWSOCKS,
+        server="example.com",
+        port=8388,
+        cipher="aes-256-gcm",
+        password="secret",
+    )
+    fragments = ClashEmitter().emit_result([node]).fragments
+    values = build_template_context(
+        platform="mihomo",
+        rendered="- name: proxy",
+        nodes=[node],
+        fragments=fragments,
+        selector_engine=SelectorEngine(),
+    )
+    output = TemplateRenderer(str(tmp_path)).render("nodes.j2", values)
+    assert output == "proxy|1|True|True"
+    assert "secret" not in output
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        '{"settings": params} | tojson',
+        '{"settings": [params]} | to_yaml',
+        "[params]",
+        '[{"settings": params}] | to_yaml',
+    ],
+)
+def test_nested_readonly_params_are_plain_serializable_data(tmp_path, expression):
+    params = MappingProxyType(
+        {"credential": "synthetic", "nested": MappingProxyType({"n": 1})}
+    )
+    (tmp_path / "client.j2").write_text("{{ " + expression + " }}")
+    output = TemplateRenderer(str(tmp_path)).render("client.j2", {"params": params})
+    assert "mappingproxy" not in output and "python/" not in output
+    value = json.loads(output) if "tojson" in expression else yaml.safe_load(output)
+    assert "synthetic" in str(value)
+    assert params["nested"]["n"] == 1
+    with pytest.raises(TypeError):
+        params["nested"]["n"] = 2

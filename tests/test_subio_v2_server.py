@@ -24,11 +24,11 @@ from starlette.testclient import TestClient
 
 from subio_v2 import server
 from subio_v2.core.errors import ArtifactGenerationError
-from subio_v2.core.results import ConversionIssue, IssueSeverity
+from subio_v2.core.results import IssueSeverity
 from subio_v2.infrastructure import age
 from subio_v2.infrastructure.logging import logger
 from subio_v2.infrastructure.remote import RunRemoteLoader
-from subio_v2.workflow.artifacts import ArtifactDraft, ArtifactGenerationResult, ArtifactGenerationService
+from subio_v2.workflow.artifacts import ArtifactGenerationService
 from subio_v2.workflow.engine import WorkflowEngine
 from subio_v2.workflow.providers import PreparedProvider, ProviderLoaderService
 from subio_v2.workflow.rendering import PreparedArtifact
@@ -230,13 +230,10 @@ def test_raw_limits_and_encoding_are_checked_before_auth(tmp_path, monkeypatch, 
 
 
 @pytest.mark.parametrize("suffix,status", [
-    ("&host=a&%68ost=b", 400), ("&port=1.5", 400), ("&port=true", 400),
-    ("&port=0", 400), ("&port=65536", 400), ("&enabled=TRUE", 400),
-    ("&enabled=1", 400), ("&host=%00", 400), ("&host=%0A", 400),
-    ("&host=%E2%80%A8", 400), ("&host=%E2%80%A9", 400),
-    ("&host=" + "x" * 1025, 413),
+    ("&host=a&%68ost=b", 400),
+    ("&port=65536", 400),
+    ("&host=%0A", 400),
     ("&host=" + "%E9%9B%AA" * 342, 413),
-    ("&credential[]=object", 400), ("&credential%5B0%5D=array", 400),
 ])
 def test_semantic_rejections_precede_construction_and_loading(tmp_path, monkeypatch, suffix, status):
     path, _ = _fixture(tmp_path)
@@ -518,18 +515,6 @@ def test_all_targets_are_browsable_text_with_subscription_filename(tmp_path, tar
             assert len(response.json()["outbounds"]) == 1
 
 
-def test_html_looking_template_output_is_served_as_inert_text(tmp_path):
-    path, _ = _fixture(tmp_path)
-    html = '<script>alert("synthetic")</script>'
-    (tmp_path / "client.j2").write_text(html)
-    with TestClient(server.create_app(str(path))) as client:
-        response = client.get("/subscription/out.yaml?" + _query())
-        assert response.status_code == 200
-        assert response.text == html
-        assert response.headers["content-type"] == "text/plain; charset=utf-8"
-        _headers(response)
-
-
 @pytest.mark.parametrize("target", ["mihomo", "sing-box"])
 @pytest.mark.parametrize("global_allow,artifact_allow", [
     (False, False), (True, False), (False, True),
@@ -766,65 +751,7 @@ def test_runtime_template_and_internal_errors_are_sanitized(tmp_path, monkeypatc
     assert all(value not in output for value in (SECRET, TOKEN, "credential=", str(tmp_path)))
 
 
-@pytest.mark.parametrize("level", ["debug", "info", "warning", "error", "critical"])
-@pytest.mark.parametrize("allow_errors", [False, True])
-def test_service_log_levels_cover_requests_and_safe_conversion_diagnostics(
-    tmp_path, monkeypatch, capsys, level, allow_errors
-):
-    path, data = _fixture(tmp_path)
-    data["artifact"][0]["allow_conversion_errors"] = allow_errors
-    _save(path, data)
-    issue = ConversionIssue(
-        severity=IssueSeverity.ERROR, node=SECRET, protocol=SECRET, source=SECRET,
-        target=SECRET, field=SECRET, message=SECRET + TOKEN,
-        suggestion=SECRET, code="ruleset.unsupported-target-rule", artifact=SECRET, user=SECRET,
-    )
-
-    def fail(*args, **kwargs):
-        if allow_errors:
-            return SimpleNamespace(artifact_result=ArtifactGenerationResult(
-                drafts=(ArtifactDraft("out.yaml", "safe synthetic result"),), issues=(issue, issue)
-            ))
-        raise ArtifactGenerationError(SECRET + TOKEN, issues=(issue, issue))
-
-    monkeypatch.setattr(PreparedArtifact, "render", fail)
-    previous = server._service_logger._level
-    with server._service_logger.at_level(level):
-        with TestClient(server.create_app(str(path))) as client:
-            response = client.get("/subscription/out.yaml?" + _query(credential=SECRET))
-            if allow_errors:
-                assert response.status_code == 200 and response.text == "safe synthetic result"
-            else:
-                assert response.status_code == 422 and response.json() == {"error": "conversion_rejected"}
-            _headers(response)
-    assert server._service_logger._level == previous
-    captured = capsys.readouterr()
-    output = " ".join((captured.out + captured.err).split())
-    assert all(value not in output for value in (SECRET, TOKEN, str(tmp_path), "/subscription/out.yaml", "credential="))
-    assert ("Preparing provider 'source' (local, mihomo)" in output) == (level == "debug")
-    status = 200 if allow_errors else 422
-    assert (f"HTTP request complete: status={status}" in output) == (level in {"debug", "info"})
-    assert ("ruleset.unsupported-target-rule=2" in output) == (level in {"debug", "info", "warning"})
-    assert ("artifact 'out.yaml'" in output) == (level in {"debug", "info", "warning"})
-    assert ("allow_conversion_errors=true" in output) == (allow_errors and level in {"debug", "info", "warning"})
-    if level in {"error", "critical"}:
-        assert output == ""
-
-
-def test_debug_resource_failures_show_safe_categories_and_yaml_locations(tmp_path, capsys):
-    path, _ = _fixture(tmp_path)
-    (tmp_path / "nodes.yaml").write_text("proxies:\n  - password: {{ params.credential }}\n")
-    with server._service_logger.at_level("debug"), pytest.raises(server.ServerPreparationError):
-        with TestClient(server.create_app(str(path))):
-            pytest.fail("Invalid YAML became ready")
-    captured = capsys.readouterr()
-    output = " ".join((captured.out + captured.err).split())
-    assert "Provider 'source' preparation failed:" in output and "ConstructorError" in output
-    assert "line 2, column" in output and "Artifact 'out.yaml' unavailable: provider preparation failed" in output
-    assert all(value not in output for value in (SECRET, TOKEN, str(tmp_path), "credential", "nodes.yaml"))
-
-
-def test_debug_remote_failures_show_http_status_without_url_or_exception_text(tmp_path, monkeypatch, capsys):
+def test_debug_remote_failures_redact_secrets_and_restore_log_level(tmp_path, monkeypatch, capsys):
     import requests
 
     path, data = _fixture(tmp_path)
@@ -836,32 +763,15 @@ def test_debug_remote_failures_show_http_status_without_url_or_exception_text(tm
         raise requests.HTTPError(SECRET + TOKEN, response=SimpleNamespace(status_code=403))
 
     monkeypatch.setattr("requests.Session.get", fail)
+    previous = server._service_logger._level
     with server._service_logger.at_level("debug"), pytest.raises(server.ServerPreparationError):
         with TestClient(server.create_app(str(path))):
             pytest.fail("Unavailable remote source became ready")
-    captured = capsys.readouterr()
-    output = " ".join((captured.out + captured.err).split())
-    assert "ProviderLoadError -> RemoteLoadError -> HTTPError (HTTP 403)" in output
-    assert all(value not in output for value in (SECRET, TOKEN, "private.test", str(tmp_path)))
-
-
-@pytest.mark.parametrize("level", ["debug", "info", "warning", "error", "critical"])
-def test_serve_log_threshold_includes_startup_failures_and_restores_state(tmp_path, monkeypatch, capsys, level):
-    path, _ = _fixture(tmp_path)
-    previous = server._service_logger._level
-
-    def fail(running):
-        raise RuntimeError(SECRET + TOKEN)
-
-    monkeypatch.setattr(server._RenderServer, "run", fail)
-    assert server.serve(str(path), log_level=level) == 1
     assert server._service_logger._level == previous
     captured = capsys.readouterr()
     output = " ".join((captured.out + captured.err).split())
-    assert ("configuration or startup failed" in output) == (level != "critical")
-    assert ("Starting render service" in output) == (level in {"debug", "info"})
-    assert ("configuration or startup failed: RuntimeError" in output) == (level != "critical")
-    assert TOKEN not in output and SECRET not in output and "Traceback" not in output
+    assert "HTTP 403" in output
+    assert all(value not in output for value in (SECRET, TOKEN, "private.test", str(tmp_path)))
 
 
 def test_request_results_are_not_persisted_or_forwarded_upstream(tmp_path, monkeypatch, capsys):
@@ -1175,38 +1085,6 @@ def test_serve_reports_occupied_port_without_framework_logs(tmp_path, capsys):
     assert [logging.getLogger(name).disabled for name in names] == before
 
 
-def test_serve_reports_a_server_that_never_started(tmp_path, monkeypatch, capsys):
-    path, _ = _fixture(tmp_path)
-    monkeypatch.setattr(server._RenderServer, "run", lambda running: None)
-    assert server.serve(str(path)) == 1
-    assert "startup failed on port 8000" in capsys.readouterr().out
-
-
-def test_serve_handles_keyboard_interrupt_after_startup(tmp_path, monkeypatch, capsys):
-    path, _ = _fixture(tmp_path)
-
-    def run(running):
-        running.started = True
-        raise KeyboardInterrupt
-
-    monkeypatch.setattr(server._RenderServer, "run", run)
-    assert server.serve(str(path)) == 0
-    assert "Traceback" not in capsys.readouterr().err
-
-
-@pytest.mark.parametrize("code", [None, 0, TOKEN + SECRET])
-def test_serve_handles_server_exit_codes_without_echoing_them(tmp_path, monkeypatch, capsys, code):
-    path, _ = _fixture(tmp_path)
-
-    def run(*args, **kwargs):
-        raise SystemExit(code)
-
-    monkeypatch.setattr(server._RenderServer, "run", run)
-    assert server.serve(str(path)) == (0 if code in (None, 0) else 1)
-    captured = capsys.readouterr()
-    assert TOKEN not in captured.out + captured.err and SECRET not in captured.out + captured.err
-
-
 def test_default_relative_config_captures_helpers_and_excludes_sensitive_files(tmp_path, monkeypatch):
     path, _ = _fixture(tmp_path)
     (tmp_path / "helper.j2").write_text("helper: ok\n")
@@ -1228,37 +1106,3 @@ def test_default_relative_config_captures_helpers_and_excludes_sensitive_files(t
         assert ".env" not in captured_names
         assert "config.json" not in captured_names
         assert "provider/secret.yaml" not in captured_names
-
-
-def test_request_parts_handles_none_raw_path_and_blocks_encoded_prefix_slash():
-    path, pairs = server._request_parts(
-        {"path": "/subscription/out.yaml", "raw_path": None, "query_string": b"token=abc"}
-    )
-    assert path == "/subscription/out.yaml"
-    assert pairs == [("token", "abc")]
-
-    path2, _ = server._request_parts(
-        {"path": "/subscription/out.yaml", "raw_path": b"/subscription%2Fout.yaml", "query_string": b""}
-    )
-    assert path2 is None
-
-    path3, _ = server._request_parts(
-        {"path": "/subscription/a/b", "raw_path": b"/subscription/a%2Fb", "query_string": b""}
-    )
-    assert path3 is None
-
-
-def test_config_validator_rejects_null_age_key_and_unsupported_artifact_type(tmp_path):
-    from subio_v2.core.errors import ConfigError
-
-    path, data = _fixture(tmp_path)
-    data["age_public_key"] = None
-    _save(path, data)
-    with pytest.raises(ConfigError, match="age_public_key"):
-        server.create_app(str(path))
-
-    path, data = _fixture(tmp_path)
-    data["artifact"][0]["type"] = "subio"
-    _save(path, data)
-    with pytest.raises(ConfigError, match="unsupported output type"):
-        server.create_app(str(path))

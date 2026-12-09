@@ -147,3 +147,26 @@ def test_domain_bitmap_must_match_trie_structure():
     body = b"\x01" + struct.pack(">qQqQq", 1, 1 << 63, 1, 3, 1) + b"a"
     with pytest.raises(ConfigError, match="bitmap"):
         mrs.decode_mrs(_compress(_mrs_payload(0, 1, body)), "domain")
+
+
+def test_mrs_prefix_budget_is_checked_before_string_allocation(monkeypatch):
+    monkeypatch.setattr(mrs, "MAX_MRS_ITEMS", 2)
+    body = (
+        b"\x01"
+        + struct.pack(">q", 1)
+        + (1).to_bytes(16, "big")
+        + ((1 << 128) - 2).to_bytes(16, "big")
+    )
+    payload = _mrs_payload(1, 2, body)
+    produced = []
+    original = mrs.ipaddress.summarize_address_range
+
+    def summarize(*args):
+        for prefix in original(*args):
+            produced.append(prefix)
+            yield prefix
+
+    monkeypatch.setattr(mrs.ipaddress, "summarize_address_range", summarize)
+    with pytest.raises(ConfigError, match="count"):
+        mrs.decode_mrs(_compress(payload), "ipcidr")
+    assert len(produced) == 3

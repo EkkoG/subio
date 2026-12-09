@@ -7,9 +7,8 @@ from subio_v2.core.nodes import HttpNode, MieruNode, ShadowQUICNode, SudokuNode
 from subio_v2.core.validation import validate_node
 from subio_v2.protocols import get_definition
 from subio_v2.protocols.user_overrides import clone_node_for_user
-from subio_v2.workflow.config import RunConfig
+from subio_v2.workflow.config import ProviderConfig, RunConfig
 from subio_v2.workflow.providers import ProviderLoaderService
-from subio_v2.workflow.config import ProviderConfig
 from subio_v2.workflow.selectors import SelectorEngine, SelectorSpec
 
 

@@ -1,20 +1,11 @@
-import os
-import stat
 from pathlib import Path
 
 import pytest
 import yaml
 
 from subio_v2.adapters.base import BaseEmitter
-from subio_v2.adapters.links.v2rayn import V2RayNEmitter
 from subio_v2.core.errors import ArtifactGenerationError, ConfigError, UploadError
-from subio_v2.core.results import (
-    ConversionIssue,
-    EmissionFragments,
-    IssueSeverity,
-    WorkflowResult,
-)
-from subio_v2.infrastructure.remote import RunRemoteLoader
+from subio_v2.core.results import WorkflowResult
 from subio_v2.workflow.artifacts import (
     ArtifactDraft,
     ArtifactGenerationResult,
@@ -29,25 +20,14 @@ from subio_v2.workflow.config import (
     UploaderConfig,
 )
 from subio_v2.workflow.engine import WorkflowEngine
-from subio_v2.workflow.providers import ProviderLoaderService, ProviderLoadResult
-from subio_v2.workflow.template import TemplateRenderResult
+from subio_v2.workflow.filters import F
+from subio_v2.workflow.providers import ProviderLoadResult
 
 
 def write(tmp_path: Path, name: str, content: str):
     p = tmp_path / name
     p.write_text(content)
     return p
-
-
-def artifact_service(engine: WorkflowEngine) -> ArtifactGenerationService:
-    return ArtifactGenerationService(
-        engine.config,
-        {},
-        {},
-        engine.renderer,
-        engine._local_rulesets,
-        engine.global_age_public_key,
-    )
 
 
 def test_load_config_formats(tmp_path, monkeypatch):
@@ -129,124 +109,6 @@ def test_config_sections_are_typed_records_without_mapping_facades(tmp_path):
     assert config.artifacts[0].upload[0].target == "gist"
 
 
-def test_write_artifact_basic_yaml_and_text(tmp_path, monkeypatch):
-    # Minimal config to construct engine; no ruleset
-    cfg = write(tmp_path, "config.toml", "a = 1")
-    monkeypatch.chdir(tmp_path)
-    eng = WorkflowEngine(str(cfg), dry_run=True)
-
-    # Mock renderer to bypass template rendering
-    class DummyRenderer:
-        def render_result(self, *a, **kw):
-            return TemplateRenderResult("rendered")
-
-    eng.renderer = DummyRenderer()
-    service = artifact_service(eng)
-
-    # YAML data: should dump dict when no template
-    content_yaml = {"proxies": [{"name": "n1"}, {"name": "n2"}]}
-    # Ensure dist exists
-    (tmp_path / "dist").mkdir(exist_ok=True)
-    clash_cfg = ArtifactConfig(name="out.yaml", artifact_type="clash")
-    rendered, issues = service._render_content(
-        content_yaml, clash_cfg, None, [], EmissionFragments(), {}
-    )
-    assert issues == []
-    first = service._stage("out.yaml", rendered, clash_cfg, None)
-    eng.publisher.commit((first,))
-    out1 = (tmp_path / "dist" / "out.yaml").read_text()
-    # Should be YAML text containing proxies
-    assert "proxies:" in out1 and "- name: n1" in out1
-    assert stat.S_IMODE((tmp_path / "dist" / "out.yaml").stat().st_mode) == 0o600
-
-    # Text content with template: should use renderer result
-    service = artifact_service(eng)
-    surge_cfg = ArtifactConfig(name="out.txt", artifact_type="surge", template="tpl")
-    rendered, issues = service._render_content(
-        "rawtext", surge_cfg, None, [], EmissionFragments(), {}
-    )
-    assert issues == []
-    second = service._stage("out.txt", rendered, surge_cfg, None)
-    eng.publisher.commit((second,))
-    out2 = (tmp_path / "dist" / "out.txt").read_text()
-    assert out2 == "rendered"
-
-
-def test_write_artifact_user_filename_replacement(tmp_path, monkeypatch):
-    cfg = write(tmp_path, "config.toml", "a = 1")
-    monkeypatch.chdir(tmp_path)
-    eng = WorkflowEngine(str(cfg), dry_run=True)
-
-    class DummyRenderer:
-        def render(self, *a, **kw):
-            return "x"
-
-    eng.renderer = DummyRenderer()
-    service = artifact_service(eng)
-
-    # Ensure dist exists
-    (tmp_path / "dist").mkdir(exist_ok=True)
-    draft = service._stage(
-        "file-{user}.txt",
-        "c",
-        ArtifactConfig(name="file-{user}.txt", artifact_type="surge"),
-        "alice",
-    )
-    eng.publisher.commit((draft,))
-    assert (tmp_path / "dist" / "file-alice.txt").exists()
-
-
-def test_commit_artifacts_is_atomic_per_file_not_for_the_whole_batch(
-    tmp_path, monkeypatch
-):
-    cfg = write(tmp_path, "config.toml", "a = 1")
-    monkeypatch.chdir(tmp_path)
-    engine = WorkflowEngine(str(cfg), dry_run=True)
-    dist = tmp_path / "dist"
-    dist.mkdir()
-    (dist / "first.txt").write_text("old-first")
-    (dist / "second.txt").write_text("old-second")
-    drafts = (
-        ArtifactDraft("first.txt", "new-first"),
-        ArtifactDraft("second.txt", "new-second"),
-    )
-    real_replace = os.replace
-    replacements = 0
-
-    def fail_second_replace(source, target):
-        nonlocal replacements
-        replacements += 1
-        if replacements == 2:
-            raise OSError("injected replace failure")
-        real_replace(source, target)
-
-    monkeypatch.setattr("subio_v2.workflow.engine.os.replace", fail_second_replace)
-
-    with pytest.raises(ArtifactGenerationError, match="injected replace failure"):
-        engine._commit_artifacts(drafts)
-
-    assert (dist / "first.txt").read_text() == "new-first"
-    assert (dist / "second.txt").read_text() == "old-second"
-    assert not list(dist.glob(".*.tmp"))
-
-
-def test_write_artifact_rejects_path_traversal(tmp_path, monkeypatch):
-    cfg = write(tmp_path, "config.toml", "a = 1")
-    monkeypatch.chdir(tmp_path)
-    eng = WorkflowEngine(str(cfg), dry_run=True)
-    service = artifact_service(eng)
-
-    with pytest.raises(ArtifactGenerationError, match="Invalid artifact filename"):
-        service._stage(
-            "../escape.txt",
-            "secret",
-            ArtifactConfig(name="../escape.txt", artifact_type="surge"),
-            None,
-        )
-
-    assert not (tmp_path / "escape.txt").exists()
-
-
 def test_config_rejects_missing_provider_reference(tmp_path):
     cfg = write(
         tmp_path,
@@ -261,82 +123,6 @@ providers = ["missing"]
 
     with pytest.raises(ConfigError, match="missing provider"):
         WorkflowEngine(str(cfg), dry_run=True)
-
-
-def test_clash_platform_entries_emit_one_deprecation_warning_each(
-    tmp_path, monkeypatch
-):
-    cfg = write(
-        tmp_path,
-        "config.toml",
-        """
-[[provider]]
-name = "legacy-source"
-type = "clash"
-file = "nodes.yml"
-
-[[artifact]]
-name = "legacy.yml"
-type = "clash"
-providers = ["legacy-source"]
-""".strip(),
-    )
-    messages = []
-    monkeypatch.setattr(
-        "subio_v2.workflow.engine.logger.warning", messages.append
-    )
-
-    WorkflowEngine(str(cfg), dry_run=True)
-
-    assert messages == [
-        "Provider 'legacy-source' uses deprecated type 'clash' "
-        "— use 'mihomo' for Mihomo configs",
-        "Artifact 'legacy.yml' uses deprecated type 'clash' "
-        "— use 'mihomo' for Mihomo configs",
-    ]
-
-
-def test_mihomo_is_silent_and_clash_meta_entries_emit_replacement_warnings(
-    tmp_path, monkeypatch
-):
-    cfg = write(
-        tmp_path,
-        "config.toml",
-        """
-[[provider]]
-name = "modern-source"
-type = "mihomo"
-file = "nodes.yml"
-
-[[provider]]
-name = "alias-source"
-type = "clash-meta"
-file = "nodes.yml"
-
-[[artifact]]
-name = "modern.yml"
-type = "mihomo"
-providers = ["modern-source"]
-
-[[artifact]]
-name = "alias.yml"
-type = "clash-meta"
-providers = ["alias-source"]
-""".strip(),
-    )
-    messages = []
-    monkeypatch.setattr(
-        "subio_v2.workflow.engine.logger.warning", messages.append
-    )
-
-    WorkflowEngine(str(cfg), dry_run=True)
-
-    assert messages == [
-        "Provider 'alias-source' uses alias 'clash-meta' "
-        "— use 'mihomo' instead",
-        "Artifact 'alias.yml' uses alias 'clash-meta' "
-        "— use 'mihomo' instead",
-    ]
 
 
 def test_mihomo_and_alias_workflows_preserve_same_dialect_extensions(
@@ -642,50 +428,6 @@ def test_failed_engine_run_does_not_upload_stale_queue_on_retry(
     assert result.uploaded == ["abc123:new.txt"]
 
 
-def test_load_providers_provider_filters_exclude(tmp_path, monkeypatch):
-    """Provider filters 支持 exclude"""
-    nodes_toml = """
-version = 2
-
-[[nodes]]
-name = "香港-优质"
-type = "shadowsocks"
-server = "s1"
-port = 8388
-cipher = "aes-256-gcm"
-password = "p"
-
-[[nodes]]
-name = "香港-剩余流量:10GB"
-type = "shadowsocks"
-server = "s2"
-port = 8388
-cipher = "aes-256-gcm"
-password = "p"
-"""
-    write(tmp_path, "nodes.toml", nodes_toml.strip())
-
-    config_toml = """
-[[provider]]
-name = "test_prov"
-type = "subio"
-file = "nodes.toml"
-
-[provider.filters]
-include = "香港"
-exclude = "剩余流量"
-"""
-    cfg = write(tmp_path, "config.toml", config_toml.strip())
-    monkeypatch.chdir(tmp_path)
-
-    eng = WorkflowEngine(str(cfg), dry_run=True)
-    result = ProviderLoaderService(str(cfg)).load(eng.config, RunRemoteLoader())
-
-    nodes = result.providers["test_prov"]
-    assert len(nodes) == 1
-    assert nodes[0].name == "香港-优质"
-
-
 def _write_conversion_workflow(
     tmp_path: Path,
     *,
@@ -830,33 +572,6 @@ proxies:
     assert (tmp_path / "dist" / "out.txt").read_text()
 
 
-def test_global_allow_conversion_errors_applies_to_artifacts(tmp_path, monkeypatch):
-    cfg = _write_conversion_workflow(
-        tmp_path,
-        global_options="allow_conversion_errors = true",
-        nodes="""
-proxies:
-  - name: supported
-    type: ss
-    server: example.com
-    port: 8388
-    cipher: aes-256-gcm
-    password: p
-  - name: unsupported
-    type: hysteria2
-    server: example.com
-    port: 443
-    password: p
-""",
-    )
-    monkeypatch.chdir(tmp_path)
-
-    result = WorkflowEngine(str(cfg), dry_run=True).run()
-
-    assert len(result.errors) == 1
-    assert result.generated == ["out.txt"]
-
-
 def _write_ruleset_issue_workflow(tmp_path: Path, *, allow_errors: bool) -> Path:
     (tmp_path / "template").mkdir()
     (tmp_path / "template" / "out.j2").write_text(
@@ -926,45 +641,6 @@ def test_ruleset_errors_abort_before_artifact_staging(tmp_path, monkeypatch):
     assert exc_info.value.issues[0].target == "mihomo"
     assert logged_issues == list(exc_info.value.issues)
     assert not (tmp_path / "dist").exists()
-
-
-def test_ruleset_errors_are_logged_with_source_line_and_target(monkeypatch):
-    messages = []
-
-    class DummyLogger:
-        def error(self, message):
-            messages.append(("error", message))
-
-        def warning(self, message):
-            messages.append(("warning", message))
-
-        def dim(self, message):
-            messages.append(("dim", message))
-
-    monkeypatch.setattr("subio_v2.adapters.base.logger", DummyLogger())
-    BaseEmitter.log_issues(
-        [
-            ConversionIssue(
-                severity=IssueSeverity.ERROR,
-                node=None,
-                protocol=None,
-                source="remote_bad",
-                target="stash",
-                field="line 7",
-                message="Rule type IN-USER cannot be rendered for stash",
-                stage="render",
-                code="ruleset.unsupported-target-rule",
-            )
-        ]
-    )
-
-    assert messages == [
-        (
-            "error",
-            "Ruleset 'remote_bad' (line 7, target 'stash'): "
-            "Rule type IN-USER cannot be rendered for stash",
-        )
-    ]
 
 
 def test_allowed_ruleset_errors_are_returned_by_workflow(tmp_path, monkeypatch):
@@ -1264,40 +940,39 @@ auth-key = second-key
     assert not (tmp_path / "dist").exists()
 
 
-def test_warning_only_workflow_succeeds_and_checks_each_node_once(
-    tmp_path, monkeypatch
-):
-    cfg = _write_conversion_workflow(
-        tmp_path,
-        nodes="""
-proxies:
-  - name: tfo-node
-    type: ss
-    server: example.com
-    port: 8388
-    cipher: aes-256-gcm
-    password: p
-    tfo: true
-""",
+@pytest.mark.parametrize(
+    "section",
+    ["selectors", "options", "filters", "remote", "provider", "artifact", "uploader", "ruleset"],
+)
+def test_null_root_collections_are_config_errors(section):
+    with pytest.raises(ConfigError):
+        RunConfig.from_mapping({section: None})
+
+
+@pytest.mark.parametrize(
+    "field",
+    ["options", "params", "providers", "users", "upload", "on_duplicate_name"],
+)
+def test_invalid_artifact_collection_and_enum_types_are_config_errors(field):
+    for value in (None, [] if field == "on_duplicate_name" else None):
+        with pytest.raises(ConfigError):
+            RunConfig.from_mapping(
+                {"artifact": [{"name": "out", "type": "mihomo", field: value}]}
+            )
+
+
+@pytest.mark.parametrize(
+    "key", ["name_regex", "all_of", "not", "protocols", "sort_by"]
+)
+def test_null_selector_collections_are_config_errors(key):
+    with pytest.raises(ConfigError):
+        RunConfig.from_mapping({"selectors": {"test": {key: None}}})
+
+
+@pytest.mark.parametrize("code", ["hk", "tw", "sg", "jp", "kr", "us"])
+def test_region_abbreviations_have_two_letter_boundaries(code):
+    valid = [code.upper() + "-01", "01" + code.upper(), "节点" + code.upper()]
+    assert (
+        getattr(F, code)(["status", "BUS", "word" + code, code + "word", *valid])
+        == valid
     )
-    monkeypatch.chdir(tmp_path)
-    emitter = V2RayNEmitter()
-    original_check = emitter._conversion.check_node
-    checks = []
-
-    def counted_check(node):
-        checks.append(node.name)
-        return original_check(node)
-
-    monkeypatch.setattr(emitter._conversion, "check_node", counted_check)
-    monkeypatch.setattr(
-        "subio_v2.workflow.artifacts.get_emitter", lambda _: emitter
-    )
-
-    result = WorkflowEngine(str(cfg), dry_run=True).run()
-
-    assert checks == ["tfo-node"]
-    assert result.errors == []
-    assert len(result.warnings) == 1
-    assert result.warnings[0].severity == IssueSeverity.INFO
-    assert result.warnings[0].field == "tfo"

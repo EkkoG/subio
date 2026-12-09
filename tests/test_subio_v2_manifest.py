@@ -1,8 +1,11 @@
+import os
 import stat
+from pathlib import Path
 
 import pytest
 
 from subio_v2.core.errors import ArtifactGenerationError
+from subio_v2.workflow import publish as manifest_module
 from subio_v2.workflow.artifacts import ArtifactSummary
 from subio_v2.workflow.engine import WorkflowEngine
 from subio_v2.workflow.publish import (
@@ -138,14 +141,46 @@ def test_clean_dist_keeps_files_in_place_when_manifest_write_fails(tmp_path, mon
     assert set(read_manifest(dist)["artifacts"]) == {"old.yaml"}
 
 
-def test_clean_dist_ignores_missing_managed_file(tmp_path):
+@pytest.mark.parametrize("failure", ["build", "publish-before", "publish-after"])
+@pytest.mark.parametrize("interrupt", [KeyboardInterrupt, SystemExit])
+def test_clean_manifest_interrupts_respect_publication_point(
+    tmp_path, monkeypatch, failure, interrupt
+):
     config = tmp_path / "config.toml"
     config.write_text("options = {}")
     dist = tmp_path / "dist"
     dist.mkdir()
+    old = dist / "old.yaml"
+    old.write_text("old")
+    (dist / "new.yaml").write_text("new")
     write_manifest(dist, build_manifest(str(config), (summary("old.yaml"),)))
-    assert apply_manifest(str(config), (), dist_dir=dist, clean=True) == ("old.yaml",)
-    assert read_manifest(dist)["artifacts"] == {}
+    previous = (dist / MANIFEST_NAME).read_bytes()
+    original = os.replace
+
+    def replace_file(source, target):
+        publishing = Path(target).name == MANIFEST_NAME
+        if publishing and failure == "publish-before":
+            raise interrupt()
+        result = original(source, target)
+        if publishing and failure == "publish-after":
+            raise interrupt()
+        return result
+
+    monkeypatch.setattr(manifest_module.os, "replace", replace_file)
+    if failure == "build":
+        monkeypatch.setattr(
+            manifest_module,
+            "build_manifest",
+            lambda *_: (_ for _ in ()).throw(interrupt()),
+        )
+    with pytest.raises(interrupt):
+        apply_manifest(str(config), (summary("new.yaml"),), dist_dir=dist, clean=True)
+    if failure == "publish-after":
+        assert set(read_manifest(dist)["artifacts"]) == {"new.yaml"}
+    else:
+        assert old.read_text() == "old"
+        assert (dist / MANIFEST_NAME).read_bytes() == previous
+    assert (dist / "new.yaml").read_text() == "new"
 
 
 def test_workflow_writes_manifest_only_when_requested(tmp_path, monkeypatch):

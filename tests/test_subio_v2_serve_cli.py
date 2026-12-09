@@ -32,15 +32,6 @@ def test_base_cli_and_serve_help_do_not_import_optional_dependencies(monkeypatch
     assert "--log-level" in output and "debug" in output
 
 
-@pytest.mark.parametrize("port", ["0", "65536", "bad"])
-def test_serve_cli_rejects_invalid_ports_without_loading_server(monkeypatch, capsys, port):
-    monkeypatch.setattr(sys, "argv", ["subio", "serve", "--port", port])
-    with pytest.raises(SystemExit) as caught:
-        main()
-    assert caught.value.code == 2
-    assert "Port must be an integer from 1 to 65535" in capsys.readouterr().err
-
-
 def test_missing_server_extra_has_a_safe_actionable_cli_error(tmp_path):
     script = '''
 import importlib.abc
@@ -60,58 +51,40 @@ sys.exit(main())
     assert "Traceback" not in result.stderr
 
 
-@pytest.mark.parametrize("option,value", [
-    (option, value) for option in ("--refresh-interval", "--max-snapshot-age")
-    for value in ("0", "-1", "1.5", "bad")
+@pytest.mark.parametrize("args,expected_error", [
+    *([["--port", port], "Port must be an integer from 1 to 65535"] for port in ("0", "65536", "bad")),
+    *(
+        [[option, value], "Seconds must be a positive integer"]
+        for option in ("--refresh-interval", "--max-snapshot-age")
+        for value in ("0", "-1", "1.5", "bad")
+    ),
+    (["--refresh-interval", "901"], "Maximum snapshot age must be at least the refresh interval"),
+    (["--log-level", "trace"], "Invalid value for '--log-level'"),
 ])
-def test_invalid_refresh_options_fail_before_server_import(monkeypatch, capsys, option, value):
+def test_serve_cli_rejects_invalid_options_before_server_import(monkeypatch, capsys, args, expected_error):
     monkeypatch.setattr(sys, "meta_path", [_NoServerDependencies(), *sys.meta_path])
-    monkeypatch.setattr(sys, "argv", ["subio", "serve", option, value])
+    monkeypatch.setattr(sys, "argv", ["subio", "serve", *args])
     with pytest.raises(SystemExit) as caught:
         main()
     assert caught.value.code == 2
-    assert "Seconds must be a positive integer" in capsys.readouterr().err
+    assert expected_error in capsys.readouterr().err
 
 
-def test_maximum_age_must_cover_interval_before_server_import(monkeypatch, capsys):
-    monkeypatch.setattr(sys, "argv", ["subio", "serve", "--refresh-interval", "901"])
-    with pytest.raises(SystemExit) as caught:
-        main()
-    assert caught.value.code == 2
-    assert "Maximum snapshot age must be at least the refresh interval" in capsys.readouterr().err
-
-
-@pytest.mark.parametrize("options,host,interval,age", [
-    ([], "127.0.0.1", 300, 900),
-    (["--host", "0.0.0.0", "--refresh-interval", "10", "--max-snapshot-age", "10"], "0.0.0.0", 10, 10),
-    (["--host", "::"], "::", 300, 900),
-    (["--host", "192.0.2.1"], "192.0.2.1", 300, 900),
+@pytest.mark.parametrize("options,expected", [
+    ([], {"host": "127.0.0.1", "port": 8000, "log_level": "info", "refresh_interval": 300, "max_snapshot_age": 900}),
+    (
+        ["--host", "0.0.0.0", "--refresh-interval", "10", "--max-snapshot-age", "10", "--log-level", "DEBUG"],
+        {"host": "0.0.0.0", "port": 8000, "log_level": "debug", "refresh_interval": 10, "max_snapshot_age": 10},
+    ),
+    (["--host", "::", "--log-level", "warning"], {"host": "::", "port": 8000, "log_level": "warning", "refresh_interval": 300, "max_snapshot_age": 900}),
+    (["--host", "192.0.2.1", "--log-level", "error"], {"host": "192.0.2.1", "port": 8000, "log_level": "error", "refresh_interval": 300, "max_snapshot_age": 900}),
+    (["--log-level", "critical"], {"host": "127.0.0.1", "port": 8000, "log_level": "critical", "refresh_interval": 300, "max_snapshot_age": 900}),
 ])
-def test_cli_forwards_bind_and_refresh_defaults_and_overrides(monkeypatch, options, host, interval, age):
+def test_cli_forwards_bind_refresh_and_log_level_options(monkeypatch, options, expected):
     calls = []
     monkeypatch.setitem(sys.modules, "subio_v2.server", SimpleNamespace(
         serve=lambda config_path, **kwargs: calls.append((config_path, kwargs)) or 0
     ))
     monkeypatch.setattr(sys, "argv", ["subio", "serve", "synthetic.json", *options])
     assert main() == 0
-    assert calls == [("synthetic.json", {"host": host, "port": 8000, "log_level": "info", "refresh_interval": interval, "max_snapshot_age": age})]
-
-
-@pytest.mark.parametrize("level", ["DEBUG", "info", "warning", "error", "critical"])
-def test_cli_forwards_log_levels(monkeypatch, level):
-    calls = []
-    monkeypatch.setitem(sys.modules, "subio_v2.server", SimpleNamespace(
-        serve=lambda config_path, **kwargs: calls.append(kwargs) or 0
-    ))
-    monkeypatch.setattr(sys, "argv", ["subio", "serve", "synthetic.json", "--log-level", level])
-    assert main() == 0
-    assert calls[0]["log_level"] == level.lower()
-
-
-def test_invalid_log_level_fails_before_server_import(monkeypatch, capsys):
-    monkeypatch.setattr(sys, "meta_path", [_NoServerDependencies(), *sys.meta_path])
-    monkeypatch.setattr(sys, "argv", ["subio", "serve", "--log-level", "trace"])
-    with pytest.raises(SystemExit) as caught:
-        main()
-    assert caught.value.code == 2
-    assert "Invalid value for '--log-level'" in capsys.readouterr().err
+    assert calls == [("synthetic.json", expected)]

@@ -336,7 +336,7 @@ Surge 代理行不能使用普通 `split(",")`。值可以包含逗号、等号�
 1. 在 `adapters/surge/codecs/<protocol>.py` 更新该协议实现及对应 `SurgeCodecSpec`；
 2. 在同模块的 `CODECS` 中绑定 callable；新增协议模块时加入 `codecs/__init__.py` 的显式汇总；
 3. 更新官方离线 fixture 和 codec invariant；不要把 Surge constraints 放回 Clash protocol codec；
-4. 运行 `tests/test_subio_v2_surge_codec_invariants.py`。
+4. 运行 `tests/test_subio_v2_parser_surge.py`。
 
 Codec registry 是实际 parser/emitter/target 支持入口，不允许再建立平行 handler map；协议特殊资源仍由
 document adapter 按节点附件所有权处理。Surge External Proxy Program 不再支持，任意来源遇到

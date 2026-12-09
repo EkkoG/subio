@@ -5,15 +5,19 @@ import pytest
 from subio_v2.core.dialect import DialectContext
 from subio_v2.core.errors import ConfigError
 from subio_v2.core.rule_model import (
+    BoundRule,
+    DefaultParameter,
     LogicalExpression,
+    ParameterizedRuleSet,
     Predicate,
+    RuleComment,
     RuleExpression,
 )
 from subio_v2.rules.codecs import (
     DEFAULT_RULESET_CODEC_REGISTRY,
     RuleSetInputSelection,
 )
-from subio_v2.rules.runtime import load_rulesets
+from subio_v2.rules.runtime import RuleSet, load_rulesets
 
 
 def _parse(document):
@@ -24,6 +28,23 @@ def _parse(document):
         name="singbox_source",
         content=json.dumps(document).encode(),
         context=DialectContext("sing-box", "source"),
+    )
+
+
+def _parameterize(parsed):
+    return RuleSet(
+        ParameterizedRuleSet(
+            name=parsed.ruleset.name,
+            parameters=("rule",),
+            entries=tuple(
+                entry
+                if isinstance(entry, RuleComment)
+                else BoundRule(entry, DefaultParameter())
+                for entry in parsed.ruleset.entries
+            ),
+            source_context=parsed.ruleset.source_context,
+            issues=tuple(parsed.issues),
+        )
     )
 
 
@@ -599,6 +620,7 @@ def test_singbox_source_rule_ordinal_reaches_nested_render_issue(monkeypatch):
 
     ruleset = store.get("remote_native")
     assert ruleset is not None
+    assert ruleset.model.source_context == DialectContext("sing-box", "source")
     expression = ruleset.model.entries[1].expression
     assert expression.source_line == 2
     assert isinstance(expression, LogicalExpression)
@@ -607,31 +629,82 @@ def test_singbox_source_rule_ordinal_reaches_nested_render_issue(monkeypatch):
     assert [issue.field for issue in result.issues] == ["line 2"]
 
 
-def test_singbox_remote_ruleset_uses_existing_loader_and_parameterization(monkeypatch):
-    content = json.dumps(
-        {"version": 5, "rules": [{"domain_suffix": "example.com"}]}
-    ).encode()
-    monkeypatch.setattr(
-        "subio_v2.rules.runtime.load_remote_resource",
-        lambda *args, **kwargs: content,
+def _ruleset(expression, dialect="mihomo"):
+    return RuleSet(
+        ParameterizedRuleSet(
+            name="test",
+            parameters=("rule",),
+            entries=(BoundRule(expression, DefaultParameter()),),
+            source_context=DialectContext(dialect, "text"),
+        )
     )
 
-    store = load_rulesets(
-        [
-            {
-                "name": "native",
-                "url": "https://example.test/source.json",
-                "type": "sing-box",
-                "behavior": "classical",
-                "format": "source",
-            }
-        ]
-    )
 
-    ruleset = store.get("remote_native")
-    assert ruleset is not None
-    assert ruleset.model.source_context == DialectContext("sing-box", "source")
-    assert ruleset.render("mihomo", "Proxy") == ("- DOMAIN-SUFFIX,example.com,Proxy")
+@pytest.mark.parametrize(
+    "expression",
+    [
+        Predicate("MATCH", options=("no-track",)),
+        LogicalExpression(
+            "AND",
+            (
+                Predicate("DOMAIN-SUFFIX", "example.test"),
+                LogicalExpression("NOT", (Predicate("DOMAIN", "example.test"),), ("no-track",)),
+            ),
+        ),
+    ],
+)
+def test_singbox_rule_shortcuts_do_not_skip_option_errors(expression):
+    result = _ruleset(expression, dialect="stash").render_result("sing-box", "Proxy")
+    assert json.loads(result.content) == []
+    assert result.issues[0].code == "ruleset.unsupported-target-option"
+
+
+@pytest.mark.parametrize("pattern", ["[]{}]", "[^]{}]", r"[\]{}]", "[][{}]"])
+def test_singbox_literal_closing_bracket_in_character_class(pattern):
+    parsed = _parse({"version": 5, "rules": [{"domain_regex": pattern}]})
+    assert not parsed.issues
+    assert parsed.ruleset.entries[0].matcher == pattern
+    result = _parameterize(parsed).render_result("sing-box", "Proxy")
+    assert not result.issues
+    assert json.loads(result.content)[0]["domain_regex"] == pattern
+
+
+def test_singbox_source_enforces_logic_depth_and_handles_deep_json():
+    nested: dict = {"domain": "leaf.example"}
+    for _ in range(70):
+        nested = {"type": "logical", "mode": "or", "rules": [nested]}
+    with pytest.raises(ConfigError, match="nesting exceeds"):
+        _parse({"version": 5, "rules": [nested]})
+
+
+def test_singbox_renders_uppercase_mihomo_network():
+    codec = DEFAULT_RULESET_CODEC_REGISTRY.get(
+        RuleSetInputSelection("mihomo", "classical", "text")
+    )
+    parsed = codec.parse(
+        name="net", content=b"NETWORK,TCP\n", context=DialectContext("mihomo", "text")
+    )
+    rendered = _parameterize(parsed).render_result("sing-box", "Proxy")
+    assert not rendered.issues
+    assert json.loads(rendered.content) == [
+        {"network": "tcp", "action": "route", "outbound": "Proxy"}
+    ]
+
+
+def test_singbox_accepts_adjacent_repeats_within_go_nested_limit():
+    parsed = _parse({"version": 5, "rules": [{"domain_regex": "(a{500}b{500}){2}"}]})
+    assert not parsed.issues
+    assert len(parsed.ruleset.entries) == 1
+
+
+@pytest.mark.parametrize("outbound", ["", "bad\x00tag", "bad\u2028tag"])
+def test_ruleset_rejects_non_string_policy_and_invalid_singbox_outbound(outbound):
+    rules = _ruleset(Predicate("DOMAIN", "example.com"))
+    with pytest.raises(ValueError, match="must be a string"):
+        rules.render_result("mihomo", None)
+    rendered = rules.render_result("sing-box", outbound)
+    assert rendered.issues
+    assert rendered.issues[0].code == "ruleset.invalid-target-value"
 
 
 def _matches(expression: RuleExpression, facts: dict[str, object]) -> bool:

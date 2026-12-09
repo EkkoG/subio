@@ -1,4 +1,5 @@
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -50,20 +51,6 @@ def test_upload_queues_to_gist_and_flush(monkeypatch):
         lambda *args, **kwargs: pytest.fail("dry-run must not execute git"),
     )
     batch.flush()
-    assert batch.pending_uploads() == []
-
-
-def test_uploader_reset_discards_pending_files():
-    batch = GistBatchUploader(dry_run=True)
-    uploader = UploaderConfig(name="gist1", uploader_type="gist", id="abc123")
-    batch.add(
-        "old",
-        ArtifactConfig(name="old.txt", artifact_type="v2rayn"),
-        UploadConfig(target="gist1"),
-        uploader,
-    )
-
-    batch.reset()
     assert batch.pending_uploads() == []
 
 
@@ -148,3 +135,88 @@ def test_gist_token_is_not_put_in_git_argv(monkeypatch):
     assert all(token not in repr(args) for args, _ in calls)
     assert calls[0][0][2] == "https://gist.github.com/abc123.git"
     assert all(env["SUBIO_GIST_TOKEN"] == token for _, env in calls)
+
+
+@pytest.mark.parametrize("global_clean", [False, True])
+def test_gist_effective_clean_policy_is_order_independent(global_clean):
+    for order in ((False, True), (True, False)):
+        batch = GistBatchUploader(dry_run=True, clean_gist=global_clean)
+        base = UploaderConfig(name="g", uploader_type="gist", id="synthetic")
+        batch.add(
+            "a",
+            ArtifactConfig(name="a", artifact_type="mihomo"),
+            UploadConfig(target="g"),
+            replace(base, clean=order[0]),
+        )
+        if global_clean:
+            batch.add(
+                "b",
+                ArtifactConfig(name="b", artifact_type="mihomo"),
+                UploadConfig(target="g"),
+                replace(base, clean=order[1]),
+            )
+        else:
+            with pytest.raises(UploadError, match="Conflicting clean"):
+                batch.add(
+                    "b",
+                    ArtifactConfig(name="b", artifact_type="mihomo"),
+                    UploadConfig(target="g"),
+                    replace(base, clean=order[1]),
+                )
+
+
+@pytest.mark.parametrize("clean", [False, True])
+def test_local_gist_upload_forces_literal_ignored_files(tmp_path, monkeypatch, clean):
+    def git(*args, **kwargs):
+        return subprocess.run(
+            ["git", *args], check=True, text=True, capture_output=True, **kwargs
+        )
+
+    remote = tmp_path / "remote.git"
+    seed = tmp_path / "seed"
+    git("init", "--bare", str(remote))
+    git("init", str(seed))
+    git("-C", str(seed), "config", "user.email", "test@example.test")
+    git("-C", str(seed), "config", "user.name", "Test")
+    (seed / "old.txt").write_text("old")
+    (seed / ".gitignore").write_text("*.yaml\n")
+    git("-C", str(seed), "add", "old.txt", ".gitignore")
+    git("-C", str(seed), "commit", "-m", "seed")
+    git("-C", str(seed), "remote", "add", "origin", str(remote))
+    git("-C", str(seed), "push", "origin", "HEAD")
+    branch = git("-C", str(seed), "branch", "--show-current").stdout.strip()
+    git("--git-dir", str(remote), "symbolic-ref", "HEAD", "refs/heads/" + branch)
+    excludes = tmp_path / "excludes"
+    excludes.write_text("*.yaml\n")
+    original = GistBatchUploader._run_git
+
+    def local_git(args, env, token, **kwargs):
+        env = dict(
+            env,
+            GIT_CONFIG_COUNT="3",
+            GIT_CONFIG_KEY_0="core.excludesFile",
+            GIT_CONFIG_VALUE_0=str(excludes),
+            GIT_CONFIG_KEY_1="user.email",
+            GIT_CONFIG_VALUE_1="test@example.test",
+            GIT_CONFIG_KEY_2="user.name",
+            GIT_CONFIG_VALUE_2="Test",
+        )
+        if args[:2] == ["git", "clone"]:
+            args = ["git", "clone", str(remote), args[-1]]
+        assert not any("gist.github.com" in part for part in args)
+        return original(args, env, token, **kwargs)
+
+    monkeypatch.setattr(GistBatchUploader, "_run_git", staticmethod(local_git))
+    files = {
+        "subscription.yaml": "payload",
+        "[abc].yaml": "literal",
+        ":(glob)*.yaml": "magic",
+    }
+    GistBatchUploader()._upload_batch("synthetic", "synthetic", files, clean=clean)
+    tracked = set(
+        git(
+            "--git-dir", str(remote), "ls-tree", "-r", "--name-only", "HEAD"
+        ).stdout.splitlines()
+    )
+    assert set(files) <= tracked
+    assert ("old.txt" in tracked) is not clean

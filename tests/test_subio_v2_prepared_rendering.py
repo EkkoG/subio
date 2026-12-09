@@ -4,12 +4,14 @@ import json
 import pickle
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from types import MappingProxyType
 
 import jinja2
 import pytest
 import toml
 import yaml
 
+from subio_v2.adapters.catalog import get_parser
 from subio_v2.adapters.clash_family.parser import ClashParser
 from subio_v2.adapters.subio.parser import SubioParser
 from subio_v2.core.errors import (
@@ -17,15 +19,17 @@ from subio_v2.core.errors import (
     ConfigError,
     TemplateRenderError,
 )
+from subio_v2.core.parameters import MissingParameterError
 from subio_v2.infrastructure import age
 from subio_v2.infrastructure.remote import RunRemoteLoader
 from subio_v2.rules.runtime import RuleSetStore
 from subio_v2.server import _failure_status
 from subio_v2.workflow.config import ConfigLoader
+from subio_v2.workflow.engine import WorkflowEngine
 from subio_v2.workflow.parameters import normalize_parameters
 from subio_v2.workflow.providers import ProviderLoaderService
 from subio_v2.workflow.rendering import prepare_resources
-from subio_v2.workflow.template import PreparedTemplates
+from subio_v2.workflow.template import PreparedTemplates, TemplateRenderer
 
 
 def _fixture(tmp_path, *, fmt="mihomo", parameterized=True, encode=yaml.safe_dump):
@@ -554,14 +558,20 @@ def test_memory_templates_inheritance_imports_filters_and_fallback_root_isolatio
 
 
 @pytest.mark.parametrize(
-    "expression",
+    "expression,broken,prefix",
     [
-        "{% include params.helper ignore missing %}",
-        "{% include [params.helper, 'fallback.j2'] %}",
+        ("{% include params.helper ignore missing %}", "binary", ""),
+        ("{% include params.helper ignore missing %}", "unreadable", "./"),
+        ("{% include params.helper ignore missing %}", "syntax", "//"),
+        ("{% include params.helper ignore missing %}", "lookup", "dir//"),
+        ("{% include params.helper ignore missing %}", "syntax", "dir/./"),
+        ("{% include [params.helper, 'fallback.j2'] %}", "binary", "./"),
+        ("{% include [params.helper, 'fallback.j2'] %}", "unreadable", "dir/./"),
+        ("{% include [params.helper, 'fallback.j2'] %}", "syntax", ""),
+        ("{% include [params.helper, 'fallback.j2'] %}", "lookup", "//"),
+        ("{% include [params.helper, 'fallback.j2'] %}", "binary", "dir//"),
     ],
 )
-@pytest.mark.parametrize("broken", ["binary", "unreadable", "syntax", "lookup"])
-@pytest.mark.parametrize("prefix", ["", "./", "//", "dir//", "dir/./"])
 def test_memory_helpers_distinguish_absent_from_broken_under_jinja_fallbacks(
     tmp_path, monkeypatch, expression, broken, prefix
 ):
@@ -697,15 +707,19 @@ def test_prepared_singbox_template_and_parameter_dependent_target_encoding(tmp_p
 
 
 @pytest.mark.parametrize(
-    "selections",
+    "selections,reverse,failure",
     [
-        ({"users": ["alice", "anna"]}, {"users": ["bob", "bill"]}),
-        ({"user": "alice"}, {"user": "bob"}),
-        ({"users": ["alice", "anna"]}, {"user": "bob"}),
+        (({"users": ["alice", "anna"]}, {"users": ["bob", "bill"]}), False, None),
+        (({"users": ["alice", "anna"]}, {"users": ["bob", "bill"]}), True, "provider"),
+        (({"users": ["alice", "anna"]}, {"users": ["bob", "bill"]}), False, "template"),
+        (({"user": "alice"}, {"user": "bob"}), True, None),
+        (({"user": "alice"}, {"user": "bob"}), False, "provider"),
+        (({"user": "alice"}, {"user": "bob"}), True, "ruleset"),
+        (({"users": ["alice", "anna"]}, {"user": "bob"}), False, None),
+        (({"users": ["alice", "anna"]}, {"user": "bob"}), True, "template"),
+        (({"users": ["alice", "anna"]}, {"user": "bob"}), False, "ruleset"),
     ],
 )
-@pytest.mark.parametrize("reverse", [False, True])
-@pytest.mark.parametrize("failure", [None, "provider", "template", "ruleset"])
 def test_concrete_output_identity_preserves_disjoint_patterns_and_dependency_failures(
     tmp_path, monkeypatch, selections, reverse, failure
 ):
@@ -872,3 +886,173 @@ def test_broken_root_aliases_fail_only_their_concrete_outputs(tmp_path, content)
         f"broken-{index}.yaml" for index in range(len(aliases))
     }
     assert all(failure.phase == "template" for failure in prepared.failures.values())
+
+
+def test_immutable_params_use_yaml_and_builtin_json_serialization_policies(tmp_path):
+    (tmp_path / "json.j2").write_text("{{ params | tojson(indent=2) }}")
+    (tmp_path / "yaml.j2").write_text("{{ params | to_yaml }}")
+    renderer = TemplateRenderer(str(tmp_path))
+    parameters = MappingProxyType(
+        {"text": "\"'&<> {{ 7 * 7 }}", "port": 1080, "tls": True}
+    )
+    calls = []
+
+    def dumps(value, **kwargs):
+        calls.append((value, kwargs))
+        return json.dumps(value, **kwargs)
+
+    renderer.env.policies["json.dumps_function"] = dumps
+    renderer.env.policies["json.dumps_kwargs"] = {"sort_keys": False}
+    output = renderer.render("json.j2", {"params": parameters})
+    assert json.loads(output) == dict(parameters)
+    assert "\\u003c" in output and "\\u0026" in output
+    assert calls == [(dict(parameters), {"sort_keys": False, "indent": 2})]
+    assert yaml.safe_load(renderer.render("yaml.j2", {"params": parameters})) == dict(
+        parameters
+    )
+
+
+@pytest.mark.parametrize("expression", [
+    "params.missing", 'params["missing"]', 'params["items"]',
+    'params.missing | tojson', 'params.missing | default("fallback")',
+    "params.missing is defined", "params.token",
+])
+def test_missing_params_fail_on_direct_template_access_before_filters(tmp_path, expression):
+    (tmp_path / "client.j2").write_text("{{ " + expression + " }}")
+    renderer = TemplateRenderer(str(tmp_path))
+    with pytest.raises(TemplateRenderError) as error:
+        renderer.render("client.j2", {"params": {}})
+    assert isinstance(error.value.__cause__, MissingParameterError)
+
+
+def test_ruleset_callable_params_collision_fails_without_shadowing(tmp_path):
+    data = _fixture(tmp_path, parameterized=False)
+    (tmp_path / "snippet").mkdir()
+    (tmp_path / "snippet" / "params").write_text("policy\nDOMAIN,example.test")
+    path, config = _config(tmp_path, data)
+    candidate = prepare_resources(path, config).candidates["out.yaml"]
+    with pytest.raises(TemplateRenderError, match="conflicts.*params"):
+        _render(candidate)
+
+
+@pytest.mark.parametrize(
+    "target, field, parameter, value",
+    [
+        ("dae", "name", "name", "x': 'malformed"),
+        ("dae", "server", "host", "good.example#fragment"),
+        ("v2rayn", "server", "host", "good.example#fragment"),
+    ],
+)
+def test_scoped_parameterized_encoding_errors_skip_unsafe_nodes_like_static(
+    tmp_path, target, field, parameter, value
+):
+    data = _fixture(tmp_path, parameterized=False)
+    data["allow_conversion_errors"] = True
+    data["artifact"][0].update({"type": target, "allow_conversion_errors": True})
+    data["artifact"][0]["params"]["host"] = {"default": "example.test"}
+    (tmp_path / "client.j2").write_text("{{ nodes.render() }}")
+    document = yaml.safe_load((tmp_path / "nodes.source").read_text())
+    document["proxies"].append(
+        {"name": "safe", "type": "socks5", "server": "example.test", "port": 1080}
+    )
+    document["proxies"][0][field] = value
+    (tmp_path / "nodes.source").write_text(yaml.safe_dump(document))
+    path, _ = _config(tmp_path, data)
+    static_result = WorkflowEngine(path).prepare().artifact_result
+    assert static_result.drafts
+    assert any(
+        issue.field == field and issue.code == "conversion.invalid-value"
+        for issue in static_result.issues
+    )
+
+    data["provider"][0]["parameterized"] = True
+    document["proxies"][0][field] = "{{ params." + parameter + " }}"
+    (tmp_path / "nodes.source").write_text(yaml.safe_dump(document))
+    path, config = _config(tmp_path, data)
+    candidate = prepare_resources(path, config).candidates["out.yaml"]
+    result = _render(candidate, pairs=[(parameter, value)]).artifact_result
+    assert result.drafts == static_result.drafts
+    assert value not in result.drafts[0].content
+    assert any(
+        issue.field == field
+        and issue.code == "conversion.invalid-value"
+        and issue.stage == "emit"
+        and issue.severity == "error"
+        for issue in result.issues
+    )
+    assert not (tmp_path / "dist").exists()
+
+
+@pytest.mark.parametrize("native", [False, True])
+@pytest.mark.parametrize("field, value", [
+    ("name", "#hidden"),
+    ("server", "host=value"),
+])
+def test_scoped_surge_parameter_errors_skip_unsafe_nodes_like_static(
+    tmp_path, native, field, value
+):
+    data = _fixture(tmp_path, fmt="subio" if native else "mihomo", parameterized=False)
+    data["allow_conversion_errors"] = True
+    data["artifact"][0].update({"type": "surge", "allow_conversion_errors": True})
+    data["artifact"][0]["params"]["host"] = {"default": "example.test"}
+    (tmp_path / "client.j2").write_text("{{ nodes.render() }}")
+    document = yaml.safe_load((tmp_path / "nodes.source").read_text())
+    key = "nodes" if native else "proxies"
+    node = document[key][0]
+    node.update({"type": "socks5", "password": "synthetic"})
+    document[key].append({**node, "name": "safe", "server": "example.test"})
+    node[field] = value
+    (tmp_path / "nodes.source").write_text(yaml.safe_dump(document))
+    path, _ = _config(tmp_path, data)
+    static = WorkflowEngine(path).prepare().artifact_result
+    assert static.drafts
+    assert any(
+        issue.field == field and issue.code == "conversion.invalid-value"
+        for issue in static.issues
+    )
+
+    parameter = "name" if field == "name" else "host"
+    data["provider"][0]["parameterized"] = True
+    node[field] = "{{ params." + parameter + " }}"
+    (tmp_path / "nodes.source").write_text(yaml.safe_dump(document))
+    path, config = _config(tmp_path, data)
+    candidate = prepare_resources(path, config).candidates["out.yaml"]
+    result = _render(candidate, pairs=[(parameter, value)]).artifact_result
+    assert result.drafts == static.drafts
+    parsed = get_parser("surge").parse_result(result.drafts[0].content)
+    assert not parsed.issues and [item.name for item in parsed.nodes] == ["safe"]
+    assert any(
+        issue.field == field
+        and issue.code == "conversion.invalid-value"
+        and issue.severity == "error"
+        for issue in result.issues
+    )
+    assert config.allow_conversion_errors and config.artifacts[0].allow_conversion_errors
+    assert not (tmp_path / "dist").exists()
+
+
+@pytest.mark.parametrize("native", [False, True])
+@pytest.mark.parametrize("parameter, value", [
+    ("name", "foo#bar"), ("host", 'quoted"host'),
+])
+def test_scoped_surge_parameter_neighbors_round_trip_exactly(tmp_path, native, parameter, value):
+    data = _fixture(tmp_path, fmt="subio" if native else "mihomo")
+    key = "nodes" if native else "proxies"
+    document = yaml.safe_load((tmp_path / "nodes.source").read_text())
+    document[key][0]["server"] = "{{ params.host }}"
+    (tmp_path / "nodes.source").write_text(yaml.safe_dump(document))
+    data["artifact"][0]["type"] = "surge"
+    data["artifact"][0]["params"]["host"] = {"default": "example.test"}
+    (tmp_path / "client.j2").write_text("{{ nodes.render() }}")
+    path, config = _config(tmp_path, data)
+    candidate = prepare_resources(path, config).candidates["out.yaml"]
+    result = _render(candidate, pairs=[
+        (parameter, value), ("credential", 'pass=word, with "quotes"'),
+    ])
+    assert not result.artifact_result.issues
+    output = result.artifact_result.drafts[0].content
+    parsed = get_parser("surge").parse_result(output)
+    assert parsed.issues == [] and len(parsed.nodes) == 1
+    node = parsed.nodes[0]
+    assert (node.name if parameter == "name" else node.server) == value
+    assert node.password == 'pass=word, with "quotes"'

@@ -1,15 +1,20 @@
+import io
 import json
 import sys
 import traceback
 
 import pytest
+import yaml
+from rich.console import Console
 
 from subio_v2.adapters.catalog import get_parser
-from subio_v2.main import main
+from subio_v2.adapters.clash_family.parser import ClashParser
 from subio_v2.core.errors import TemplateRenderError
+from subio_v2.core.nodes import HttpNode, ShadowsocksRNode, TLSSettings
 from subio_v2.infrastructure import age
-from subio_v2.infrastructure.logging import logger
-from subio_v2.workflow.config import ProviderConfig
+from subio_v2.infrastructure.logging import Logger, logger
+from subio_v2.main import main
+from subio_v2.workflow.config import ProviderConfig, RunConfig
 from subio_v2.workflow.providers import ProviderLoaderService
 from subio_v2.workflow.report import build_report, render_report
 
@@ -228,12 +233,6 @@ def test_template_to_yaml_uses_safe_dump_and_dist_status_rejects_symlinks(tmp_pa
 
 
 def test_structured_logger_methods_redact_secrets_and_keep_markup_literal():
-    import io
-
-    from rich.console import Console
-
-    from subio_v2.infrastructure.logging import Logger
-
     stream = io.StringIO()
     log = Logger(timestamps=False)
     log.console = Console(file=stream, force_terminal=False, width=120, soft_wrap=True)
@@ -251,3 +250,185 @@ def test_structured_logger_methods_redact_secrets_and_keep_markup_literal():
     assert secret not in output
     assert "<redacted>" in output
     assert literal in output
+
+
+@pytest.mark.parametrize("command", [["check"], ["inspect", "providers"]])
+@pytest.mark.parametrize("format", ["text", "json"])
+@pytest.mark.parametrize("source", ["config", "provider"])
+def test_cli_syntax_error_does_not_disclose_secret_line(
+    tmp_path, monkeypatch, capsys, command, format, source
+):
+    secret = "SYNTHETIC-PRIVATE-TOKEN"
+    config = tmp_path / "config.yaml"
+    if source == "config":
+        config.write_text("uploaders: [{token: " + secret + "}")
+    else:
+        (tmp_path / "nodes.yaml").write_text(
+            "proxies: [{name: node, password: " + secret + "}"
+        )
+        config.write_text(
+            yaml.safe_dump(
+                {
+                    "provider": [
+                        {"name": "source", "type": "mihomo", "file": "nodes.yaml"}
+                    ]
+                }
+            )
+        )
+    monkeypatch.setattr(
+        sys, "argv", ["subio", *command, str(config), "--format", format]
+    )
+    assert main() == 1
+    output = capsys.readouterr()
+    assert secret not in output.out + output.err
+    assert "line" in output.out
+
+
+def test_nested_reprs_hide_credentials():
+    secret = "SYNTHETIC-SECRET"
+    nodes = [
+        TLSSettings(private_key=secret),
+        ShadowsocksRNode(name="ssr", password=secret),
+        HttpNode(
+            name="http",
+            headers={"Authorization": secret},
+            tls=TLSSettings(private_key=secret),
+            users={"user": {"password": secret}},
+        ),
+    ]
+    assert secret not in repr(nodes)
+
+
+@pytest.mark.parametrize(
+    "tag", ["!!int", "!!float", "!!bool", "!!timestamp", "!!binary"]
+)
+def test_yaml_scalar_constructor_errors_are_safe(tag):
+    secret = "synthetic-private-token"
+    with pytest.raises(ValueError, match=r"YAML parse error \(\w+Error\)") as error:
+        ClashParser.decode_source(
+            f"proxies: [{{name: n, type: ss, password: {tag} {secret}}}]"
+        )
+    assert secret not in str(error.value)
+
+
+@pytest.mark.parametrize(
+    "command,options,family,remote",
+    [
+        (["check"], ["--format", "json"], "mihomo", True),
+        (["inspect", "providers"], ["--format", "text"], "mihomo", False),
+        (["convert"], ["--dry-run"], "mihomo", True),
+        (["convert"], ["--dry-run"], "subio", False),
+    ],
+)
+def test_cli_yaml_scalar_constructor_errors_are_safe(
+    tmp_path, monkeypatch, capsys, command, options, family, remote
+):
+    from subio_v2.infrastructure.remote import RunRemoteLoader
+
+    secret = "synthetic-private-token"
+    header = "version: 2\nnodes:" if family == "subio" else "proxies:"
+    content = f"{header} [{{name: n, type: ss, password: !!int {secret}}}]"
+    provider = {"name": "source", "type": family}
+    if remote:
+        provider["url"] = "https://synthetic.test/sub"
+        monkeypatch.setattr(
+            RunRemoteLoader, "fetch", lambda *_args, **_kwargs: content.encode()
+        )
+    else:
+        provider["file"] = "nodes.yaml"
+        (tmp_path / "nodes.yaml").write_text(content)
+    config = tmp_path / "config.yaml"
+    settings = {"provider": [provider]}
+    if command == ["convert"]:
+        settings["artifact"] = [
+            {"name": "surge.conf", "type": "surge", "providers": ["source"]}
+        ]
+    config.write_text(yaml.safe_dump(settings))
+    monkeypatch.setattr(sys, "argv", ["subio", *command, str(config), *options])
+    assert main() == 1
+    captured = capsys.readouterr()
+    assert secret not in captured.out + captured.err
+    expected = (
+        "Error parsing subio provider: Unknown format"
+        if family == "subio"
+        else "YAML parse error ("
+    )
+    assert expected in " ".join((captured.out + captured.err).split())
+
+
+@pytest.mark.parametrize("interrupt", [KeyboardInterrupt, SystemExit])
+def test_yaml_decode_preserves_interrupts(monkeypatch, interrupt):
+    monkeypatch.setattr(yaml, "safe_load", lambda _: (_ for _ in ()).throw(interrupt()))
+    with pytest.raises(interrupt):
+        ClashParser.decode_source("proxies: []")
+
+
+def test_yaml_decode_preserves_valid_scalar_values():
+    assert ClashParser.decode_source(
+        "values: [!!int 42, !!float 1.5, !!bool true, !!binary YQ==]"
+    ) == {
+        "values": [42, 1.5, True, b"a"],
+    }
+
+
+def test_real_source_and_nested_config_reprs_hide_secrets():
+    secret = "synthetic-private-token"
+    result = get_parser("mihomo").parse_result(
+        {
+            "proxies": [
+                {
+                    "name": "vm",
+                    "type": "vmess",
+                    "server": "example.test",
+                    "port": 443,
+                    "uuid": "synthetic",
+                    "network": "tcp",
+                    "ws-opts": {"headers": {"Authorization": secret}},
+                }
+            ]
+        }
+    )
+    assert not result.issues and secret not in repr(result.nodes)
+    result = get_parser("surge").parse_result(
+        f"node = trust-tunnel, example.test, 443, username=u, password=p, headers=Authorization:{secret}"
+    )
+    assert not result.issues and secret not in repr(result.nodes)
+    age_secret, _ = age.generate_x25519_keypair()
+    config = RunConfig.from_mapping(
+        {
+            "age_secret_key": age_secret,
+            "provider": [
+                {
+                    "name": "source",
+                    "type": "mihomo",
+                    "url": f"https://synthetic.test/{secret}",
+                    "age_secret_key": age_secret,
+                }
+            ],
+            "uploader": [
+                {"name": "gist", "type": "gist", "id": "synthetic", "token": secret}
+            ],
+        }
+    )
+    assert secret not in repr(config) and age_secret not in repr(config)
+    assert secret not in repr(config.providers) and age_secret not in repr(
+        config.providers
+    )
+    assert secret not in repr(config.uploaders)
+
+
+def test_dynamic_rich_messages_are_literal_including_status():
+    stream = io.StringIO()
+    log = Logger()
+    log.console = Console(file=stream, force_terminal=False, width=200)
+    message = "node [/not-a-tag] [bold]literal[/bold] secret"
+    with log.redacting(["secret"]):
+        for method in ("info", "warning", "error", "step", "dim"):
+            getattr(log, method)(message)
+        status = log.status(message)
+        assert status._status.status.plain == message.replace("secret", "<redacted>")
+        status.update(message + " updated")
+        assert status._status.status.plain.endswith("updated")
+    output = stream.getvalue()
+    assert "[/not-a-tag]" in output and "[bold]literal[/bold]" in output
+    assert "secret" not in output

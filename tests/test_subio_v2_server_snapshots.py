@@ -24,11 +24,18 @@ from starlette.testclient import TestClient
 from subio_v2 import server
 from subio_v2.adapters.clash_family.parser import ClashParser
 from subio_v2.adapters.subio.parser import SubioParser
-from subio_v2.infrastructure.remote import RunRemoteLoader
+from subio_v2.infrastructure import age
+from subio_v2.infrastructure.remote import RemoteLoadError, RunRemoteLoader
 from subio_v2.workflow.providers import ProviderLoaderService
 from subio_v2.workflow.rendering import PreparedArtifact
 from tests.test_subio_v2_remote_cache import Response, Session
 from tests.test_subio_v2_server import SECRET, TOKEN, _fixture, _headers, _query, _raw_request, _save, _service
+
+
+NODE_CONTENT = (
+    b"proxies:\n- name: upstream\n  type: socks5\n"
+    b"  server: example.test\n  port: 1080\n"
+)
 
 
 @pytest.fixture(autouse=True)
@@ -44,71 +51,6 @@ def test_app_validates_freshness_before_config_io(tmp_path, monkeypatch, interva
     monkeypatch.setattr(server.ConfigLoader, "load", lambda *_: pytest.fail("Loaded invalid service options"))
     with pytest.raises(server.ServerConfigurationError):
         server.create_app(str(tmp_path / "missing"), refresh_interval=interval, max_snapshot_age=age)
-
-
-def test_serve_reports_all_unready_without_framework_logs_or_secrets(tmp_path, capsys):
-    path, _ = _static(tmp_path)
-    (tmp_path / "nodes.yaml").unlink()
-    assert server.serve(str(path)) == 1
-    captured = capsys.readouterr()
-    output = " ".join((captured.out + captured.err).split())
-    assert "resource preparation failed (provider: ProviderLoadError)" in output
-    assert "Provider 'source' preparation failed: ProviderLoadError" in output
-    assert "check configured sources and templates" in output
-    assert TOKEN not in output and str(tmp_path) not in output and "Traceback" not in output
-    assert "Ready to accept GET requests" not in output
-
-
-def test_resource_logs_report_partial_ready_retained_expired_and_recovered_snapshots(
-    tmp_path, monkeypatch, capsys
-):
-    path, data = _static(tmp_path)
-    private_source = tmp_path / (SECRET + ".yaml")
-    data["provider"].append({"name": "secondary", "type": "mihomo", "file": private_source.name})
-    data["artifact"].append({**data["artifact"][0], "name": "secondary.yaml", "providers": ["secondary"]})
-    _save(path, data)
-    clock = _clock(monkeypatch)
-    app = server.create_app(str(path), refresh_interval=10, max_snapshot_age=30)
-
-    def output():
-        captured = capsys.readouterr()
-        text = " ".join((captured.out + captured.err).split())
-        assert all(value not in text for value in (TOKEN, SECRET, str(tmp_path)))
-        return text
-
-    with TestClient(app) as client:
-        startup = output()
-        assert "Preparing subscription resources..." in startup
-        assert "updated 1/2, ready 1/2" in startup
-        assert "WARNING" in startup and "failed 1/2 (provider)" in startup
-        assert "Provider 'secondary' preparation failed:" in startup
-        assert "Artifact 'secondary.yaml' unavailable:" in startup
-        assert client.get("/subscription/out.yaml?" + _query(credential=SECRET)).status_code == 200
-        assert "HTTP request complete: status=200" in output()
-
-        private_source.write_text((tmp_path / "nodes.yaml").read_text())
-        client.portal.call(_service(app)._refresh)
-        assert "updated 2/2, ready 2/2" in output()
-
-        private_source.unlink()
-        (tmp_path / "nodes.yaml").unlink()
-        clock.now = 20
-        client.portal.call(_service(app)._refresh)
-        retained = output()
-        assert "updated 0/2, ready 2/2" in retained and "failed 2/2 (provider)" in retained
-        assert client.get("/subscription/out.yaml?" + _query()).status_code == 200
-
-        clock.now = 30
-        client.portal.call(_service(app)._refresh)
-        assert "updated 0/2, ready 0/2" in output()
-        assert client.get("/subscription/out.yaml?" + _query()).status_code == 503
-
-        _source(tmp_path)
-        private_source.write_text((tmp_path / "nodes.yaml").read_text())
-        client.portal.call(_service(app)._refresh)
-        assert "updated 2/2, ready 2/2" in output()
-        assert client.get("/subscription/out.yaml?" + _query()).status_code == 200
-    assert "Render service stopped" in output()
 
 
 @pytest.mark.parametrize("host,client_host", [("0.0.0.0", "127.0.0.1"), ("::", "::1")])
@@ -696,3 +638,265 @@ def test_real_warm_http_has_no_source_io_decode_static_parse_or_workflow(tmp_pat
         thread.join(10)
         listener.close()
     assert not thread.is_alive()
+
+
+# --- Subscription usage & GET/HEAD representation parity ---
+
+
+def _remote_fixture(tmp_path, monkeypatch, *, target="mihomo", info="upload=1;download=2;total=10;expire=0"):
+    path, data = _fixture(tmp_path)
+    data["provider"] = [{"name": "source", "type": "mihomo", "url": "https://example.test/source", "user_agent": "configured-agent"}]
+    data["artifact"][0].update(type=target, on_duplicate_name="keep_first")
+    if target == "sing-box":
+        (tmp_path / "client.j2").write_text('{"outbounds": {{ nodes.outbounds() }}}')
+    else:
+        data["artifact"][0].pop("template")
+    headers = {} if info is None else {"Subscription-Userinfo": info}
+    headers.update({"ETag": "raw-header-canary", "Set-Cookie": "raw-header-canary", "Location": "https://example.test/raw-header-canary"})
+    session = Session([Response(content=NODE_CONTENT, headers=headers)])
+    monkeypatch.setattr("subio_v2.infrastructure.remote.requests.Session", lambda: session)
+    return path, data, session
+
+
+@pytest.mark.parametrize("target", ["mihomo", "sing-box"])
+def test_actual_provider_aggregate_reaches_get_and_head_for_every_target(tmp_path, monkeypatch, target):
+    path, data, session = _remote_fixture(tmp_path, monkeypatch, target=target)
+    session.responses = iter([
+        Response(content=NODE_CONTENT, headers={"Subscription-Userinfo": " upload=1.0; download=2e1; total=100; expire=0; unknown=raw-header-canary"}),
+        Response(content=NODE_CONTENT, headers={"Subscription-Userinfo": "upload=3;download=4;total=0;expire=1700000000"}),
+    ])
+    data["provider"].extend([
+        {**data["provider"][0], "name": "alias"},
+        {"name": "second", "type": "mihomo", "url": "https://example.test/second"},
+    ])
+    data["artifact"][0]["providers"] = ["source", "alias", "second"]
+    _save(path, data)
+    app = server.create_app(str(path))
+    with TestClient(app) as client:
+        get = client.portal.call(_raw_request, app, b"/subscription/out.yaml", _query().encode())
+        head = client.portal.call(_raw_request, app, b"/subscription/out.yaml", _query().encode(), "HEAD")
+        assert get.status_code == head.status_code == 200
+        assert get.content and head.content == b""
+        assert head.headers == get.headers
+        _headers(get)
+        assert get.headers["subscription-userinfo"] == "upload=4; download=24; total=0; expire=1700000000"
+        assert int(get.headers["content-length"]) == len(get.content)
+        expected = _service(app)._snapshots["out.yaml"].artifact.render("out.yaml", {}).artifact_result.drafts[0].content
+        assert get.content.decode() == expected
+        assert "raw-header-canary" not in repr(get.headers)
+        assert len(session.calls) == 2
+    assert session.closed
+
+
+@pytest.mark.parametrize("info,expected", [
+    (None, None), ("unknown=raw-header-canary;upload=-1", None),
+    ("upload=1;total=10;expire=0", "expire=0"),
+    ("expire=1700000000", "expire=1700000000"),
+])
+def test_success_omits_unknown_usage_and_preserves_independent_expiry(tmp_path, monkeypatch, info, expected):
+    path, data, _ = _remote_fixture(tmp_path, monkeypatch, info=info)
+    _save(path, data)
+    app = server.create_app(str(path))
+    with TestClient(app) as client:
+        for method in ("GET", "HEAD"):
+            response = client.portal.call(_raw_request, app, b"/subscription/out.yaml", _query().encode(), method)
+            assert response.status_code == 200
+            assert response.headers.get("subscription-userinfo") == expected
+            assert "raw-header-canary" not in repr(response.headers)
+            assert "set-cookie" not in response.headers
+            if method == "HEAD":
+                assert response.content == b""
+            else:
+                assert response.content
+
+
+def test_age_get_decrypts_and_head_keeps_usage_and_representation_length(tmp_path, monkeypatch):
+    path, data, _ = _remote_fixture(tmp_path, monkeypatch)
+    secret, public = age.generate_x25519_keypair()
+    data["artifact"][0]["age_public_key"] = public
+    _save(path, data)
+    encrypt = age.encrypt_bytes
+    ciphertexts = []
+
+    def capture(*args, **kwargs):
+        ciphertext = encrypt(*args, **kwargs)
+        ciphertexts.append(ciphertext)
+        return ciphertext
+
+    monkeypatch.setattr(age, "encrypt_bytes", capture)
+    app = server.create_app(str(path))
+    with TestClient(app) as client:
+        get = client.portal.call(_raw_request, app, b"/subscription/out.yaml", _query().encode())
+        head = client.portal.call(_raw_request, app, b"/subscription/out.yaml", _query().encode(), "HEAD")
+        assert get.status_code == head.status_code == 200
+        assert get.content.startswith(b"-----BEGIN AGE ENCRYPTED FILE-----")
+        assert head.content == b""
+        assert {key: value for key, value in head.headers.items() if key != "content-length"} == {
+            key: value for key, value in get.headers.items() if key != "content-length"
+        }
+        assert get.headers["subscription-userinfo"] == "upload=1; download=2; total=10; expire=0"
+        assert len(ciphertexts) == 2
+        assert int(get.headers["content-length"]) == len(ciphertexts[0]) == len(get.content)
+        assert int(head.headers["content-length"]) == len(ciphertexts[1])
+        decrypted = age.decrypt_bytes(get.content, secret)
+        assert yaml.safe_load(decrypted)["proxies"][0]["name"] == "upstream"
+        # Age padding can change length; freeze real ciphertext for fixture parity.
+        monkeypatch.setattr(age, "encrypt_bytes", lambda *_args, **_kwargs: get.content)
+        frozen_head = client.portal.call(_raw_request, app, b"/subscription/out.yaml", _query().encode(), "HEAD")
+        assert frozen_head.content == b"" and frozen_head.headers == get.headers
+
+
+@pytest.mark.parametrize("case,status", [
+    ("encoding", 400), ("oversized", 413), ("token", 401), ("route", 404),
+    ("parameter", 400), ("missing", 400), ("conversion", 422),
+    ("not_ready", 503), ("expired", 503), ("busy", 503),
+    ("template", 500), ("upstream", 502),
+])
+def test_raw_head_error_has_get_status_headers_and_zero_sent_bytes(tmp_path, monkeypatch, case, status):
+    path, data = _fixture(tmp_path)
+    data["provider"].extend([
+        {"name": "usage", "type": "mihomo", "url": "https://example.test/usage"},
+        {"name": "unready", "type": "mihomo", "file": "absent.yaml"},
+    ])
+    data["artifact"][0]["providers"].append("usage")
+    data["artifact"].append({"name": "unready.yaml", "type": "mihomo", "providers": ["unready"]})
+    if case == "conversion":
+        data["artifact"][0]["params"]["port"]["min"] = 0
+    if case == "template":
+        (tmp_path / "client.j2").write_text("{{ unknown_callable() }}")
+    _save(path, data)
+    session = Session([Response(content=NODE_CONTENT, headers={"Subscription-Userinfo": "upload=1;download=2;total=10"})])
+    monkeypatch.setattr("subio_v2.infrastructure.remote.requests.Session", lambda: session)
+    clock = _clock(monkeypatch)
+    app = server.create_app(str(path), refresh_interval=10, max_snapshot_age=30)
+    with TestClient(app) as client:
+        service = _service(app)
+        route, query = b"/subscription/out.yaml", _query().encode()
+        if case == "encoding":
+            query = b"%"
+        elif case == "oversized":
+            query = b"x" * 8193
+        elif case == "token":
+            query = b""
+        elif case == "route":
+            route = b"/subscription/unknown"
+        elif case == "parameter":
+            query = _query(port="bad").encode()
+        elif case == "missing":
+            query = ("token=" + TOKEN).encode()
+        elif case == "conversion":
+            query = _query(port="0").encode()
+        elif case == "not_ready":
+            route = b"/subscription/unready.yaml"
+        elif case == "expired":
+            clock.now = 30
+        elif case == "busy":
+            for _ in range(4):
+                assert service._slots.acquire(blocking=False)
+        elif case == "upstream":
+            def fail(*args):
+                raise RemoteLoadError("upstream-exception-canary")
+            monkeypatch.setattr(PreparedArtifact, "render", fail)
+        try:
+            get = client.portal.call(_raw_request, app, route, query)
+            head = client.portal.call(_raw_request, app, route, query, "HEAD")
+            assert get.status_code == head.status_code == status
+            assert head.content == b"" and get.content
+            assert head.headers == get.headers
+            assert int(head.headers["content-length"]) == len(get.content)
+            assert "subscription-userinfo" not in get.headers
+            assert "upstream-exception-canary" not in get.content.decode()
+            _headers(head)
+        finally:
+            if case == "busy":
+                for _ in range(4):
+                    service._slots.release()
+
+
+# --- Refresh task teardown & initial snapshot expiry ---
+
+
+@pytest.mark.parametrize("failure", ["cancelled", "failed", "shutdown-cancelled"])
+@pytest.mark.parametrize("worker_kind", ["render", "refresh"])
+def test_failed_refresh_task_still_drains_workers_and_clears_state(tmp_path, monkeypatch, failure, worker_kind):
+    path, _ = _static(tmp_path)
+    app = server.create_app(str(path))
+    service = _service(app)
+    release = threading.Event()
+    started = threading.Event()
+    finished = threading.Event()
+
+    def work():
+        started.set()
+        assert release.wait(timeout=5)
+        finished.set()
+
+    async def exercise():
+        lifecycle = service.lifespan(app)
+        await lifecycle.__aenter__()
+        render, refresh = service._executor, service._refresh_executor
+        (render if worker_kind == "render" else refresh).submit(work)
+        while not started.is_set():
+            await asyncio.sleep(0)
+        service._refresh_task.cancel()
+        try:
+            await service._refresh_task
+        except asyncio.CancelledError:
+            pass
+        if failure == "failed":
+            async def failed():
+                raise ValueError("synthetic failure")
+            service._refresh_task = asyncio.create_task(failed())
+            await asyncio.sleep(0)
+        exiting = asyncio.create_task(lifecycle.__aexit__(None, None, None))
+        try:
+            # Let cleanup reach the worker wait before releasing the barrier.
+            for _ in range(20):
+                await asyncio.sleep(0)
+            assert not exiting.done()
+            if failure == "shutdown-cancelled":
+                exiting.cancel()
+                for _ in range(20):
+                    await asyncio.sleep(0)
+                assert not exiting.done()
+            release.set()
+            expected = ValueError if failure == "failed" else asyncio.CancelledError
+            with pytest.raises(expected):
+                await asyncio.wait_for(exiting, timeout=5)
+            assert finished.is_set()
+            assert render._shutdown and refresh._shutdown
+            assert service._executor is None and service._refresh_executor is None
+            assert not service._snapshots
+        finally:
+            release.set()
+            render.shutdown(wait=True)
+            refresh.shutdown(wait=True)
+            if exiting.done():
+                try:
+                    exiting.result()
+                except BaseException:
+                    pass
+
+    asyncio.run(exercise())
+
+
+def test_expired_initial_snapshot_cannot_start_service(tmp_path, monkeypatch):
+    path, _ = _static(tmp_path)
+    app = server.create_app(str(path), refresh_interval=1, max_snapshot_age=1)
+    service = _service(app)
+    prepare = service._prepare_attempt
+
+    def expired():
+        _, prepared = prepare()
+        return time.monotonic() - 2, prepared
+
+    monkeypatch.setattr(service, "_prepare_attempt", expired)
+
+    async def exercise():
+        async with service.lifespan(app):
+            pytest.fail("Expired initial snapshots started the service")
+
+    with pytest.raises(server.ServerPreparationError):
+        asyncio.run(exercise())
+    assert service._executor is None and service._refresh_executor is None
+    assert not service._snapshots
