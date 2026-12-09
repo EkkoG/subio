@@ -248,3 +248,26 @@ proxies:
     assert result.issues[0].node == "bad"
     assert result.issues[0].stage == "parse"
     assert result.issues[0].code == "parse.node"
+
+
+def test_emitter_rejects_unknown_platform_and_mihomo_alias_matches_canonical():
+    from subio_v2.adapters.catalog import get_emitter
+    from subio_v2.adapters.target import TargetValidationService
+    from subio_v2.core.nodes import VlessNode
+
+    with pytest.raises(ValueError, match="Unknown platform"):
+        ClashEmitter(platform="unknown")
+
+    node = VlessNode(
+        name="vless",
+        type=Protocol.VLESS,
+        server="v.example.com",
+        port=443,
+        uuid="00000000-0000-0000-0000-000000000001",
+    )
+    canonical = get_emitter("mihomo")
+    alias = get_emitter("clash-meta")
+    assert alias.emit_result([node]) == canonical.emit_result([node])
+    assert all(issue.target == "mihomo" for issue in alias.emit_result([node]).issues)
+    assert TargetValidationService("clash-meta").platform == "mihomo"
+    assert TargetValidationService("clash-meta").check_node(node) == TargetValidationService("mihomo").check_node(node)

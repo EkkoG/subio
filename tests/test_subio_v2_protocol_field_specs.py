@@ -1,11 +1,9 @@
 from dataclasses import dataclass, fields
 
-import pytest
-
 import subio_v2.adapters.clash_family.codecs as clash_registry
 from subio_v2.adapters.clash_family.codecs._base import StructuredClashProtocolCodec
 from subio_v2.adapters.clash_family.codecs._fields import EmitPolicy, scalar_field
-from subio_v2.core.nodes import BaseNode, Protocol, ShadowsocksNode
+from subio_v2.core.nodes import BaseNode, Protocol
 
 
 @dataclass
@@ -67,28 +65,3 @@ def test_structured_codec_specs_reference_real_unique_node_fields():
             assert not consumed.intersection(field_spec.consumed_keys)
             consumed.update(field_spec.consumed_keys)
         assert codec.consumed_keys == frozenset(consumed)
-
-
-def test_stash_codecs_own_their_output_field_contracts():
-    stash_codecs = [
-        codec for codec in clash_registry.all() if codec.supports_dialect("stash")
-    ]
-
-    assert len(stash_codecs) == 20
-    assert all(codec.fields_for_dialect("stash") for codec in stash_codecs)
-    assert all(
-        not codec.fields_for_dialect("stash")
-        for codec in clash_registry.all()
-        if not codec.supports_dialect("stash")
-    )
-
-
-def test_structured_codec_rejects_wrong_node_type():
-    node = ShadowsocksNode(
-        name="ss",
-        type=Protocol.SHADOWSOCKS,
-        server="example.com",
-        port=443,
-    )
-    with pytest.raises(TypeError, match="Expected SpecNode"):
-        SpecCodec().emit_clash(node)

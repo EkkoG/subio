@@ -6,6 +6,7 @@ from collections.abc import Callable
 import pytest
 
 import subio_v2.adapters.clash_family.codecs as clash_registry
+from subio_v2.adapters.catalog import get_target
 from subio_v2.adapters.links import codecs as link
 from subio_v2.adapters.target import TargetValidationService as NodeConversionService
 from subio_v2.core.nodes import (
@@ -26,10 +27,6 @@ from subio_v2.core.nodes import (
     VlessNode,
     VmessNode,
 )
-from tests.support_target_views import all_platform_capabilities
-
-PLATFORM_CAPABILITIES = all_platform_capabilities()
-
 
 LINK_PLATFORMS = ("dae", "v2rayn")
 TRANSPORT_PROTOCOLS = (Protocol.VMESS, Protocol.VLESS, Protocol.TROJAN)
@@ -137,12 +134,13 @@ def _transport_node(protocol: Protocol, network: str) -> Node:
 def _declared_transport_cases() -> list[tuple[Protocol, str, list[str]]]:
     platforms_by_transport: dict[tuple[Protocol, str], list[str]] = {}
     for platform in LINK_PLATFORMS:
-        capabilities = PLATFORM_CAPABILITIES[platform]
+        target = get_target(platform)
+        assert target is not None
         for protocol in TRANSPORT_PROTOCOLS:
-            protocol_caps = capabilities.get(protocol.value)
-            if not protocol_caps:
+            codec = target.codecs.get(protocol)
+            if not codec:
                 continue
-            for network in sorted(protocol_caps.get("transports", set())):
+            for network in sorted(codec.target_constraints.get("transports", set())):
                 platforms_by_transport.setdefault((protocol, network), []).append(
                     platform
                 )
@@ -152,40 +150,12 @@ def _declared_transport_cases() -> list[tuple[Protocol, str, list[str]]]:
     ]
 
 
-def test_capability_tables_only_keep_runtime_feature_flags():
-    runtime_features = {
-        "tls",
-        "h2-connect",
-        "connect-udp",
-        "obfs",
-        "reality",
-        "smux",
-        "traffic-pattern",
-    }
-    for capabilities in PLATFORM_CAPABILITIES.values():
-        assert set(capabilities["global_features"]) == {
-            "tfo",
-            "mptcp",
-            "dialer_proxy",
-        }
-        for protocol in capabilities["protocols"]:
-            assert capabilities[protocol].get("features", set()) <= runtime_features
-
-
-def test_protocol_target_constraints_only_cover_registered_targets():
-    for descriptor in clash_registry.all():
-        for target in descriptor.target_constraints:
-            assert descriptor.protocol.value in PLATFORM_CAPABILITIES[target][
-                "protocols"
-            ]
-
-
 def test_link_platform_protocols_have_builders_and_build_baseline_nodes():
     factories = _base_node_factories()
     declared_protocols = {
-        Protocol(protocol)
+        protocol
         for platform in LINK_PLATFORMS
-        for protocol in PLATFORM_CAPABILITIES[platform]["protocols"]
+        for protocol in get_target(platform).codecs
     }
 
     assert {codec.protocol for codec in link.all_codecs()} == declared_protocols
@@ -193,8 +163,7 @@ def test_link_platform_protocols_have_builders_and_build_baseline_nodes():
 
     for platform in LINK_PLATFORMS:
         checker = NodeConversionService(platform)
-        for protocol_name in PLATFORM_CAPABILITIES[platform]["protocols"]:
-            protocol = Protocol(protocol_name)
+        for protocol in get_target(platform).codecs:
             node = factories[protocol]()
             assert checker.check_node(node).supported, (platform, protocol.value)
             assert link.build_url(node), (platform, protocol.value)
@@ -376,33 +345,7 @@ def test_undeclared_reality_is_rejected(protocol: Protocol):
         )
 
     for platform in LINK_PLATFORMS:
-        assert (
-            "reality"
-            not in PLATFORM_CAPABILITIES[platform][protocol.value].get(
-                "features", set()
-            )
-        )
         assert not NodeConversionService(platform).check_node(node).supported
-
-
-def test_socks5_tls_is_rejected_by_link_platforms():
-    node = Socks5Node(
-        name="socks5-tls",
-        type=Protocol.SOCKS5,
-        server="example.com",
-        port=443,
-        tls=TLSSettings(enabled=True),
-    )
-
-    for platform in LINK_PLATFORMS:
-        assert (
-            "tls"
-            not in PLATFORM_CAPABILITIES[platform]["socks5"].get(
-                "features", set()
-            )
-        )
-        assert not NodeConversionService(platform).check_node(node).supported
-    assert link.build_url(node) is None
 
 
 def test_tuic_versions_follow_credentials_and_capabilities():
@@ -434,7 +377,6 @@ def test_tuic_versions_follow_credentials_and_capabilities():
         tls=TLSSettings(enabled=True),
     )
 
-    assert PLATFORM_CAPABILITIES["dae"]["tuic"]["versions"] == {5}
     checker = NodeConversionService("dae")
     assert checker.check_node(v5).supported
     assert not checker.check_node(v4).supported

@@ -225,3 +225,29 @@ def test_template_to_yaml_uses_safe_dump_and_dist_status_rejects_symlinks(tmp_pa
     (dist / "link.yaml").symlink_to(outside)
     with pytest.raises(ArtifactGenerationError, match="symbolic link"):
         _dist_status(dist, "link.yaml", "0" * 64)
+
+
+def test_structured_logger_methods_redact_secrets_and_keep_markup_literal():
+    import io
+
+    from rich.console import Console
+
+    from subio_v2.infrastructure.logging import Logger
+
+    stream = io.StringIO()
+    log = Logger(timestamps=False)
+    log.console = Console(file=stream, force_terminal=False, width=120, soft_wrap=True)
+    secret = "top-secret-token"
+    literal = "[bold red]node[/bold red]"
+    with log.redacting([secret]):
+        log.header(f"SubIO {literal}", f"path/{secret}.toml", badge="dry-run")
+        log.section(f"Providers {literal}", 2)
+        log.item("✓", "success", f"{literal}-{secret}", [("mihomo", "badge"), (secret, "dim")], label_width=24)
+        log.tree_line("├─", "warn", "warning", f"{literal} {secret}", extra=f"({secret})")
+        log.diff_file_line("╰─", "M", f"{literal}-{secret}.yml", 12, 3, name_width=24, add_width=3, del_width=2)
+        log.summary(True, f"Finished {literal}", [(secret, "dim")])
+
+    output = stream.getvalue()
+    assert secret not in output
+    assert "<redacted>" in output
+    assert literal in output

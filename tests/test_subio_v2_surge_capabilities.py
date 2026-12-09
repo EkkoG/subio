@@ -8,9 +8,6 @@ from subio_v2.core.nodes import (
     SnellNode,
     TUICNode,
 )
-from tests.support_target_views import all_platform_capabilities
-
-PLATFORM_CAPABILITIES = all_platform_capabilities()
 
 SURGE_SHADOWSOCKS_CIPHERS = {
     "2022-blake3-aes-128-gcm",
@@ -67,8 +64,6 @@ def test_surge_checker_accepts_official_ciphers_and_rejects_2022_chacha():
 
 
 def test_surge_snell_versions_match_official_baseline():
-    assert PLATFORM_CAPABILITIES["surge"]["snell"]["versions"] == set(range(1, 7))
-
     checker = NodeConversionService("surge")
     for version in range(1, 7):
         node = SnellNode(
@@ -105,12 +100,6 @@ def test_surge_snell_obfs_is_checked_by_protocol_version():
 
 
 def test_surge_declares_underlying_proxy_and_hysteria2_obfs():
-    capabilities = PLATFORM_CAPABILITIES["surge"]
-
-    assert capabilities["global_features"]["dialer_proxy"] is True
-    assert "obfs" in capabilities["hysteria2"]["features"]
-    assert capabilities["hysteria2"]["obfs_modes"] == {"salamander", "gecko"}
-
     node = Hysteria2Node(
         name="hy2-obfs",
         type=Protocol.HYSTERIA2,

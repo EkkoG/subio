@@ -1,8 +1,4 @@
-"""Unit tests for the age encryption crypto module.
-
-These tests verify that the age module aligns with the Go ``age`` library
-used by mihomo, ensuring cross-tool compatibility.
-"""
+"""Unit tests for the age encryption crypto module."""
 
 import pytest
 from pyrage.pyrage import DecryptError
@@ -10,200 +6,64 @@ from pyrage.pyrage import DecryptError
 from subio_v2.infrastructure import age
 
 
-class TestKeyGeneration:
-    """Key pair generation tests."""
+def test_keypair_generation_verification_and_conversion():
+    sk1, pk1 = age.generate_x25519_keypair()
+    sk2, pk2 = age.generate_x25519_keypair()
+    assert sk1.startswith("AGE-SECRET-KEY-1") and pk1.startswith("age1")
+    assert sk1 != sk2 and pk1 != pk2
+    assert age.verify_secret_key(sk1) is None
+    assert age.verify_public_key(pk1) is None
+    assert age.secret_key_to_public(sk1) == pk1
 
-    def test_generate_x25519_keypair(self):
-        """Generate a key pair and verify basic properties."""
-        sk, pk = age.generate_x25519_keypair()
-        # Secret key format: AGE-SECRET-KEY-1...
-        assert sk.startswith("AGE-SECRET-KEY-1")
-        # Public key format: age1...
-        assert pk.startswith("age1")
-
-    def test_keypair_is_unique(self):
-        """Each generated key pair should be different."""
-        sk1, pk1 = age.generate_x25519_keypair()
-        sk2, pk2 = age.generate_x25519_keypair()
-        assert sk1 != sk2
-        assert pk1 != pk2
+    for bad in ("not-a-valid-key", ""):
+        assert age.verify_secret_key(bad) is not None
+        assert age.verify_public_key(bad) is not None
+    with pytest.raises(Exception):
+        age.secret_key_to_public("invalid-key")
 
 
-class TestVerification:
-    """Key verification tests."""
-
-    def test_valid_secret_key(self):
-        sk, _ = age.generate_x25519_keypair()
-        assert age.verify_secret_key(sk) is None
-
-    def test_valid_public_key(self):
-        _, pk = age.generate_x25519_keypair()
-        assert age.verify_public_key(pk) is None
-
-    def test_invalid_secret_key(self):
-        err = age.verify_secret_key("not-a-valid-key")
-        assert err is not None
-
-    def test_invalid_public_key(self):
-        err = age.verify_public_key("not-a-valid-key")
-        assert err is not None
-
-    def test_empty_secret_key(self):
-        err = age.verify_secret_key("")
-        assert err is not None
-
-    def test_empty_public_key(self):
-        err = age.verify_public_key("")
-        assert err is not None
+@pytest.mark.parametrize(
+    ("plaintext", "armored", "prefix"),
+    [
+        (b"Hello from SubIO age module!", True, b"-----BEGIN AGE ENCRYPTED FILE-----"),
+        (b"Hello from SubIO age module (binary)!", False, b"age-encryption.org/v1"),
+        ("你好，世界！Unicode content 🔐", True, b"-----BEGIN AGE ENCRYPTED FILE-----"),
+        (b"x" * 100_000, True, b"-----BEGIN AGE ENCRYPTED FILE-----"),
+    ],
+)
+def test_encrypt_decrypt_round_trip(plaintext, armored, prefix):
+    sk, pk = age.generate_x25519_keypair()
+    encrypted = age.encrypt_bytes(plaintext, pk, armored=armored)
+    assert age.is_age_encrypted(encrypted)
+    assert encrypted.startswith(prefix)
+    expected = plaintext.encode("utf-8") if isinstance(plaintext, str) else plaintext
+    assert age.decrypt_bytes(encrypted, sk) == expected
 
 
-class TestKeyConversion:
-    """Secret-key to public-key conversion tests."""
+def test_multi_recipient_fallback_and_wrong_key():
+    sk1, pk1 = age.generate_x25519_keypair()
+    sk2, pk2 = age.generate_x25519_keypair()
+    sk3, _ = age.generate_x25519_keypair()
+    plaintext = b"Multi-recipient test"
 
-    def test_secret_key_to_public(self):
-        sk, pk = age.generate_x25519_keypair()
-        converted = age.secret_key_to_public(sk)
-        assert converted == pk
-
-    def test_invalid_conversion_raises(self):
-        with pytest.raises(Exception):
-            age.secret_key_to_public("invalid-key")
-
-
-class TestEncryptDecrypt:
-    """Encryption and decryption round-trip tests."""
-
-    def test_round_trip_armored(self):
-        """Encrypt with armored=True, decrypt back."""
-        sk, pk = age.generate_x25519_keypair()
-        plaintext = b"Hello from SubIO age module!"
-        encrypted = age.encrypt_bytes(plaintext, pk, armored=True)
-        assert age.is_age_encrypted(encrypted)
-        assert encrypted.startswith(b"-----BEGIN AGE ENCRYPTED FILE-----")
-        decrypted = age.decrypt_bytes(encrypted, sk)
-        assert decrypted == plaintext
-
-    def test_round_trip_binary(self):
-        """Encrypt with armored=False, decrypt back."""
-        sk, pk = age.generate_x25519_keypair()
-        plaintext = b"Hello from SubIO age module (binary)!"
-        encrypted = age.encrypt_bytes(plaintext, pk, armored=False)
-        assert age.is_age_encrypted(encrypted)
-        assert encrypted.startswith(b"age-encryption.org/v1")
-        decrypted = age.decrypt_bytes(encrypted, sk)
-        assert decrypted == plaintext
-
-    def test_round_trip_str_data(self):
-        """Encrypt string input, decrypt back."""
-        sk, pk = age.generate_x25519_keypair()
-        plaintext = "你好，世界！Unicode content 🔐"
-        encrypted = age.encrypt_bytes(plaintext, pk)
-        decrypted = age.decrypt_bytes(encrypted, sk)
-        assert decrypted.decode("utf-8") == plaintext
-
-    def test_multi_recipient(self):
-        """Encrypt to multiple recipients; any one private key can decrypt."""
-        sk1, pk1 = age.generate_x25519_keypair()
-        sk2, pk2 = age.generate_x25519_keypair()
-        plaintext = b"Multi-recipient test"
-        encrypted = age.encrypt_bytes(plaintext, pk1, pk2)
-        # Either key should decrypt
-        assert age.decrypt_bytes(encrypted, sk1) == plaintext
-        assert age.decrypt_bytes(encrypted, sk2) == plaintext
-
-    def test_wrong_key_raises(self):
-        """Decrypting with a key that was not a recipient raises DecryptError."""
-        sk1, pk1 = age.generate_x25519_keypair()
-        sk2, _ = age.generate_x25519_keypair()
-        plaintext = b"Secret data"
-        encrypted = age.encrypt_bytes(plaintext, pk1)
-        with pytest.raises(DecryptError):
-            age.decrypt_bytes(encrypted, sk2)
-
-    def test_multiple_keys_fallback(self):
-        """If first key fails, second key should work."""
-        sk1, _ = age.generate_x25519_keypair()
-        sk2, pk2 = age.generate_x25519_keypair()
-        plaintext = b"fallback key test"
-        encrypted = age.encrypt_bytes(plaintext, pk2)
-        # Provide both keys — sk2 should succeed
-        decrypted = age.decrypt_bytes(encrypted, sk1, sk2)
-        assert decrypted == plaintext
+    encrypted = age.encrypt_bytes(plaintext, "", pk1, pk2)
+    assert age.decrypt_bytes(encrypted, sk1) == plaintext
+    assert age.decrypt_bytes(encrypted, sk3, sk2) == plaintext
+    with pytest.raises(DecryptError):
+        age.decrypt_bytes(encrypted, sk3)
+    with pytest.raises(DecryptError):
+        age.decrypt_bytes(encrypted)
+    with pytest.raises(ValueError, match="No valid public keys"):
+        age.encrypt_bytes(b"test")
 
 
-class TestPassThrough:
-    """Non-encrypted data pass-through tests."""
+def test_passthrough_and_format_detection():
+    sk, pk = age.generate_x25519_keypair()
+    for plain in (b"plain text", b"", b"---\nproxies:\n  - name: test"):
+        assert not age.is_age_encrypted(plain)
+        assert age.decrypt_bytes(plain, sk) == plain
+        assert age.decrypt_bytes(plain) == plain
 
-    def test_plain_text_passthrough(self):
-        """Plain text should be returned unchanged."""
-        sk, _ = age.generate_x25519_keypair()
-        data = b"This is just plain text, not encrypted."
-        result = age.decrypt_bytes(data, sk)
-        assert result == data
-
-    def test_empty_data_passthrough(self):
-        """Empty data should pass through."""
-        sk, _ = age.generate_x25519_keypair()
-        result = age.decrypt_bytes(b"", sk)
-        assert result == b""
-
-    def test_no_keys_passthrough(self):
-        """Without any keys, encrypted data should raise, plain text should pass."""
-        # Plain text passes
-        assert age.decrypt_bytes(b"plain text") == b"plain text"
-        # Encrypted data with no keys raises
-        _, pk = age.generate_x25519_keypair()
-        encrypted = age.encrypt_bytes(b"secret", pk)
-        # With no valid keys, decrypt_bytes will raise because data IS age-encrypted
-        # but there are no identities to try
-        with pytest.raises(DecryptError):
-            age.decrypt_bytes(encrypted)
-
-
-class TestDetection:
-    """Age format detection tests."""
-
-    def test_plain_text_not_detected(self):
-        assert not age.is_age_encrypted(b"plain text")
-        assert not age.is_age_encrypted(b"proxies:\n  - name: test")
-        assert not age.is_age_encrypted(b"")
-
-    def test_string_input(self):
-        """is_age_encrypted accepts str input."""
-        _, pk = age.generate_x25519_keypair()
-        encrypted = age.encrypt_bytes(b"test", pk, armored=True)
-        encrypted_str = encrypted.decode("ascii")
-        assert age.is_age_encrypted(encrypted_str)
-        assert not age.is_age_encrypted("plain string")
-
-    def test_yaml_not_detected_as_age(self):
-        """YAML-like content starting with dashes should not be confused."""
-        data = b"---\nproxies:\n  - name: test"
-        assert not age.is_age_encrypted(data)
-
-
-class TestEncryptBytesEdgeCases:
-    """Edge cases for encrypt_bytes."""
-
-    def test_no_public_keys_raises(self):
-        with pytest.raises(ValueError, match="No valid public keys"):
-            age.encrypt_bytes(b"test")
-
-    def test_empty_public_key_skipped(self):
-        """Empty public key string is skipped."""
-        _, pk = age.generate_x25519_keypair()
-        # Providing empty string + valid key should work
-        encrypted = age.encrypt_bytes(b"test", "", pk)
-        _, sk = age.generate_x25519_keypair()
-        _ = sk  # We need the matching sk for pk
-        # Actually we need the matching sk... this test is complex
-        # Just verify it doesn't crash
-        assert age.is_age_encrypted(encrypted)
-
-    def test_large_data(self):
-        """Encrypt and decrypt larger payload."""
-        sk, pk = age.generate_x25519_keypair()
-        large_data = b"x" * 100_000
-        encrypted = age.encrypt_bytes(large_data, pk)
-        decrypted = age.decrypt_bytes(encrypted, sk)
-        assert decrypted == large_data
+    armored_str = age.encrypt_bytes(b"test", pk, armored=True).decode("ascii")
+    assert age.is_age_encrypted(armored_str)
+    assert not age.is_age_encrypted("plain string")
