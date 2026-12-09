@@ -705,8 +705,8 @@ def test_subio_json_schema_snapshot_matches_runtime_contract():
 
 
 def test_subio_native_format_constructs_every_public_protocol():
-    result = SubioParser().node_codec.decode_document(
-        {"version": 2, "nodes": _all_native_protocol_nodes()}, "json"
+    result = SubioParser(source_kind="local").parse_result(
+        json.dumps({"version": 2, "nodes": _all_native_protocol_nodes()})
     )
 
     assert result.issues == []

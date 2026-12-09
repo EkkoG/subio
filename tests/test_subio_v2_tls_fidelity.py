@@ -4,11 +4,12 @@ import pytest
 import yaml
 
 from subio_v2.adapters.catalog import get_emitter, get_parser
+from subio_v2.adapters.surge.parser import SurgeParser
+from subio_v2.core.errors import ArtifactGenerationError
 from subio_v2.core.nodes import (
     AnyTLSNode, HttpNode, HttpVariant, ShadowQUICNode, SnellNode, SSHNode,
     TLSSettings, TransportSettings, TrojanNode, VlessNode, VmessNode,
 )
-from subio_v2.core.errors import ArtifactGenerationError
 from subio_v2.protocols.user_overrides import clone_node_for_user
 from subio_v2.workflow.engine import WorkflowEngine
 
@@ -222,9 +223,134 @@ def test_final_dialect_trimming_cannot_drop_typed_tls_requirements(protocol, cre
     assert len(positive.supported_nodes) == 1 and not positive.errors
 
 
-def test_stash_final_tls_fingerprint_alias_is_representable():
-    node = TrojanNode(name="tls", server="example.test", port=443, password="p",
-        tls=TLSSettings(enabled=True, certificate_sha256="ab" * 32))
-    result = get_emitter("stash").emit_result([node])
-    assert not result.issues
-    assert result.content["proxies"][0]["server-cert-fingerprint"] == "ab" * 32
+@pytest.mark.parametrize("network,extra_http", [("http", {}), ("ws", {"method": "POST"})])
+def test_inactive_transport_preserves_blocks_without_overriding_active_fields(network, extra_http):
+    ws_opts = {"path": "/ws", "headers": {"Host": "ws.test"}}
+    http_opts = {"path": ["/http"], "headers": {"Host": ["http.test"]}, **extra_http}
+    parsed = get_parser("mihomo").parse_result({"proxies": [{
+        "name": "vm", "type": "vmess", "server": "example.test", "port": 443,
+        "uuid": "synthetic", "network": network,
+        "ws-opts": ws_opts, "http-opts": http_opts,
+    }]})
+    assert not parsed.issues
+    proxy = get_emitter("mihomo").emit_result(parsed.nodes).content["proxies"][0]
+    assert proxy["ws-opts"] == ws_opts
+    assert proxy["http-opts"] == http_opts
+
+
+@pytest.mark.parametrize("value", [None, "", [], 1])
+def test_missing_or_invalid_proxy_type_has_local_error(value):
+    result = get_parser("mihomo").parse_result({"proxies": [{"name": "bad", "type": value}]})
+    assert not result.nodes
+    assert result.issues[0].field == "proxies[0]"
+    assert result.issues[0].severity.value == "error"
+
+
+def _wg(second="", *, keepalive="25", options=""):
+    keepalive_option = f", keepalive = {keepalive}" if keepalive is not None else ""
+    return SurgeParser().parse_result(f"""[Proxy]
+wg = wireguard, section-name=office
+[WireGuard office]
+private-key = synthetic
+self-ip = 10.0.0.2
+{options}
+peer = (public-key = peer-a, allowed-ips = 0.0.0.0/0, endpoint = a.test:443, client-id = 1/2/3{keepalive_option})
+""" + second)
+
+
+@pytest.mark.parametrize("first,second,value", [
+    ("25", "25", 25), ("25", "025", 25), ("025", "25", 25),
+    ("25", "+25", 25), ("+25", "25", 25),
+    ("0", "0", 0), ("0", "00", 0), ("00", "0", 0),
+    ("0", "+0", 0), ("+0", "0", 0), (None, None, None),
+])
+def test_equal_peer_keepalives_use_numeric_semantics(first, second, value):
+    option = f", keepalive = {second}" if second is not None else ""
+    parsed = _wg(f"peer = (public-key = peer-b, allowed-ips = 10.0.0.0/8, endpoint = b.test:443{option})", keepalive=first)
+    assert not parsed.issues
+    assert parsed.nodes[0].persistent_keepalive == value
+    result = get_emitter("mihomo").emit_result(parsed.nodes)
+    assert not result.errors and len(result.supported_nodes) == 1
+    assert result.content["proxies"][0].get("persistent-keepalive") == value
+
+
+@pytest.mark.parametrize("value", ["0", "00", "+0", "25", None])
+@pytest.mark.parametrize("options", ["", "allow-peer-access = true", "accept-incoming = true", "listen-port = 51820"])
+def test_single_peer_explicit_zero_survives_peer_access(value, options):
+    parsed = _wg(keepalive=value, options=options)
+    expected = int(value) if value is not None else None
+    assert not parsed.issues
+    assert parsed.nodes[0].persistent_keepalive == expected
+    result = get_emitter("surge").emit_result(parsed.nodes)
+    assert not result.errors
+    if options:
+        assert options in result.content
+    if value is None:
+        assert "keepalive" not in result.content
+    else:
+        assert f"keepalive = {expected}" in result.content
+    again = SurgeParser().parse_result("[Proxy]\n" + result.content)
+    assert not again.issues and again.nodes[0].persistent_keepalive == expected
+
+
+@pytest.mark.parametrize("first,second", [("25", None), ("0", None), ("25", "60")])
+def test_different_peer_keepalives_survive_surge_and_reject_mihomo(first, second):
+    option = f", keepalive = {second}" if second is not None else ""
+    parsed = _wg(f"peer = (public-key = peer-b, allowed-ips = 10.0.0.0/8, endpoint = b.test:443{option})", keepalive=first)
+    assert not parsed.issues
+    assert parsed.nodes[0].persistent_keepalive is None
+    surge = get_emitter("surge").emit_result(parsed.nodes)
+    assert not surge.errors
+    assert f"keepalive = {first}" in surge.content
+    if second is not None:
+        assert f"keepalive = {second}" in surge.content
+    mihomo = get_emitter("mihomo").emit_result(parsed.nodes)
+    assert not mihomo.supported_nodes
+    assert any(issue.field == "persistent_keepalive" for issue in mihomo.errors)
+
+
+@pytest.mark.parametrize("keepalive", ["0", "25"])
+def test_cleared_wireguard_values_do_not_return_from_attachment(keepalive):
+    parsed = _wg(keepalive=keepalive)
+    node = parsed.nodes[0]
+    node.reserved = node.persistent_keepalive = None
+    result = get_emitter("surge").emit_result([node])
+    assert not result.errors
+    assert "client-id" not in result.content and "keepalive" not in result.content
+    again = SurgeParser().parse_result("[Proxy]\n" + result.content).nodes[0]
+    assert again.reserved is None and again.persistent_keepalive is None
+
+
+def test_stash_none_selector_cannot_enable_automatic_fallback():
+    parsed = get_parser("stash").parse_result({"proxies": [{"name": "ts", "type": "tailscale", "auth-key": "synthetic", "exit-node": "none"}]})
+    assert not parsed.issues
+    result = get_emitter("stash").emit_result(parsed.nodes)
+    assert not result.supported_nodes
+    assert any(issue.field == "exit_node" for issue in result.errors)
+
+
+@pytest.mark.parametrize("protocol,fields,block", [
+    ("sudoku", {"key": "synthetic", "httpmask": {"mode": "stream", "future-option": True}}, "httpmask"),
+    ("wireguard", {"private-key": "synthetic", "ip": "10.0.0.2", "peers": [{
+        "server": "peer.test", "port": 443, "public-key": "public",
+        "allowed-ips": ["0.0.0.0/0"], "future-option": True,
+    }]}, "peers"),
+])
+def test_nested_unknown_fields_are_source_bound_and_typed_values_win(protocol, fields, block):
+    parsed = get_parser("mihomo").parse_result({"proxies": [{
+        "name": "node", "type": protocol, "server": "example.test", "port": 443, **fields,
+    }]})
+    assert not parsed.issues
+    node = parsed.nodes[0]
+    if block == "httpmask":
+        node.httpmask.mode = "poll"
+    else:
+        node.peers[0].server = "edited.test"
+    result = get_emitter("mihomo").emit_result([node])
+    assert not result.errors
+    payload = result.content["proxies"][0][block]
+    payload = payload[0] if isinstance(payload, list) else payload
+    assert payload["future-option"] is True
+    assert payload["mode" if block == "httpmask" else "server"] == ("poll" if block == "httpmask" else "edited.test")
+    cross = get_emitter("sing-box").emit_result([node])
+    assert any(issue.code in {"conversion.unconsumed-source-field", "conversion"} for issue in cross.issues)

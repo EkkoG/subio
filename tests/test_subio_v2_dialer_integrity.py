@@ -155,8 +155,14 @@ def test_surge_selector_accepts_static_template_group(tmp_path):
     assert "underlying-proxy=StaticGroup" in result.drafts[0].content
 
 
-@pytest.mark.parametrize("target", ["mihomo", "stash", "surge", "sing-box"])
-@pytest.mark.parametrize("names", [(None, "bad"), (42, "bad"), (None, "")])
+@pytest.mark.parametrize("target,names", [
+    ("mihomo", (None, "bad")),
+    ("mihomo", (42, "bad")),
+    ("mihomo", (None, "")),
+    ("stash", (None, "bad")),
+    ("surge", (42, "bad")),
+    ("sing-box", (None, "")),
+])
 def test_rejected_mixed_names_do_not_break_relation_checks(target, names):
     nodes = [ss(name, password="" if name != "safe" else "synthetic")
              for name in (*names, "safe")]

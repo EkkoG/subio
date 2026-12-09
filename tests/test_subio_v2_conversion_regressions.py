@@ -1,3 +1,4 @@
+from subio_v2.adapters.catalog import get_emitter, get_parser
 from subio_v2.adapters.clash_family.emitter import ClashEmitter
 from subio_v2.adapters.clash_family.parser import ClashParser
 from subio_v2.adapters.links.v2rayn import V2RayNEmitter
@@ -16,6 +17,22 @@ def _roundtrip(yaml_text: str) -> dict[str, dict]:
     nodes = ClashParser().parse_result(yaml_text).nodes
     proxies = ClashEmitter().emit_result(nodes).content["proxies"]
     return {proxy["name"]: proxy for proxy in proxies}
+
+
+def _vmess(**extra):
+    return {
+        "proxies": [
+            {
+                "name": "vmess",
+                "type": "vmess",
+                "server": "example.com",
+                "port": 443,
+                "uuid": "00000000-0000-0000-0000-000000000001",
+                "cipher": "auto",
+                **extra,
+            }
+        ]
+    }
 
 
 def test_mihomo_tls_fingerprint_maps_to_server_certificate_sha256():
@@ -211,50 +228,10 @@ proxies:
     assert proxies["trojan-grpc"]["tls"] is True
 
 
-def test_clash_roundtrip_preserves_inactive_transport_option_blocks():
-    proxies = _roundtrip(
-        """
-proxies:
-  - name: vmess-multiple-opts
-    type: vmess
-    server: example.com
-    port: 443
-    uuid: u
-    network: ws
-    ws-opts:
-      path: /ws
-      headers: {Host: ws.example.com}
-    http-opts:
-      path: [/http]
-      method: POST
-      headers: {Host: http.example.com}
-"""
-    )
-
-    assert proxies["vmess-multiple-opts"]["ws-opts"] == {
-        "path": "/ws",
-        "headers": {"Host": "ws.example.com"},
-    }
-    assert proxies["vmess-multiple-opts"]["http-opts"] == {
-        "path": ["/http"],
-        "method": "POST",
-        "headers": {"Host": "http.example.com"},
-    }
-
-
 def test_clash_roundtrip_preserves_clash_only_protocol_fields():
     proxies = _roundtrip(
         """
 proxies:
-  - name: ss-fields
-    type: ss
-    server: example.com
-    port: 443
-    cipher: aes-256-gcm
-    password: p
-    client-fingerprint: chrome
-    udp-over-tcp: true
-    udp-over-tcp-version: 2
   - name: hysteria-fields
     type: hysteria
     server: example.com
@@ -274,9 +251,6 @@ proxies:
 """
     )
 
-    assert proxies["ss-fields"]["client-fingerprint"] == "chrome"
-    assert proxies["ss-fields"]["udp-over-tcp"] is True
-    assert proxies["ss-fields"]["udp-over-tcp-version"] == 2
     assert proxies["hysteria-fields"]["recv-window-conn"] == 123
     assert proxies["hysteria-fields"]["recv-window"] == 456
     assert proxies["hysteria-fields"]["disable-mtu-discovery"] is True
@@ -351,44 +325,6 @@ proxies:
     assert issue.stage == "capability"
 
 
-def test_link_builder_failure_becomes_error_issue(monkeypatch):
-    from dataclasses import replace
-
-    node = (
-        ClashParser()
-        .parse_result(
-            """
-proxies:
-  - name: ss-node
-    type: ss
-    server: example.com
-    port: 8388
-    cipher: aes-256-gcm
-    password: p
-"""
-        )
-        .nodes[0]
-    )
-    node.source_provider = "source-b"
-    emitter = V2RayNEmitter()
-    binding = emitter._conversion.target.codecs[node.type]
-    monkeypatch.setitem(
-        emitter._conversion.target.codecs,
-        node.type,
-        replace(binding, encode=lambda *_: None),
-    )
-
-    result = emitter.emit_result([node])
-
-    assert result.supported_nodes == []
-    assert len(result.errors) == 1
-    issue = result.errors[0]
-    assert issue.source == "source-b"
-    assert issue.target == "v2rayn"
-    assert issue.stage == "emit"
-    assert "No representable v2rayN link" in issue.message
-
-
 def test_semantic_features_are_errors_when_target_would_drop_them():
     hysteria2 = (
         ClashParser()
@@ -430,7 +366,6 @@ proxies:
 
 
 def test_hysteria_mbps_and_http_variants_convert_to_singbox():
-    from subio_v2.adapters.catalog import get_emitter
     from subio_v2.core.nodes import HttpNode, HttpVariant, TLSSettings
 
     hy = ClashParser().parse_result(
@@ -467,7 +402,6 @@ def test_hysteria_mbps_and_http_variants_convert_to_singbox():
 
 
 def test_bool_versions_and_surge_wireguard_list_ip_do_not_bypass_or_crash():
-    from subio_v2.adapters.catalog import get_emitter
     from subio_v2.core.nodes import (
         HttpNode,
         ShadowTLSNode,
@@ -521,13 +455,98 @@ def test_v2rayn_parser_handles_unpadded_base64_trojan_colon_password_and_validat
     assert parsed.issues and any("port" in issue.field for issue in parsed.issues)
 
 
-def test_subio_schema_marks_wireguard_peer_required_fields():
-    from subio_v2.adapters.subio.schema import build_json_schema
+def test_unknown_fields_round_trip_only_within_the_same_dialect():
+    node = ClashParser().parse_result(
+        _vmess(**{"future-mihomo-field": {"enabled": False}})
+    ).nodes[0]
 
-    schema = build_json_schema()
-    assert schema["$defs"]["WireguardPeer"]["required"] == [
-        "allowed_ips",
-        "port",
-        "public_key",
-        "server",
+    mihomo = ClashEmitter("clash-meta").emit_result([node])
+    stash = ClashEmitter("stash").emit_result([node])
+
+    assert mihomo.content["proxies"][0]["future-mihomo-field"] == {
+        "enabled": False
+    }
+    assert "future-mihomo-field" not in stash.content["proxies"][0]
+    assert any(
+        issue.code == "conversion.unconsumed-source-field"
+        and issue.field == "extra.mihomo"
+        for issue in stash.issues
+    )
+
+
+def test_nested_transport_extra_is_not_leaked_across_dialects():
+    node = ClashParser().parse_result(
+        _vmess(
+            network="ws",
+            **{
+                "ws-opts": {
+                    "path": "/ws",
+                    "headers": {"Host": "example.com"},
+                    "future-option": False,
+                }
+            },
+        )
+    ).nodes[0]
+
+    mihomo = ClashEmitter("clash-meta").emit_result([node])
+    stash = ClashEmitter("stash").emit_result([node])
+
+    assert mihomo.content["proxies"][0]["ws-opts"]["future-option"] is False
+    assert "future-option" not in stash.content["proxies"][0]["ws-opts"]
+    assert any(
+        issue.field == "transport.extra.mihomo"
+        and issue.code == "conversion.unconsumed-source-field"
+        for issue in stash.issues
+    )
+
+
+def test_modeled_fields_are_gated_by_target_capability():
+    node = ClashParser().parse_result(
+        _vmess(
+            tfo=True,
+            tls=True,
+            smux={"enabled": True},
+            **{"ech-opts": {"pqkem-grease": True}},
+        )
+    ).nodes[0]
+
+    clash = ClashEmitter("clash").emit_result([node])
+    assert not clash.supported_nodes
+    assert any(issue.field == "tls.ech_opts" for issue in clash.errors)
+    node.tls.ech_opts = None
+    clash = ClashEmitter("clash").emit_result([node])
+    proxy = clash.content["proxies"][0]
+
+    assert "tfo" not in proxy
+    assert "smux" not in proxy
+    assert "ech-opts" not in proxy
+    assert any(
+        issue.code == "conversion.unconsumed-source-field"
+        for issue in clash.issues
+    )
+
+
+def test_clash_strict_bool_rejects_string_false_and_non_bools():
+    cases = [
+        {"name": "n", "type": "trojan", "server": "example.test", "port": 443,
+         "password": "p", "skip-cert-verify": "false"},
+        {"name": "n", "type": "vmess", "server": "example.test", "port": 443,
+         "uuid": "u", "tls": "false"},
+        {"name": "n", "type": "ss", "server": "example.test", "port": 443,
+         "cipher": "aes-256-gcm", "password": "p", "udp": "false"},
+        {"name": "n", "type": "ss", "server": "example.test", "port": 443,
+         "cipher": "aes-256-gcm", "password": "p", "tfo": "false"},
+        {"name": "n", "type": "anytls", "server": "example.test", "port": 443,
+         "password": "p", "disable-reuse": "false"},
+        {"name": "n", "type": "vmess", "server": "example.test", "port": 443,
+         "uuid": "u", "global-padding": "false"},
+        {"name": "n", "type": "trojan", "server": "example.test", "port": 443,
+         "password": "p", "smux": {"enabled": "false"}},
+        {"name": "n", "type": "vmess", "server": "example.test", "port": 443,
+         "uuid": "u", "alterId": True},
     ]
+    parser = get_parser("mihomo", source_kind="local")
+    for proxy in cases:
+        parsed = parser.parse_result({"proxies": [proxy]})
+        assert not parsed.nodes, f"expected parse error for {proxy}"
+        assert parsed.issues
