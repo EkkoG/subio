@@ -42,24 +42,15 @@ def _emit_obfs_opts(out: MutableMapping[str, Any], node: Node) -> None:
 class SnellCodec(StructuredClashProtocolCodec):
     protocol = Protocol.SNELL
     clash_dialects = frozenset({"mihomo", "stash"})
-    clash_type = "snell"
-    dialect_fields = {"stash": stash_fields("psk", "version", "reuse", "obfs-opts")}
+    stash_dialect_fields = stash_fields("psk", "version", "reuse", "obfs-opts")
     target_constraints = {
-        "mihomo": {
-            "versions": {1, 2, 3, 4, 5},
-            "reuse_versions": {4, 5},
-            "obfs_modes": {"http", "tls"},
-        },
-        "stash": {
-            "versions": {3, 4},
-            "reuse_versions": {4},
-            "obfs_modes": {"http", "tls"},
-        },
+        "mihomo": {"versions": {1, 2, 3, 4, 5}, "reuse_versions": {4, 5}, "obfs_modes": {"http", "tls"}},
+        "stash": {"versions": {3, 4}, "reuse_versions": {4}, "obfs_modes": {"http", "tls"}},
     }
     fields = (
         scalar_field("psk", default="", emit_policy=EmitPolicy.ALWAYS),
-        scalar_field("version", emit_policy=EmitPolicy.NOT_NONE),
-        scalar_field("reuse", emit_policy=EmitPolicy.NOT_NONE),
+        scalar_field("version"),
+        scalar_field("reuse"),
         field_group(
             consumed_keys=("obfs-opts",),
             node_attrs=("obfs", "obfs_host", "obfs_opts"),
@@ -72,11 +63,10 @@ class SnellCodec(StructuredClashProtocolCodec):
     def after_parse(self, node: Node, data: dict[str, Any]) -> Node:
         raw = data.get("obfs-opts")
         if isinstance(raw, dict):
-            unknown = {key: copy.deepcopy(value) for key, value in raw.items()
-                       if key not in {"mode", "host"}}
+            unknown = {k: copy.deepcopy(v) for k, v in raw.items() if k not in {"mode", "host"}}
             if unknown:
                 node.source_extensions.setdefault(node.source_context.dialect, {}).update(
-                    obfs=unknown, semantic_fields=[f"obfs-opts.{key}" for key in unknown],
+                    obfs=unknown, semantic_fields=[f"obfs-opts.{k}" for k in unknown],
                 )
         return node
 
@@ -84,8 +74,7 @@ class SnellCodec(StructuredClashProtocolCodec):
         context = context or DialectContext("mihomo", "yaml")
         out = super().emit_clash(node, context)
         if node.source_context and node.source_context.dialect == context.dialect:
-            unknown = node.source_extensions.get(context.dialect, {}).get("obfs", {})
-            if unknown:
+            if unknown := node.source_extensions.get(context.dialect, {}).get("obfs", {}):
                 out["obfs-opts"] = {**copy.deepcopy(unknown), **out.get("obfs-opts", {})}
         return out
 

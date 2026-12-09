@@ -223,10 +223,16 @@ def check_snell_options(
     return warnings
 
 
+def tuic_effective_version(node: TUICNode) -> int | None:
+    if node.version is not None:
+        return node.version
+    if node.uuid or node.password:
+        return 5
+    return 4 if node.token else None
+
+
 def check_tuic_version(node: TUICNode, proto_caps: dict, platform: str) -> list[IssueDraft]:
-    actual = node.version
-    if actual is None:
-        actual = 5 if (node.uuid or node.password) else (4 if node.token else None)
+    actual = tuic_effective_version(node)
     supported = proto_caps.get("versions", set())
     if not actual or not supported or actual in supported:
         return []
@@ -234,3 +240,18 @@ def check_tuic_version(node: TUICNode, proto_caps: dict, platform: str) -> list[
         IssueSeverity.ERROR, f"TUIC version {actual} is not supported by {platform}", "version",
         suggestion=f"Supported versions: {', '.join(str(v) for v in sorted(supported))}",
     )]
+
+
+def check_hysteria2(node: Node, proto_caps: dict, platform: str) -> list[IssueDraft]:
+    warnings: list[IssueDraft] = []
+    if node.obfs and "obfs" not in proto_caps.get("features", set()):
+        warnings.append(IssueDraft(IssueSeverity.ERROR, f"Obfs is not supported for Hysteria2 on {platform}", "obfs"))
+    elif node.obfs:
+        supported_modes = proto_caps.get("obfs_modes", set())
+        if supported_modes and node.obfs not in supported_modes:
+            warnings.append(IssueDraft(IssueSeverity.ERROR, f"Hysteria2 obfs mode '{node.obfs}' is not supported by {platform}", "obfs"))
+        if not node.obfs_password:
+            warnings.append(IssueDraft(IssueSeverity.ERROR, "Hysteria2 obfs requires a password", "obfs_password"))
+    if platform != "stash" and node.dialer_proxy and node.ports:
+        warnings.append(IssueDraft(IssueSeverity.ERROR, "Hysteria2 port hopping cannot be combined with underlying-proxy", "ports"))
+    return warnings

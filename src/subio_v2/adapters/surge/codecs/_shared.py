@@ -157,6 +157,16 @@ def _surge_tls(
     )
 
 
+def _emit_ws_transport(parts: list[str], transport: TransportSettings, *, allow_empty_path: bool = False) -> None:
+    if transport.network != Network.WS:
+        return
+    parts.append("ws=true")
+    if (transport.path is not None) if allow_empty_path else bool(transport.path):
+        parts.append(f"ws-path={transport.path}")
+    if transport.headers:
+        parts.append("ws-headers=" + _serialize_headers(transport.headers, separator="|", field="transport.headers"))
+
+
 def _validate_opaque_endpoint(record: SurgeProxyRecord) -> None:
     if len(record.positional) < 2:
         raise ValueError("host and port are required")

@@ -21,20 +21,6 @@ _BASE_FIELD_KEYS = frozenset({
 })
 _SMUX_KEYS = frozenset({"enabled", "protocol", "max-connections", "min-streams", "max-streams", "padding", "brutal-opts"})
 _IMPLICIT_TLS_TYPES = frozenset({"anytls", "hysteria2", "tuic", "hysteria", "trusttunnel"})
-_TRANSPORT_MODELED_KEYS = {
-    "ws-opts": {"path", "headers", "max-early-data", "early-data-header-name"},
-    "h2-opts": {"path", "host"},
-    "http-opts": {"path", "headers", "method"},
-    "grpc-opts": {"grpc-service-name"},
-    "xhttp-opts": {"mode", "path", "host", "headers"},
-}
-_TRANSPORT_OPTION_KEY = {
-    Network.WS.value: "ws-opts",
-    Network.H2.value: "h2-opts",
-    Network.HTTP.value: "http-opts",
-    Network.GRPC.value: "grpc-opts",
-    Network.XHTTP.value: "xhttp-opts",
-}
 _TRANSPORT_EMIT_SPECS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     Network.WS.value: ("ws-opts", (
         ("path", "path"), ("headers", "headers"),
@@ -44,6 +30,13 @@ _TRANSPORT_EMIT_SPECS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     Network.H2.value: ("h2-opts", (("host", "host"), ("path", "path"))),
     Network.GRPC.value: ("grpc-opts", (("grpc-service-name", "grpc_service_name"),)),
     Network.XHTTP.value: ("xhttp-opts", (("mode", "xhttp_mode"), ("path", "path"), ("host", "host"), ("headers", "headers"))),
+}
+_TRANSPORT_MODELED_KEYS = {
+    block_key: {out_key for out_key, _ in mappings}
+    for block_key, mappings in _TRANSPORT_EMIT_SPECS.values()
+}
+_TRANSPORT_OPTION_KEY = {
+    network: block_key for network, (block_key, _) in _TRANSPORT_EMIT_SPECS.items()
 }
 
 

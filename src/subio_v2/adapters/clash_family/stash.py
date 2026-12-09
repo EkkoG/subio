@@ -8,26 +8,14 @@ import subio_v2.adapters.clash_family.codecs as clash_registry
 from subio_v2.adapters.clash_family.errors import ClashParseError
 from subio_v2.core.nodes import Node
 
-_COMMON_INPUT_ALIASES = {"server-cert-fingerprint": "fingerprint"}
-_COMMON_OUTPUT_ALIASES = {"fingerprint": "server-cert-fingerprint"}
-
+_COMMON_ALIASES = {"server-cert-fingerprint": "fingerprint"}
 _UNSUPPORTED_COMMON_FIELDS = frozenset(
-    {
-        "certificate",
-        "mptcp",
-        "name-cert-verify",
-        "routing-mark",
-        "users",
-    }
+    {"certificate", "mptcp", "name-cert-verify", "routing-mark", "users"}
 )
 
-_PLUGIN_FIELDS = {
-    "obfs": frozenset({"mode", "host"}),
-    "v2ray-plugin": frozenset(
-        {"mode", "tls", "skip-cert-verify", "host", "path", "headers"}
-    ),
-    "shadow-tls": frozenset({"password", "host", "skip-cert-verify", "version"}),
-}
+
+def _invert_aliases(aliases: dict[str, str] | Any) -> dict[str, str]:
+    return {target: source for source, target in aliases.items()}
 
 
 def _move_aliases(
@@ -52,7 +40,7 @@ def _mbps_value(value: Any) -> int | None:
 
 def normalize_stash_common(data: dict[str, Any]) -> dict[str, Any]:
     normalized = copy.deepcopy(data)
-    _move_aliases(normalized, _COMMON_INPUT_ALIASES, dialect="Stash")
+    _move_aliases(normalized, _COMMON_ALIASES, dialect="Stash")
     return normalized
 
 
@@ -63,7 +51,7 @@ def normalize_stash_proxy(data: dict[str, Any]) -> dict[str, Any]:
     codec = clash_registry.by_clash_type(protocol)
     if codec is None:
         return normalized
-    _move_aliases(normalized, dict(codec.stash_input_aliases), dialect="Stash")
+    _move_aliases(normalized, dict(codec.stash_aliases), dialect="Stash")
     return codec.normalize_stash(normalized)
 
 
@@ -76,10 +64,10 @@ def post_stash_emit(
     for key in dropped:
         output.pop(key, None)
 
-    _move_aliases(output, _COMMON_OUTPUT_ALIASES, dialect="shared")
+    _move_aliases(output, _invert_aliases(_COMMON_ALIASES), dialect="shared")
     codec = clash_registry.get(node.type)
     if codec is not None:
-        _move_aliases(output, dict(codec.stash_output_aliases), dialect="shared")
+        _move_aliases(output, _invert_aliases(codec.stash_aliases), dialect="shared")
     if "servername" in output:
         if "sni" in output and output["sni"] != output["servername"]:
             raise ValueError("Conflicting shared fields 'servername' and 'sni'")

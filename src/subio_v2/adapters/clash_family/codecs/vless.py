@@ -12,67 +12,34 @@ from subio_v2.adapters.clash_family.codecs._fields import (
 )
 from subio_v2.core.nodes import Node, Protocol, VlessNode
 from subio_v2.core.results import IssueDraft, IssueSeverity
-from subio_v2.protocols.values import (
-    TRANSPORT_GRPC,
-    TRANSPORT_H2,
-    TRANSPORT_HTTP,
-    TRANSPORT_TCP,
-    TRANSPORT_WS,
-    TRANSPORT_XHTTP,
-)
+
+_VLESS_TRANSPORTS = {"tcp", "ws", "grpc", "h2", "http", "xhttp"}
 
 
 class VlessCodec(StructuredClashProtocolCodec):
     protocol = Protocol.VLESS
     clash_dialects = frozenset({"mihomo", "stash"})
-    clash_type = "vless"
-    dialect_fields = {
-        "stash": stash_fields(
-            "uuid",
-            "flow",
-            "client-fingerprint",
-            "reality-opts",
-            tls=True,
-            transport=True,
-        )
-    }
+    stash_dialect_fields = stash_fields(
+        "uuid", "flow", "client-fingerprint", "reality-opts", tls=True, transport=True,
+    )
     target_constraints = {
         "mihomo": {
-            "transports": {
-                TRANSPORT_TCP,
-                TRANSPORT_WS,
-                TRANSPORT_GRPC,
-                TRANSPORT_H2,
-                TRANSPORT_HTTP,
-                TRANSPORT_XHTTP,
-            },
+            "transports": _VLESS_TRANSPORTS,
             "features": {"reality", "smux"},
             "flows": {"xtls-rprx-vision"},
         },
         "stash": {
-            "transports": {
-                TRANSPORT_TCP,
-                TRANSPORT_WS,
-                TRANSPORT_GRPC,
-                TRANSPORT_H2,
-                TRANSPORT_HTTP,
-                TRANSPORT_XHTTP,
-            },
+            "transports": _VLESS_TRANSPORTS,
             "features": {"reality"},
             "flows": {
-                "xtls-rprx-origin",
-                "xtls-rprx-direct",
-                "xtls-rprx-splice",
-                "xtls-rprx-vision",
+                "xtls-rprx-origin", "xtls-rprx-direct", "xtls-rprx-splice", "xtls-rprx-vision",
             },
         },
     }
     fields = (
         scalar_field("uuid", default="", emit_policy=EmitPolicy.ALWAYS),
         scalar_field("flow", emit_policy=EmitPolicy.TRUTHY),
-        scalar_field(
-            "packet-encoding", "packet_encoding", emit_policy=EmitPolicy.TRUTHY
-        ),
+        scalar_field("packet-encoding", emit_policy=EmitPolicy.TRUTHY),
         tls_group(),
         transport_group(),
         smux_group(),
@@ -83,14 +50,12 @@ class VlessCodec(StructuredClashProtocolCodec):
             return []
         warnings: list[IssueDraft] = []
         if node.tls.sni_disabled:
-            warnings.append(
-                IssueDraft(
-                    IssueSeverity.ERROR,
-                    "This target cannot preserve the VLESS SNI disable setting",
-                    "tls.sni_disabled",
-                    code="conversion.unsupported-platform-field",
-                )
-            )
+            warnings.append(IssueDraft(
+                IssueSeverity.ERROR,
+                "This target cannot preserve the VLESS SNI disable setting",
+                "tls.sni_disabled",
+                code="conversion.unsupported-platform-field",
+            ))
         warnings.extend(check_transport(node, proto_caps, platform, allow_mihomo_unknown=True))
         warnings.extend(
             check_allowed_option(

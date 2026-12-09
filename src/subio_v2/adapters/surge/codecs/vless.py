@@ -9,7 +9,7 @@ from subio_v2.adapters.checks import grpc_parameters
 from subio_v2.adapters.surge.codecs._base import SurgeUdpBehavior, _spec
 from subio_v2.adapters.surge.codecs._shared import (
     SurgeProtocolParseContext,
-    _serialize_headers,
+    _emit_ws_transport,
     _server_str,
 )
 from subio_v2.adapters.surge.validation import (
@@ -60,11 +60,7 @@ def emit_vless(node: Node, _: dict[int, str]) -> list[str]:
         if node.tls.reality_opts.get("short-id"):
             parts.append(f"reality-short-id={node.tls.reality_opts['short-id']}")
     if node.transport.network == Network.WS:
-        parts.append("ws=true")
-        if node.transport.path is not None:
-            parts.append(f"ws-path={node.transport.path}")
-        if node.transport.headers:
-            parts.append("ws-headers=" + _serialize_headers(node.transport.headers, separator="|", field="transport.headers"))
+        _emit_ws_transport(parts, node.transport, allow_empty_path=True)
     elif node.transport.network == Network.GRPC:
         parts.append("grpc=true")
         for key, val in (

@@ -124,9 +124,13 @@ TRANSPORT_KEYS = (
 def tls_group(
     *,
     consumed_keys: tuple[str, ...] = TLS_KEYS,
+    exclude: tuple[str, ...] = (),
     default_enabled: bool = False,
     force_enabled: bool = False,
 ) -> ClashFieldSpec:
+    if exclude:
+        consumed_keys = tuple(key for key in consumed_keys if key not in exclude)
+
     def parse_kwargs(data: Mapping[str, Any]) -> dict[str, Any]:
         tls = parse_tls(
             {key: data[key] for key in consumed_keys if key in data},
@@ -150,8 +154,12 @@ def tls_group(
 
 
 def transport_group(
-    *, consumed_keys: tuple[str, ...] = TRANSPORT_KEYS
+    *,
+    consumed_keys: tuple[str, ...] = TRANSPORT_KEYS,
+    exclude: tuple[str, ...] = (),
 ) -> ClashFieldSpec:
+    if exclude:
+        consumed_keys = tuple(key for key in consumed_keys if key not in exclude)
     return field_group(
         consumed_keys=consumed_keys,
         node_attrs=("transport",),

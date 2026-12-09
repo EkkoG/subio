@@ -8,30 +8,14 @@ from subio_v2.core.results import IssueDraft, IssueSeverity
 
 
 class SSHCodec(StructuredClashProtocolCodec):
-    stash_input_aliases = {"user": "username"}
-    stash_output_aliases = {"username": "user"}
-
-    def stash_lossless_default(self, node: Node, key: str, value: object) -> bool:
-        return key == "udp" and node.udp
-
     protocol = Protocol.SSH
     clash_dialects = frozenset({"mihomo", "stash"})
-    clash_type = "ssh"
-    dialect_fields = {
-        "stash": stash_fields(
-            "name",
-            "type",
-            "server",
-            "port",
-            "user",
-            "password",
-            "private-key",
-            "private-key-passphrase",
-            "dialer-proxy",
-            "interface-name",
-            endpoint=False,
-        )
-    }
+    stash_aliases = {"user": "username"}
+    stash_lossless_defaults = {"udp": True}
+    stash_dialect_fields = stash_fields(
+        "user", "password", "private-key", "private-key-passphrase",
+        exclude=("udp", "tfo"),
+    )
     target_constraints = {
         target: {"auth_methods": {"password", "private_key"}}
         for target in ("mihomo", "stash")
@@ -39,18 +23,10 @@ class SSHCodec(StructuredClashProtocolCodec):
     fields = (
         scalar_field("username", default="", emit_policy=EmitPolicy.ALWAYS),
         scalar_field("password", emit_policy=EmitPolicy.TRUTHY),
-        scalar_field("private-key", "private_key", emit_policy=EmitPolicy.TRUTHY),
-        scalar_field(
-            "private-key-passphrase",
-            "private_key_passphrase",
-            emit_policy=EmitPolicy.TRUTHY,
-        ),
-        scalar_field("host-key", "host_key", emit_policy=EmitPolicy.TRUTHY),
-        scalar_field(
-            "host-key-algorithms",
-            "host_key_algorithms",
-            emit_policy=EmitPolicy.TRUTHY,
-        ),
+        scalar_field("private-key", emit_policy=EmitPolicy.TRUTHY),
+        scalar_field("private-key-passphrase", emit_policy=EmitPolicy.TRUTHY),
+        scalar_field("host-key", emit_policy=EmitPolicy.TRUTHY),
+        scalar_field("host-key-algorithms", emit_policy=EmitPolicy.TRUTHY),
     )
 
     def check(self, node: Node, proto_caps: dict, platform: str) -> list[IssueDraft]:
@@ -69,31 +45,16 @@ class SSHCodec(StructuredClashProtocolCodec):
                 for attr in ("host_key", "host_key_algorithms") if getattr(node, attr)
             )
         if node.server_fingerprints:
-            warnings.append(
-                IssueDraft(
-                    IssueSeverity.ERROR,
-                    "This target cannot preserve SSH server fingerprints",
-                    "server_fingerprints",
-                    code="conversion.unsupported-platform-field",
-                )
-            )
+            warnings.append(IssueDraft(
+                IssueSeverity.ERROR, "This target cannot preserve SSH server fingerprints",
+                "server_fingerprints", code="conversion.unsupported-platform-field",
+            ))
         supported_auth = proto_caps.get("auth_methods", set())
-        if node.private_key and "private_key" not in supported_auth:
-            warnings.append(
-                IssueDraft(
-                    severity=IssueSeverity.ERROR,
-                    message=f"SSH private key authentication is not supported by {platform}",
-                    field="private_key",
-                )
-            )
-        if node.password and "password" not in supported_auth:
-            warnings.append(
-                IssueDraft(
-                    severity=IssueSeverity.ERROR,
-                    message=f"SSH password authentication is not supported by {platform}",
-                    field="password",
-                )
-            )
+        for attr, label in (("private_key", "private key"), ("password", "password")):
+            if getattr(node, attr) and attr not in supported_auth:
+                warnings.append(IssueDraft(
+                    IssueSeverity.ERROR, f"SSH {label} authentication is not supported by {platform}", attr,
+                ))
         return warnings
 
 

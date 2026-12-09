@@ -28,9 +28,16 @@ class ClashProtocolCodec(ABC):
     clash_dialects: frozenset[str] = frozenset({"mihomo"})
     target_constraints: Mapping[str, Mapping[str, Any]] = MappingProxyType({})
     dialect_fields: Mapping[str, frozenset[str]] = MappingProxyType({})
-    stash_input_aliases: Mapping[str, str] = MappingProxyType({})
-    stash_output_aliases: Mapping[str, str] = MappingProxyType({})
+    stash_dialect_fields: frozenset[str] = frozenset()
+    stash_aliases: Mapping[str, str] = MappingProxyType({})
+    stash_lossless_defaults: Mapping[str, object] = MappingProxyType({})
     spec: ProtocolSpec | None = None
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        protocol = cls.__dict__.get("protocol")
+        if isinstance(protocol, Protocol) and "clash_type" not in cls.__dict__:
+            cls.clash_type = protocol.value
 
     @property
     def definition(self) -> ProtocolSpec:
@@ -58,6 +65,8 @@ class ClashProtocolCodec(ABC):
         return lambda node: self.check(node, constraints, target)
 
     def fields_for_dialect(self, dialect: str) -> frozenset[str]:
+        if dialect == "stash" and self.stash_dialect_fields:
+            return self.stash_dialect_fields
         return self.dialect_fields.get(dialect, frozenset())
 
     def normalize_stash(self, data: dict[str, Any]) -> dict[str, Any]:
@@ -69,7 +78,10 @@ class ClashProtocolCodec(ABC):
         return data, ()
 
     def stash_lossless_default(self, node: Node, key: str, value: object) -> bool:
-        return False
+        return (
+            key in self.stash_lossless_defaults
+            and value is self.stash_lossless_defaults[key]
+        )
 
     @abstractmethod
     def parse_clash(
@@ -91,6 +103,8 @@ class StructuredClashProtocolCodec(ClashProtocolCodec):
     """Codec whose handled, parse, and emit behavior share one field spec."""
 
     fields: tuple[ClashFieldSpec, ...] = ()
+    has_endpoint: bool = True
+    default_udp: bool = True
 
     def check_tls_fields(
         self,
@@ -154,6 +168,11 @@ class StructuredClashProtocolCodec(ClashProtocolCodec):
                     f"Duplicate parsed attribute(s) for {self.protocol.value}: {names}"
                 )
             kwargs.update(parsed)
+        if not self.has_endpoint:
+            kwargs["server"] = None
+            kwargs["port"] = None
+        if not self.default_udp and "udp" not in data:
+            kwargs["udp"] = False
         kwargs = self.prepare_parse_kwargs(data, kwargs)
         node = self.node_class(**kwargs)
         node.source_context = context
@@ -169,5 +188,8 @@ class StructuredClashProtocolCodec(ClashProtocolCodec):
         out = emit_base(node)
         for field in self.fields:
             field.emit_into(out, node)
+        if not self.has_endpoint:
+            out.pop("server", None)
+            out.pop("port", None)
         self.after_emit(out, node)
         return merge_extra(out, node, context)

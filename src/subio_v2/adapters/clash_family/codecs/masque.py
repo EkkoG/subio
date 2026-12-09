@@ -21,31 +21,57 @@ def _parse_network(data: Mapping[str, Any]) -> dict[str, Any]:
     network = str(data.get("network") or "quic")
     if network == "h3-l4proxy":
         return {"mode": MasqueMode.H3_L4_PROXY, "transport": "h3"}
-    if network == "h2":
-        return {"mode": MasqueMode.CONNECT_IP, "transport": "h2"}
-    if network == "quic":
-        return {"mode": MasqueMode.CONNECT_IP, "transport": "h3"}
-    return {"mode": MasqueMode.CONNECT_IP, "transport": network}
+    return {"mode": MasqueMode.CONNECT_IP, "transport": "h3" if network == "quic" else network}
 
 
 def _emit_network(out: MutableMapping[str, Any], node: Node) -> None:
     assert isinstance(node, MasqueNode)
     if node.mode == MasqueMode.H3_L4_PROXY:
         out["network"] = "h3-l4proxy"
-    elif node.mode == MasqueMode.CONNECT_IP and node.transport == "h2":
-        out["network"] = "h2"
-    elif node.mode == MasqueMode.CONNECT_IP and node.transport != "h3":
-        out["network"] = node.transport
     elif node.mode != MasqueMode.CONNECT_IP:
         raise ClashParseError("Unsupported Mihomo MASQUE mode or transport")
+    elif node.transport != "h3":
+        out["network"] = node.transport
 
 
 class MasqueCodec(StructuredClashProtocolCodec):
-    stash_input_aliases = {"connect-uri": "uri"}
-    stash_output_aliases = {"uri": "connect-uri"}
-
-    def stash_lossless_default(self, node: Node, key: str, value: object) -> bool:
-        return value is False and key in {"udp", "remote-dns-resolve"}
+    protocol = Protocol.MASQUE
+    clash_dialects = frozenset({"mihomo", "stash"})
+    default_udp = False
+    stash_aliases = {"connect-uri": "uri"}
+    stash_lossless_defaults = {"udp": False, "remote-dns-resolve": False}
+    stash_dialect_fields = stash_fields(
+        "private-key", "public-key", "ip", "ipv6", "dns",
+        "network", "sni", "connect-uri", "mtu", "keepalive",
+        exclude=("udp", "tfo", "dialer-proxy", "interface-name"),
+    )
+    fields = (
+        scalar_field("uri", "connect_uri"),
+        scalar_field("ports"),
+        scalar_field("hop-interval"),
+        scalar_field("private-key"),
+        scalar_field("public-key"),
+        scalar_field("ip", "interface_ip"),
+        scalar_field("ipv6", "interface_ipv6"),
+        scalar_field("mtu"),
+        scalar_field("remote-dns-resolve", default=False, emit_policy=EmitPolicy.ALWAYS),
+        scalar_field("dns", "dns_servers"),
+        scalar_field("congestion-controller"),
+        scalar_field("cwnd"),
+        scalar_field("bbr-profile"),
+        scalar_field("handshake-timeout"),
+        field_group(
+            consumed_keys=("network",),
+            node_attrs=("mode", "transport"),
+            parse_kwargs=_parse_network,
+            emit_into=_emit_network,
+        ),
+        tls_group(
+            consumed_keys=("sni", "skip-cert-verify", "fingerprint", "client-fingerprint", "alpn", "ech-opts"),
+            force_enabled=True,
+        ),
+        smux_group(),
+    )
 
     def post_stash_emit(
         self, data: dict[str, object], node: Node
@@ -54,136 +80,43 @@ class MasqueCodec(StructuredClashProtocolCodec):
             data.setdefault("network", "h3")
         return data, ()
 
-    protocol = Protocol.MASQUE
-    clash_dialects = frozenset({"mihomo", "stash"})
-    clash_type = "masque"
-    dialect_fields = {
-        "stash": stash_fields(
-            "name",
-            "type",
-            "server",
-            "port",
-            "private-key",
-            "public-key",
-            "ip",
-            "ipv6",
-            "dns",
-            "network",
-            "sni",
-            "connect-uri",
-            "mtu",
-            "keepalive",
-            endpoint=False,
-        )
-    }
-    fields = (
-        scalar_field("uri", "connect_uri", emit_policy=EmitPolicy.NOT_NONE),
-        scalar_field("ports", emit_policy=EmitPolicy.NOT_NONE),
-        scalar_field("hop-interval", "hop_interval", emit_policy=EmitPolicy.NOT_NONE),
-        scalar_field("private-key", "private_key", emit_policy=EmitPolicy.NOT_NONE),
-        scalar_field("public-key", "public_key", emit_policy=EmitPolicy.NOT_NONE),
-        scalar_field("ip", "interface_ip", emit_policy=EmitPolicy.NOT_NONE),
-        scalar_field("ipv6", "interface_ipv6", emit_policy=EmitPolicy.NOT_NONE),
-        scalar_field("mtu", emit_policy=EmitPolicy.NOT_NONE),
-        scalar_field(
-            "remote-dns-resolve",
-            "remote_dns_resolve",
-            default=False,
-            emit_policy=EmitPolicy.ALWAYS,
-        ),
-        scalar_field("dns", "dns_servers", emit_policy=EmitPolicy.NOT_NONE),
-        scalar_field(
-            "congestion-controller",
-            "congestion_controller",
-            emit_policy=EmitPolicy.NOT_NONE,
-        ),
-        scalar_field("cwnd", emit_policy=EmitPolicy.NOT_NONE),
-        scalar_field("bbr-profile", "bbr_profile", emit_policy=EmitPolicy.NOT_NONE),
-        scalar_field(
-            "handshake-timeout", "handshake_timeout", emit_policy=EmitPolicy.NOT_NONE
-        ),
-        field_group(
-            consumed_keys=("network",),
-            node_attrs=("mode", "transport"),
-            parse_kwargs=_parse_network,
-            emit_into=_emit_network,
-        ),
-        tls_group(
-            consumed_keys=(
-                "sni",
-                "skip-cert-verify",
-                "fingerprint",
-                "client-fingerprint",
-                "alpn",
-                "ech-opts",
-            ),
-            force_enabled=True,
-        ),
-        smux_group(),
-    )
-
-    def prepare_parse_kwargs(
-        self, data: Dict[str, Any], kwargs: Dict[str, Any]
-    ) -> Dict[str, Any]:
-        if "udp" not in data:
-            kwargs["udp"] = False
-        return kwargs
-
     def after_emit(self, out: Dict[str, Any], node: Node) -> None:
         out.pop("tls", None)
 
     def check(self, node: Node, proto_caps: dict, platform: str) -> list[IssueDraft]:
         if not isinstance(node, MasqueNode):
             return []
-        supported_modes = {
-            "mihomo": {MasqueMode.CONNECT_IP, MasqueMode.H3_L4_PROXY},
-            "stash": {MasqueMode.CONNECT_IP},
-        }.get(platform)
-        warnings: list[IssueDraft] = []
-        for attr in ("ports", "hop_interval"):
-            if getattr(node, attr) is not None:
-                warnings.append(IssueDraft(
-                    IssueSeverity.ERROR, f"MASQUE port hopping cannot be represented by {platform}",
-                    attr, code="conversion.unsupported-platform-field",
-                ))
+        warnings: list[IssueDraft] = [
+            IssueDraft(
+                IssueSeverity.ERROR,
+                f"MASQUE port hopping cannot be represented by {platform}",
+                attr,
+                code="conversion.unsupported-platform-field",
+            )
+            for attr in ("ports", "hop_interval")
+            if getattr(node, attr) is not None
+        ]
         if node.mode == MasqueMode.H3_L4_PROXY and node.transport != "h3":
             warnings.append(IssueDraft(
                 IssueSeverity.ERROR, "MASQUE h3-l4proxy requires h3 transport", "transport",
                 code="conversion.unsupported-field-combination",
             ))
-        if supported_modes is not None and node.mode not in supported_modes:
-            warnings.append(
-                IssueDraft(
-                    severity=IssueSeverity.ERROR,
-                    message=(
-                        f"MASQUE mode '{node.mode.value}' is not supported by {platform}"
-                    ),
-                    field="mode",
-                    code="conversion.unsupported-protocol-variant",
-                )
-            )
-            return warnings
-
-        supported_transports = {
-            "stash": {"h2", "h3"},
+        supported_modes = {
+            "mihomo": {MasqueMode.CONNECT_IP, MasqueMode.H3_L4_PROXY},
+            "stash": {MasqueMode.CONNECT_IP},
         }.get(platform)
-        if (
-            supported_transports is not None
-            and node.transport not in supported_transports
-        ):
-            warnings.append(
-                IssueDraft(
-                    severity=IssueSeverity.ERROR,
-                    message=(
-                        f"MASQUE transport '{node.transport}' is not supported by "
-                        f"{platform}"
-                    ),
-                    field="transport",
-                    code="conversion.unsupported-protocol-variant",
-                )
-            )
-
+        if supported_modes is not None and node.mode not in supported_modes:
+            warnings.append(IssueDraft(
+                IssueSeverity.ERROR, f"MASQUE mode '{node.mode.value}' is not supported by {platform}",
+                "mode", code="conversion.unsupported-protocol-variant",
+            ))
+            return warnings
         if platform == "stash":
+            if node.transport not in {"h2", "h3"}:
+                warnings.append(IssueDraft(
+                    IssueSeverity.ERROR, f"MASQUE transport '{node.transport}' is not supported by {platform}",
+                    "transport", code="conversion.unsupported-protocol-variant",
+                ))
             for field, value in (
                 ("remote_dns_resolve", node.remote_dns_resolve),
                 ("congestion_controller", node.congestion_controller),
@@ -193,14 +126,10 @@ class MasqueCodec(StructuredClashProtocolCodec):
                 ("smux", node.smux.enabled),
             ):
                 if value is not None and value is not False:
-                    warnings.append(
-                        IssueDraft(
-                            severity=IssueSeverity.WARNING,
-                            message=f"MASQUE field '{field}' is Mihomo-only",
-                            field=field,
-                            code="conversion.unconsumed-source-field",
-                        )
-                    )
+                    warnings.append(IssueDraft(
+                        IssueSeverity.WARNING, f"MASQUE field '{field}' is Mihomo-only",
+                        field, code="conversion.unconsumed-source-field",
+                    ))
         return warnings
 
 
