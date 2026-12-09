@@ -1,9 +1,9 @@
-import base64
 import urllib.parse
 from typing import Any
 
 import subio_v2.protocols as protocol_registry
 from subio_v2.adapters.links import codecs as links
+from subio_v2.adapters.links.codecs._base import decode_base64_unpadded
 from subio_v2.core.dialect import DialectContext
 from subio_v2.core.nodes import Node
 from subio_v2.core.results import ConversionIssue, IssueSeverity, ParseResult
@@ -16,9 +16,8 @@ def _decode_subscription_lines(content: str) -> list[str]:
     compact = "".join(content.split())
     if not compact:
         return []
-    padded = compact + "=" * ((4 - len(compact) % 4) % 4)
     try:
-        decoded = base64.b64decode(padded, validate=True).decode("utf-8")
+        decoded = decode_base64_unpadded(compact, validate=True).decode("utf-8")
     except Exception:  # noqa: BLE001
         return content.splitlines()
     return decoded.splitlines() if "://" in decoded else content.splitlines()

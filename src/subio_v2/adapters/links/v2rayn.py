@@ -10,7 +10,6 @@ class V2RayNEmitter(BaseEmitter):
 
     def emit_result(self, nodes: list[Node]) -> EmissionResult[str]:
         issues = []
-
         lines: list[str] = []
         emitted_nodes: list[Node] = []
         for node in nodes:
@@ -18,20 +17,14 @@ class V2RayNEmitter(BaseEmitter):
             issues.extend(encoded.issues)
             if encoded.supported_node is None:
                 continue
-            line = encoded.content
-            if line is None:
-                issues.append(
-                    self.issue_for_node(
-                        node,
-                        IssueSeverity.ERROR,
-                        "No representable v2rayN link is available for this node",
-                    )
-                )
+            if encoded.content is None:
+                issues.append(self.issue_for_node(
+                    node, IssueSeverity.ERROR, "No representable v2rayN link is available for this node",
+                ))
                 continue
-            lines.append(line)
+            lines.append(encoded.content)
             emitted_nodes.append(node)
 
-        # V2RayN subscription is base64 of joined lines
         plain = "\n".join(lines)
         content = base64.b64encode(plain.encode("utf-8")).decode("utf-8")
         return EmissionResult(
@@ -40,9 +33,3 @@ class V2RayNEmitter(BaseEmitter):
             issues=issues,
             fragments=EmissionFragments(plain_list=plain),
         )
-
-    def emit_list(self, nodes: list[Node]) -> str:
-        """Return plain list of links (for debugging or other formats)"""
-        result = self.emit_result(nodes)
-        self.log_issues(result.issues)
-        return result.fragments.plain_list or ""
