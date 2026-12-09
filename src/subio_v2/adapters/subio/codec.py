@@ -38,131 +38,67 @@ class _FieldError(ValueError):
 class SubioNodeCodec:
     def decode_document(self, data: Any, source_format: str) -> ParseResult:
         if not isinstance(data, dict):
-            return self.fatal_result(
-                "parse.subio.invalid-document",
-                "SubIO node document must be an object",
-                field=None,
-            )
-        if any(not isinstance(key, str) for key in data):
-            return self.fatal_result(
-                "parse.subio.invalid-field", "SubIO v2 object keys must be strings", field=None,
-            )
+            return self.fatal_result("parse.subio.invalid-document", "SubIO node document must be an object", None)
+        if any(not isinstance(k, str) for k in data):
+            return self.fatal_result("parse.subio.invalid-field", "SubIO v2 object keys must be strings", None)
         if "nodes" in data and "proxies" in data:
             return self.fatal_result(
                 "parse.subio.invalid-document",
-                "SubIO node document cannot contain both 'nodes' and legacy 'proxies'",
-                field=None,
+                "SubIO node document cannot contain both 'nodes' and legacy 'proxies'", None,
             )
-
         if "nodes" not in data:
-            return self.fatal_result(
-                "parse.subio.missing-nodes",
-                "SubIO node document requires a 'nodes' array",
-                field="nodes",
-            )
-
-        unknown_top_level = sorted(set(data) - {"version", "nodes"})
-        if unknown_top_level:
-            field = unknown_top_level[0]
-            return self.fatal_result(
-                "parse.subio.unknown-field",
-                f"Unknown SubIO v2 top-level field '{field}'",
-                field=field,
-            )
+            return self.fatal_result("parse.subio.missing-nodes", "SubIO node document requires a 'nodes' array", "nodes")
+        if unknown := sorted(set(data) - {"version", "nodes"}):
+            return self.fatal_result("parse.subio.unknown-field", f"Unknown SubIO v2 top-level field '{unknown[0]}'", unknown[0])
         version = data.get("version")
         if type(version) is not int or version != SUBIO_FORMAT_VERSION:
             return self.fatal_result(
                 "parse.subio.unsupported-version",
-                f"Unsupported SubIO node format version; expected {SUBIO_FORMAT_VERSION}",
-                field="version",
+                f"Unsupported SubIO node format version; expected {SUBIO_FORMAT_VERSION}", "version",
             )
-        nodes_data = data.get("nodes")
-        if not isinstance(nodes_data, list):
-            return self.fatal_result(
-                "parse.subio.invalid-document",
-                "SubIO node document field 'nodes' must be an array",
-                field="nodes",
-            )
+        if not isinstance(nodes_data := data.get("nodes"), list):
+            return self.fatal_result("parse.subio.invalid-document", "SubIO node document field 'nodes' must be an array", "nodes")
 
         nodes: list[Node] = []
         issues: list[ConversionIssue] = []
-        for index, raw_node in enumerate(nodes_data):
-            node, node_issues = self._decode_node(raw_node, index, source_format)
+        for idx, raw_node in enumerate(nodes_data):
+            node, node_issues = self._decode_node(raw_node, idx, source_format)
             issues.extend(node_issues)
             if node is not None:
                 nodes.append(node)
         return ParseResult(nodes=nodes, issues=issues)
 
-    def _decode_node(
-        self, raw_node: Any, index: int, source_format: str
-    ) -> tuple[Node | None, list[ConversionIssue]]:
+    def _decode_node(self, raw_node: Any, index: int, source_format: str) -> tuple[Node | None, list[ConversionIssue]]:
         path = f"nodes[{index}]"
         if not isinstance(raw_node, dict):
-            return None, [
-                self._issue(
-                    "parse.subio.invalid-node",
-                    "SubIO node entry must be an object",
-                    field=path,
-                )
-            ]
+            return None, [self._issue("parse.subio.invalid-node", "SubIO node entry must be an object", field=path)]
 
         name = raw_node.get("name") if isinstance(raw_node.get("name"), str) else None
-        if any(not isinstance(key, str) for key in raw_node):
-            return None, [self._issue(
-                "parse.subio.invalid-field", "SubIO v2 object keys must be strings",
-                field=path, node=name,
-            )]
+        if any(not isinstance(k, str) for k in raw_node):
+            return None, [self._issue("parse.subio.invalid-field", "SubIO v2 object keys must be strings", field=path, node=name)]
         raw_type = raw_node.get("type")
         if not isinstance(raw_type, str):
-            return None, [
-                self._issue(
-                    "parse.subio.invalid-field",
-                    "SubIO node field 'type' must be a string",
-                    field=f"{path}.type",
-                    node=name,
-                )
-            ]
+            return None, [self._issue("parse.subio.invalid-field", "SubIO node field 'type' must be a string", field=f"{path}.type", node=name)]
         try:
             protocol = Protocol(raw_type)
         except ValueError:
             protocol = None
         if protocol not in PUBLIC_PROTOCOLS:
-            return None, [
-                self._issue(
-                    "parse.subio.unknown-type",
-                    f"Unknown or source-bound SubIO node type '{raw_type}'",
-                    field=f"{path}.type",
-                    node=name,
-                    protocol=raw_type,
-                )
-            ]
-        assert protocol is not None
+            return None, [self._issue(
+                "parse.subio.unknown-type", f"Unknown or source-bound SubIO node type '{raw_type}'",
+                field=f"{path}.type", node=name, protocol=raw_type,
+            )]
 
-        allowed_fields = public_node_fields(protocol)
-        unknown_fields = sorted(set(raw_node) - allowed_fields)
-        if unknown_fields:
+        if unknown := sorted(set(raw_node) - public_node_fields(protocol)):
             return None, [
-                self._issue(
-                    "parse.subio.unknown-field",
-                    f"Unknown SubIO v2 field '{field}'",
-                    field=f"{path}.{field}",
-                    node=name,
-                    protocol=protocol.value,
-                )
-                for field in unknown_fields
+                self._issue("parse.subio.unknown-field", f"Unknown SubIO v2 field '{f}'", field=f"{path}.{f}", node=name, protocol=protocol.value)
+                for f in unknown
             ]
-
-        definition = protocol_registry.get_definition(protocol)
-        if definition is None:
-            return None, [
-                self._issue(
-                    "parse.subio.unknown-type",
-                    f"SubIO node type '{protocol.value}' has no registered model",
-                    field=f"{path}.type",
-                    node=name,
-                    protocol=protocol.value,
-                )
-            ]
+        if (definition := protocol_registry.get_definition(protocol)) is None:
+            return None, [self._issue(
+                "parse.subio.unknown-type", f"SubIO node type '{protocol.value}' has no registered model",
+                field=f"{path}.type", node=name, protocol=protocol.value,
+            )]
 
         hints = _type_hints(definition.node_class)
         kwargs: dict[str, Any] = {"type": protocol}
@@ -172,110 +108,61 @@ class SubioNodeCodec:
                 continue
             field_path = f"{path}.{field_name}"
             try:
-                if field_name == "users":
-                    decoded = self._decode_users(
-                        value, protocol, definition.node_class, field_path
-                    )
-                else:
-                    decoded = self._decode_field(
-                        value,
-                        definition.node_class,
-                        field_name,
-                        hints[field_name],
-                        field_path,
-                    )
-                kwargs[field_name] = decoded
-            except _FieldError as error:
-                decode_issues.append(
-                    self._issue(
-                        error.code,
-                        error.message,
-                        field=error.field,
-                        node=name,
-                        protocol=protocol.value,
-                    )
+                kwargs[field_name] = (
+                    self._decode_users(value, protocol, definition.node_class, field_path)
+                    if field_name == "users"
+                    else self._decode_field(value, definition.node_class, field_name, hints[field_name], field_path)
                 )
+            except _FieldError as error:
+                decode_issues.append(self._issue(error.code, error.message, field=error.field, node=name, protocol=protocol.value))
         if decode_issues:
             return None, decode_issues
-
         if "name" not in kwargs:
-            return None, [
-                self._issue(
-                    "parse.subio.invalid-field",
-                    "SubIO node field 'name' is required",
-                    field=f"{path}.name",
-                    protocol=protocol.value,
-                )
-            ]
+            return None, [self._issue("parse.subio.invalid-field", "SubIO node field 'name' is required", field=f"{path}.name", protocol=protocol.value)]
         try:
             node = definition.node_class(**kwargs)
         except (TypeError, ValueError):
-            return None, [
-                self._issue(
-                    "parse.subio.invalid-combination",
-                    "SubIO node fields could not construct the requested protocol",
-                    field=path,
-                    node=name,
-                    protocol=protocol.value,
-                )
-            ]
-
+            return None, [self._issue(
+                "parse.subio.invalid-combination", "SubIO node fields could not construct the requested protocol",
+                field=path, node=name, protocol=protocol.value,
+            )]
         node.source_context = DialectContext("subio", source_format)
-        validation_issues = self._validate_node(node, path, protocol)
-        if validation_issues:
+        if validation_issues := self._validate_node(node, path, protocol):
             return None, validation_issues
         return node, []
 
-    def _validate_node(
-        self, node: Node, path: str, protocol: Protocol
-    ) -> list[ConversionIssue]:
-        validation_targets: list[tuple[str | None, Node]] = [(None, node)]
+    def _validate_node(self, node: Node, path: str, protocol: Protocol) -> list[ConversionIssue]:
+        targets: list[tuple[str | None, Node]] = [(None, node)]
         if node.users:
-            validation_targets = []
+            targets = []
             for username in node.users:
                 try:
                     user_node = clone_node_for_user(node, username)
                 except ValueError:
-                    return [
-                        self._issue(
-                            "parse.subio.invalid-combination",
-                            "SubIO user overrides produce an invalid node",
-                            field=f"{path}.users.{username}",
-                            node=node.name,
-                            protocol=protocol.value,
-                        )
-                    ]
+                    return [self._issue(
+                        "parse.subio.invalid-combination", "SubIO user overrides produce an invalid node",
+                        field=f"{path}.users.{username}", node=node.name, protocol=protocol.value,
+                    )]
                 assert user_node is not None
-                validation_targets.append((username, user_node))
+                targets.append((username, user_node))
 
+        definition = protocol_registry.get_definition(protocol)
         issues: list[ConversionIssue] = []
-        for username, candidate in validation_targets:
-            field_prefix = path if username is None else f"{path}.users.{username}"
-            for error in validate_node(
-                candidate,
-                definition=protocol_registry.get_definition(protocol),
-            ):
-                message = error.message
-                if username is not None:
-                    message = f"SubIO user '{username}' produces an invalid node: {message}"
-                issues.append(
-                    self._issue(
-                        "parse.subio.invalid-combination",
-                        message,
-                        field=f"{field_prefix}.{error.field}",
-                        node=node.name,
-                        protocol=protocol.value,
-                    )
-                )
+        for username, candidate in targets:
+            prefix = path if username is None else f"{path}.users.{username}"
+            for error in validate_node(candidate, definition=definition):
+                msg = error.message if username is None else f"SubIO user '{username}' produces an invalid node: {error.message}"
+                issues.append(self._issue(
+                    "parse.subio.invalid-combination", msg,
+                    field=f"{prefix}.{error.field}", node=node.name, protocol=protocol.value,
+                ))
         return issues
 
-    def _decode_users(
-        self, value: Any, protocol: Protocol, node_class: type, path: str
-    ) -> Any:
+    def _decode_users(self, value: Any, protocol: Protocol, node_class: type, path: str) -> Any:
         if not isinstance(value, dict):
             raise _FieldError(path, "SubIO node users must be an object")
         hints = _type_hints(node_class)
-        allowed_fields = public_user_override_fields(protocol)
+        allowed = public_user_override_fields(protocol)
         users: dict[str, dict[str, Any]] = {}
         for username, overrides in value.items():
             if not isinstance(username, str) or not username:
@@ -283,60 +170,37 @@ class SubioNodeCodec:
             user_path = f"{path}.{username}"
             if not isinstance(overrides, dict):
                 raise _FieldError(user_path, "SubIO user overrides must be an object")
-            decoded_overrides: dict[str, Any] = {}
+            decoded: dict[str, Any] = {}
             for field_name, override in overrides.items():
-                if (
-                    not isinstance(field_name, str)
-                    or field_name not in allowed_fields
-                    or field_name not in hints
-                ):
+                if not isinstance(field_name, str) or field_name not in allowed or field_name not in hints:
                     raise _FieldError(
                         f"{user_path}.{field_name}",
                         f"SubIO user cannot override node field '{field_name}'",
                         code="parse.subio.unknown-field",
                     )
-                decoded_overrides[field_name] = self._decode_field(
+                decoded[field_name] = self._decode_field(
                     override, node_class, field_name, hints[field_name], f"{user_path}.{field_name}"
                 )
-            users[username] = decoded_overrides
+            users[username] = decoded
         return users
 
-    def _decode_field(
-        self,
-        value: Any,
-        owner: type,
-        field_name: str,
-        expected: Any,
-        path: str,
-    ) -> Any:
-        mapping_spec = public_mapping_spec(owner, field_name)
-        if mapping_spec is not None:
+    def _decode_field(self, value: Any, owner: type, field_name: str, expected: Any, path: str) -> Any:
+        if (mapping_spec := public_mapping_spec(owner, field_name)) is not None:
             return self._decode_mapping(value, mapping_spec, path)
         decoded = self._decode_value(value, expected, path)
         if isinstance(value, dict) and is_dataclass(decoded):
-            model_field = next(item for item in fields(owner) if item.name == field_name)
-            if model_field.default_factory is not MISSING:
-                owner_default = model_field.default_factory()
-                if is_dataclass(owner_default):
-                    for item in fields(owner_default):
-                        if item.name not in value:
-                            setattr(
-                                decoded,
-                                item.name,
-                                copy.deepcopy(getattr(owner_default, item.name)),
-                            )
-        enum_values = public_field_enum(owner, field_name)
-        if enum_values is not None and decoded not in enum_values:
-            allowed = ", ".join(map(str, enum_values))
-            raise _FieldError(path, f"Field '{path}' must be one of: {allowed}")
+            model_field = next(f for f in fields(owner) if f.name == field_name)
+            if model_field.default_factory is not MISSING and is_dataclass(owner_default := model_field.default_factory()):
+                for item in fields(owner_default):
+                    if item.name not in value:
+                        setattr(decoded, item.name, copy.deepcopy(getattr(owner_default, item.name)))
+        if (enum_values := public_field_enum(owner, field_name)) is not None and decoded not in enum_values:
+            raise _FieldError(path, f"Field '{path}' must be one of: {', '.join(map(str, enum_values))}")
         return decoded
 
-    def _decode_mapping(
-        self, value: Any, spec: PublicMappingSpec, path: str
-    ) -> dict[str, Any]:
+    def _decode_mapping(self, value: Any, spec: PublicMappingSpec, path: str) -> dict[str, Any]:
         if not isinstance(value, dict):
             raise _FieldError(path, f"Field '{path}' must be an object")
-
         decoded: dict[str, Any] = {}
         for key, item in value.items():
             if not isinstance(key, str):
@@ -344,32 +208,18 @@ class SubioNodeCodec:
             field_spec = spec.fields.get(key)
             if field_spec is None:
                 if spec.additional_value_type is None:
-                    raise _FieldError(
-                        f"{path}.{key}",
-                        f"Unknown SubIO v2 field '{key}'",
-                        code="parse.subio.unknown-field",
-                    )
-                decoded[key] = self._decode_value(
-                    item, spec.additional_value_type, f"{path}.{key}"
-                )
+                    raise _FieldError(f"{path}.{key}", f"Unknown SubIO v2 field '{key}'", code="parse.subio.unknown-field")
+                decoded[key] = self._decode_value(item, spec.additional_value_type, f"{path}.{key}")
                 continue
-
-            if field_spec.object_spec is not None:
-                nested_spec = PUBLIC_MAPPING_SPECS[field_spec.object_spec]
-                decoded_value = self._decode_mapping(
-                    item, nested_spec, f"{path}.{key}"
-                )
-            else:
-                decoded_value = self._decode_value(
-                    item, field_spec.value_type, f"{path}.{key}"
-                )
-            decoded[field_spec.target_key or key] = decoded_value
-
+            decoded_val = (
+                self._decode_mapping(item, PUBLIC_MAPPING_SPECS[field_spec.object_spec], f"{path}.{key}")
+                if field_spec.object_spec is not None
+                else self._decode_value(item, field_spec.value_type, f"{path}.{key}")
+            )
+            decoded[field_spec.target_key or key] = decoded_val
         for key, field_spec in spec.fields.items():
             if field_spec.required and key not in value:
-                raise _FieldError(
-                    f"{path}.{key}", f"Field '{path}.{key}' is required"
-                )
+                raise _FieldError(f"{path}.{key}", f"Field '{path}.{key}' is required")
         return decoded
 
     def _decode_value(self, value: Any, expected: Any, path: str) -> Any:
@@ -377,14 +227,11 @@ class SubioNodeCodec:
             raise _FieldError(path, "SubIO v2 optional fields must be omitted, not null")
         if expected is Any:
             return self._decode_json_value(value, path)
-
-        origin = get_origin(expected)
-        args = get_args(expected)
+        origin, args = get_origin(expected), get_args(expected)
         if origin in {Union, types.UnionType}:
-            alternatives = [arg for arg in args if arg is not type(None)]
-            for alternative in alternatives:
+            for alt in (a for a in args if a is not type(None)):
                 try:
-                    return self._decode_value(value, alternative, path)
+                    return self._decode_value(value, alt, path)
                 except _FieldError:
                     continue
             raise _FieldError(path, f"Invalid value type for '{path}'")
@@ -392,32 +239,22 @@ class SubioNodeCodec:
             if not isinstance(value, list):
                 raise _FieldError(path, f"Field '{path}' must be an array")
             item_type = args[0] if args else Any
-            return [
-                self._decode_value(item, item_type, f"{path}[{index}]")
-                for index, item in enumerate(value)
-            ]
+            return [self._decode_value(item, item_type, f"{path}[{i}]") for i, item in enumerate(value)]
         if origin is dict:
             if not isinstance(value, dict):
                 raise _FieldError(path, f"Field '{path}' must be an object")
-            key_type, value_type = args or (Any, Any)
-            decoded: dict[Any, Any] = {}
-            for key, item in value.items():
-                decoded_key = self._decode_value(key, key_type, f"{path}.<key>")
-                decoded[decoded_key] = self._decode_value(
-                    item, value_type, f"{path}.{key}"
-                )
-            return decoded
-
+            key_type, val_type = args or (Any, Any)
+            return {
+                self._decode_value(k, key_type, f"{path}.<key>"): self._decode_value(v, val_type, f"{path}.{k}")
+                for k, v in value.items()
+            }
         if isinstance(expected, type) and issubclass(expected, StrEnum):
             if not isinstance(value, str):
                 raise _FieldError(path, f"Field '{path}' must be a string enum")
             try:
                 return expected(value)
             except ValueError as exc:
-                allowed = ", ".join(item.value for item in expected)
-                raise _FieldError(
-                    path, f"Field '{path}' must be one of: {allowed}"
-                ) from exc
+                raise _FieldError(path, f"Field '{path}' must be one of: {', '.join(i.value for i in expected)}") from exc
         if isinstance(expected, type) and is_dataclass(expected):
             return self._decode_dataclass(value, expected, path)
         if expected is bool:
@@ -437,41 +274,17 @@ class SubioNodeCodec:
     def _decode_dataclass(self, value: Any, cls: type, path: str) -> Any:
         if not isinstance(value, dict):
             raise _FieldError(path, f"Field '{path}' must be an object")
-        if any(not isinstance(key, str) for key in value):
+        if any(not isinstance(k, str) for k in value):
             raise _FieldError(path, "SubIO v2 object keys must be strings")
-        allowed = PUBLIC_NESTED_FIELDS.get(cls)
-        if allowed is None:
+        if (allowed := PUBLIC_NESTED_FIELDS.get(cls)) is None:
             raise _FieldError(path, f"Field '{path}' uses an unsupported object type")
-        unknown = sorted(set(value) - allowed)
-        if unknown:
-            field = unknown[0]
-            raise _FieldError(
-                f"{path}.{field}",
-                f"Unknown SubIO v2 field '{field}'",
-                code="parse.subio.unknown-field",
-            )
-
+        if unknown := sorted(set(value) - allowed):
+            raise _FieldError(f"{path}.{unknown[0]}", f"Unknown SubIO v2 field '{unknown[0]}'", code="parse.subio.unknown-field")
         hints = _type_hints(cls)
-        kwargs = {
-            field_name: self._decode_field(
-                item,
-                cls,
-                field_name,
-                hints[field_name],
-                f"{path}.{field_name}",
-            )
-            for field_name, item in value.items()
-        }
+        kwargs = {k: self._decode_field(v, cls, k, hints[k], f"{path}.{k}") for k, v in value.items()}
         for item in fields(cls):
-            if (
-                item.name not in kwargs
-                and item.default is MISSING
-                and item.default_factory is MISSING
-            ):
-                raise _FieldError(
-                    f"{path}.{item.name}",
-                    f"Field '{path}.{item.name}' is required",
-                )
+            if item.name not in kwargs and item.default is MISSING and item.default_factory is MISSING:
+                raise _FieldError(f"{path}.{item.name}", f"Field '{path}.{item.name}' is required")
         try:
             return cls(**kwargs)
         except (TypeError, ValueError) as exc:
@@ -489,47 +302,27 @@ class SubioNodeCodec:
                 raise _FieldError(path, f"Field '{path}' must be a finite number")
             return value
         if isinstance(value, list):
-            return [
-                self._decode_json_value(item, f"{path}[{index}]", depth=depth + 1)
-                for index, item in enumerate(value)
-            ]
+            return [self._decode_json_value(item, f"{path}[{i}]", depth=depth + 1) for i, item in enumerate(value)]
         if isinstance(value, dict):
-            decoded: dict[str, Any] = {}
-            for key, item in value.items():
-                if not isinstance(key, str):
+            out: dict[str, Any] = {}
+            for k, v in value.items():
+                if not isinstance(k, str):
                     raise _FieldError(path, "SubIO v2 object keys must be strings")
-                decoded[key] = self._decode_json_value(
-                    item, f"{path}.{key}", depth=depth + 1
-                )
-            return decoded
+                out[k] = self._decode_json_value(v, f"{path}.{k}", depth=depth + 1)
+            return out
         raise _FieldError(path, f"Field '{path}' must contain JSON-compatible values")
 
     @staticmethod
     def fatal_result(code: str, message: str, field: str | None) -> ParseResult:
-        return ParseResult(
-            nodes=[],
-            issues=[SubioNodeCodec._issue(code, message, field=field)],
-        )
+        return ParseResult(nodes=[], issues=[SubioNodeCodec._issue(code, message, field=field)])
 
     @staticmethod
     def _issue(
-        code: str,
-        message: str,
-        *,
-        field: str | None,
-        node: str | None = None,
-        protocol: str | None = None,
+        code: str, message: str, *, field: str | None, node: str | None = None, protocol: str | None = None,
     ) -> ConversionIssue:
         return ConversionIssue(
-            severity=IssueSeverity.ERROR,
-            node=node,
-            protocol=protocol,
-            source=None,
-            target=None,
-            field=field,
-            message=message,
-            stage="parse",
-            code=code,
+            severity=IssueSeverity.ERROR, node=node, protocol=protocol, source=None, target=None,
+            field=field, message=message, stage="parse", code=code,
         )
 
 

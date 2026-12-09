@@ -5,18 +5,15 @@ from typing import Any
 from subio_v2.adapters.catalog import normalize_format
 from subio_v2.adapters.target import TargetValidationService
 from subio_v2.core.nodes import Node
-from subio_v2.core.results import (
-    ConversionIssue,
-    EmissionResult,
-    IssueSeverity,
-    TargetCheckResult,
-)
-from subio_v2.infrastructure.logging import (
-    compact_line_fields,
-    format_count,
-    logger,
-    summarize_names,
-)
+from subio_v2.core.results import ConversionIssue, EmissionResult, IssueSeverity, TargetCheckResult
+from subio_v2.infrastructure.logging import compact_line_fields, format_count, logger, summarize_names
+
+_SEVERITY_ORDER = {IssueSeverity.ERROR: 0, IssueSeverity.WARNING: 1, IssueSeverity.INFO: 2}
+_SEVERITY_META = {
+    IssueSeverity.ERROR: ("err", "error", "error"),
+    IssueSeverity.WARNING: ("warn", "warning", "warning"),
+    IssueSeverity.INFO: ("info", "dim", "info"),
+}
 
 
 class BaseEmitter(ABC):
@@ -37,60 +34,41 @@ class BaseEmitter(ABC):
         return self._conversion.check_node(node)
 
     def issue_for_node(
-        self,
-        node: Node,
-        severity: IssueSeverity,
-        message: str,
-        *,
-        field: str | None = None,
-        suggestion: str | None = None,
-        stage: str = "emit",
-        code: str = "conversion",
+        self, node: Node, severity: IssueSeverity, message: str, *,
+        field: str | None = None, suggestion: str | None = None, stage: str = "emit", code: str = "conversion",
     ) -> ConversionIssue:
         return self._conversion.issue_for_node(
-            node,
-            severity,
-            message,
-            field=field,
-            suggestion=suggestion,
-            stage=stage,
-            code=code,
+            node, severity, message, field=field, suggestion=suggestion, stage=stage, code=code,
         )
 
     def encode_node(self, node: Node):
         return self._conversion.encode_node(node, context=self)
 
     def retain_dialer_indices(
-        self, source: list[Node], candidates: list[Node]
+        self, source: list[Node], candidates: list[Node],
     ) -> tuple[set[int], list[ConversionIssue]]:
         """Remove dependencies on rejected internal nodes; external names stay local to templates."""
         retained = set(range(len(candidates)))
         issues: list[ConversionIssue] = []
         if not self._conversion.common_policy.dialer_proxy:
             return retained, issues
-        counts = Counter(node.name for node in candidates if isinstance(node.name, str))
+        counts = Counter(n.name for n in candidates if isinstance(n.name, str))
         dependents: dict[str, list[int]] = defaultdict(list)
-        for index, node in enumerate(candidates):
+        for idx, node in enumerate(candidates):
             if isinstance(node.dialer_proxy, str) and node.dialer_proxy:
-                dependents[node.dialer_proxy].append(index)
-        # Rejected source nodes can still contain malformed fields from a parser.
-        source_names = {node.name for node in source if isinstance(node.name, str)}
+                dependents[node.dialer_proxy].append(idx)
+        source_names = {n.name for n in source if isinstance(n.name, str)}
         missing = deque(sorted(source_names - counts.keys()))
         while missing:
-            for index in dependents.get(missing.popleft(), ()):
-                if index not in retained:
+            for idx in dependents.get(missing.popleft(), ()):
+                if idx not in retained:
                     continue
-                retained.remove(index)
-                node = candidates[index]
-                issues.append(
-                    self.issue_for_node(
-                        node,
-                        IssueSeverity.ERROR,
-                        f"Dialer proxy '{node.dialer_proxy}' was not emitted",
-                        field="dialer_proxy",
-                        code="conversion.missing-dialer-proxy",
-                    )
-                )
+                retained.remove(idx)
+                node = candidates[idx]
+                issues.append(self.issue_for_node(
+                    node, IssueSeverity.ERROR, f"Dialer proxy '{node.dialer_proxy}' was not emitted",
+                    field="dialer_proxy", code="conversion.missing-dialer-proxy",
+                ))
                 if isinstance(node.name, str):
                     counts[node.name] -= 1
                     if counts[node.name] == 0:
@@ -103,113 +81,59 @@ class BaseEmitter(ABC):
             return
 
         def _detail(issue: ConversionIssue) -> str:
-            if issue.suggestion:
-                return f"{issue.message} ({issue.suggestion})"
-            return issue.message
+            return f"{issue.message} ({issue.suggestion})" if issue.suggestion else issue.message
+
+        def _ruleset_loc(source: str | None, field_text: str | None, target: str | None) -> str:
+            loc = f"Ruleset '{source}'" if source else "Ruleset"
+            ctx = [p for p in (field_text, f"target '{target}'" if target else None) if p]
+            return f"{loc} ({', '.join(ctx)})" if ctx else loc
 
         def _location(issue: ConversionIssue) -> str:
             if issue.code.startswith("ruleset."):
-                location = f"Ruleset '{issue.source}'" if issue.source else "Ruleset"
-                context = []
-                if issue.field:
-                    context.append(issue.field)
-                if issue.target:
-                    context.append(f"target '{issue.target}'")
-                if context:
-                    location += f" ({', '.join(context)})"
-                return location
+                return _ruleset_loc(issue.source, issue.field, issue.target)
             if issue.node:
                 return f"Node '{issue.node}'"
-            if issue.source:
-                return f"Source '{issue.source}'"
-            return "Conversion"
+            return f"Source '{issue.source}'" if issue.source else "Conversion"
 
         if not hasattr(logger, "tree_line"):
             for issue in issues:
-                message = f"{_location(issue)}: {_detail(issue)}"
-                if issue.severity == IssueSeverity.ERROR:
-                    logger.error(message)
-                elif issue.severity == IssueSeverity.WARNING:
-                    logger.warning(message)
-                else:
-                    logger.dim(message)
+                msg = f"{_location(issue)}: {_detail(issue)}"
+                (logger.error if issue.severity == IssueSeverity.ERROR
+                 else logger.warning if issue.severity == IssueSeverity.WARNING else logger.dim)(msg)
             return
 
-        severity_order = {
-            IssueSeverity.ERROR: 0,
-            IssueSeverity.WARNING: 1,
-            IssueSeverity.INFO: 2,
-        }
         entries: list[tuple[IssueSeverity, str, str | None]] = []
         if getattr(logger, "is_verbose", False):
-            ordered = sorted(issues, key=lambda item: severity_order[item.severity])
-            for issue in ordered:
-                entries.append(
-                    (issue.severity, f"{_location(issue)}: {_detail(issue)}", None)
-                )
+            for issue in sorted(issues, key=lambda i: _SEVERITY_ORDER[i.severity]):
+                entries.append((issue.severity, f"{_location(issue)}: {_detail(issue)}", None))
         else:
             grouped: dict[tuple[Any, ...], list[ConversionIssue]] = {}
             for issue in issues:
                 detail = _detail(issue)
                 if issue.code.startswith("ruleset."):
-                    key: tuple[Any, ...] = (
-                        "ruleset",
-                        issue.severity,
-                        issue.source,
-                        issue.target,
-                        detail,
-                    )
+                    key: tuple[Any, ...] = ("ruleset", issue.severity, issue.source, issue.target, detail)
                 elif issue.node:
                     key = ("node", issue.severity, detail)
                 else:
                     key = ("other", issue.severity, _location(issue), detail)
                 grouped.setdefault(key, []).append(issue)
 
-            ordered_groups = sorted(
-                grouped.items(),
-                key=lambda pair: severity_order[pair[1][0].severity],
-            )
-            for key, group in ordered_groups:
-                first = group[0]
-                detail = _detail(first)
-                kind = key[0]
+            for key, group in sorted(grouped.items(), key=lambda p: _SEVERITY_ORDER[p[1][0].severity]):
+                first, detail, kind = group[0], _detail(group[0]), key[0]
                 if kind == "node":
-                    nodes = [item.node for item in group if item.node]
+                    nodes = [i.node for i in group if i.node]
                     if len(group) == 1:
-                        entries.append(
-                            (first.severity, f"Node '{first.node}': {detail}", None)
-                        )
+                        entries.append((first.severity, f"Node '{first.node}': {detail}", None))
                     else:
-                        preview = summarize_names(nodes, limit=2)
-                        extra = f"({format_count(len(nodes), 'node')}: {preview})"
+                        extra = f"({format_count(len(nodes), 'node')}: {summarize_names(nodes, limit=2)})"
                         entries.append((first.severity, detail, extra))
                 elif kind == "ruleset":
-                    location = (
-                        f"Ruleset '{first.source}'" if first.source else "Ruleset"
-                    )
-                    context = []
-                    compacted = compact_line_fields([item.field for item in group])
-                    if compacted:
-                        context.append(compacted)
-                    if first.target:
-                        context.append(f"target '{first.target}'")
-                    if context:
-                        location += f" ({', '.join(context)})"
-                    extra = f"(×{len(group)})" if len(group) > 1 else None
-                    entries.append((first.severity, f"{location}: {detail}", extra))
+                    loc = _ruleset_loc(first.source, compact_line_fields([i.field for i in group]), first.target)
+                    entries.append((first.severity, f"{loc}: {detail}", f"(×{len(group)})" if len(group) > 1 else None))
                 else:
-                    extra = f"(×{len(group)})" if len(group) > 1 else None
-                    entries.append(
-                        (first.severity, f"{_location(first)}: {detail}", extra)
-                    )
+                    entries.append((first.severity, f"{_location(first)}: {detail}", f"(×{len(group)})" if len(group) > 1 else None))
 
         total = len(entries)
         for idx, (severity, message, extra) in enumerate(entries):
-            branch = "╰─" if idx == total - 1 else "├─"
-            if severity == IssueSeverity.ERROR:
-                tag, tag_style, level = "err", "error", "error"
-            elif severity == IssueSeverity.WARNING:
-                tag, tag_style, level = "warn", "warning", "warning"
-            else:
-                tag, tag_style, level = "info", "dim", "info"
-            logger.tree_line(branch, tag, tag_style, message, extra=extra, level=level)
+            tag, tag_style, level = _SEVERITY_META[severity]
+            logger.tree_line("╰─" if idx == total - 1 else "├─", tag, tag_style, message, extra=extra, level=level)

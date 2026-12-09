@@ -15,22 +15,36 @@ from subio_v2.core.nodes import (
     TransportSettings,
 )
 
-_BASE_FIELD_KEYS = frozenset(
-    {
-        "name",
-        "type",
-        "server",
-        "port",
-        "udp",
-        "ip-version",
-        "tfo",
-        "mptcp",
-        "dialer-proxy",
-        "users",
-        "interface-name",
-        "routing-mark",
-    }
-)
+_BASE_FIELD_KEYS = frozenset({
+    "name", "type", "server", "port", "udp", "ip-version", "tfo", "mptcp",
+    "dialer-proxy", "users", "interface-name", "routing-mark",
+})
+_SMUX_KEYS = frozenset({"enabled", "protocol", "max-connections", "min-streams", "max-streams", "padding", "brutal-opts"})
+_IMPLICIT_TLS_TYPES = frozenset({"anytls", "hysteria2", "tuic", "hysteria", "trusttunnel"})
+_TRANSPORT_MODELED_KEYS = {
+    "ws-opts": {"path", "headers", "max-early-data", "early-data-header-name"},
+    "h2-opts": {"path", "host"},
+    "http-opts": {"path", "headers", "method"},
+    "grpc-opts": {"grpc-service-name"},
+    "xhttp-opts": {"mode", "path", "host", "headers"},
+}
+_TRANSPORT_OPTION_KEY = {
+    Network.WS.value: "ws-opts",
+    Network.H2.value: "h2-opts",
+    Network.HTTP.value: "http-opts",
+    Network.GRPC.value: "grpc-opts",
+    Network.XHTTP.value: "xhttp-opts",
+}
+_TRANSPORT_EMIT_SPECS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
+    Network.WS.value: ("ws-opts", (
+        ("path", "path"), ("headers", "headers"),
+        ("max-early-data", "max_early_data"), ("early-data-header-name", "early_data_header_name"),
+    )),
+    Network.HTTP.value: ("http-opts", (("method", "method"), ("path", "path"), ("headers", "headers"))),
+    Network.H2.value: ("h2-opts", (("host", "host"), ("path", "path"))),
+    Network.GRPC.value: ("grpc-opts", (("grpc-service-name", "grpc_service_name"),)),
+    Network.XHTTP.value: ("xhttp-opts", (("mode", "xhttp_mode"), ("path", "path"), ("host", "host"), ("headers", "headers"))),
+}
 
 
 def parse_port(data: Dict[str, Any]) -> int:
@@ -46,42 +60,35 @@ def parse_port(data: Dict[str, Any]) -> int:
 def parse_strict_bool(data: Dict[str, Any], key: str, default: bool = False) -> bool:
     if key not in data or data[key] is None:
         return default
-    value = data[key]
-    if type(value) is not bool:
+    if type(data[key]) is not bool:
         raise ClashParseError(f"{key} must be a boolean")
-    return value
+    return data[key]
 
 
 def parse_strict_int(data: Dict[str, Any], key: str, default: int = 0) -> int:
     if key not in data or data[key] is None:
         return default
     value = data[key]
-    if type(value) is bool:
-        raise ClashParseError(f"{key} must be an integer")
-    if isinstance(value, int):
+    if type(value) is int:
         return value
     if isinstance(value, str):
         try:
             return int(value)
         except ValueError:
-            raise ClashParseError(f"{key} must be an integer") from None
+            pass
     raise ClashParseError(f"{key} must be an integer")
 
 
 def parse_base_fields(data: Dict[str, Any]) -> Dict[str, Any]:
     ip_version = data.get("ip-version", "dual")
     if not isinstance(ip_version, str) or ip_version not in GENERIC_IP_VERSION_VALUES:
-        raise ClashParseError(
-            "ip-version must be one of dual, ipv4, ipv6, ipv4-prefer, ipv6-prefer"
-        )
-    if ip_version == "dual":
-        ip_version = None
+        raise ClashParseError("ip-version must be one of dual, ipv4, ipv6, ipv4-prefer, ipv6-prefer")
     return {
         "name": data.get("name", "Unknown"),
         "server": data.get("server", "") or "",
         "port": parse_port(data),
         "udp": parse_strict_bool(data, "udp", True),
-        "ip_version": ip_version,
+        "ip_version": None if ip_version == "dual" else ip_version,
         "tfo": parse_strict_bool(data, "tfo", False),
         "mptcp": parse_strict_bool(data, "mptcp", False),
         "dialer_proxy": data.get("dialer-proxy"),
@@ -91,17 +98,12 @@ def parse_base_fields(data: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def assign_extra(
-    node: Any,
-    data: Dict[str, Any],
-    handled: Set[str],
-) -> None:
+def assign_extra(node: Any, data: Dict[str, Any], handled: Set[str]) -> None:
     keys = handled | _BASE_FIELD_KEYS
     node.extra = {k: v for k, v in data.items() if k not in keys}
 
 
 def parse_tls(data: Dict[str, Any], *, default_enabled: bool = False) -> TLSSettings:
-    ech = data.get("ech-opts")
     return TLSSettings(
         enabled=parse_strict_bool(data, "tls", default_enabled),
         server_name=data.get("servername") or data.get("sni"),
@@ -111,7 +113,7 @@ def parse_tls(data: Dict[str, Any], *, default_enabled: bool = False) -> TLSSett
         client_fingerprint=data.get("client-fingerprint"),
         verify_name=data.get("name-cert-verify"),
         reality_opts=data.get("reality-opts"),
-        ech_opts=ech,
+        ech_opts=data.get("ech-opts"),
         certificate=data.get("certificate"),
         private_key=data.get("private-key"),
     )
@@ -122,78 +124,33 @@ def parse_transport(data: Dict[str, Any]) -> TransportSettings:
     try:
         network: Network | str = Network(net)
     except ValueError:
-        # Keep future Mihomo transports intact for Clash-to-Clash round trips.
         network = str(net)
 
     option_blocks: Dict[str, Dict[str, Any]] = {}
-    for key in ("ws-opts", "h2-opts", "http-opts", "grpc-opts", "xhttp-opts"):
-        value = data.get(key)
-        if value is None:
-            continue
-        if not isinstance(value, dict):
-            raise ClashParseError(f"{key} must be a mapping")
-        option_blocks[key] = value
+    for key in _TRANSPORT_MODELED_KEYS:
+        if (value := data.get(key)) is not None:
+            if not isinstance(value, dict):
+                raise ClashParseError(f"{key} must be a mapping")
+            option_blocks[key] = value
 
-    ws_opts = option_blocks.get("ws-opts", {}) if net == "ws" else {}
-    h2_opts = option_blocks.get("h2-opts", {}) if net == "h2" else {}
-    http_opts = option_blocks.get("http-opts", {}) if net == "http" else {}
-    grpc_opts = option_blocks.get("grpc-opts", {}) if net == "grpc" else {}
-    xhttp_opts = option_blocks.get("xhttp-opts", {}) if net == "xhttp" else {}
-
-    modeled_keys = {
-        "ws-opts": {
-            "path",
-            "headers",
-            "max-early-data",
-            "early-data-header-name",
-        },
-        "h2-opts": {"path", "host"},
-        "http-opts": {"path", "headers", "method"},
-        "grpc-opts": {"grpc-service-name"},
-        "xhttp-opts": {"mode", "path", "host", "headers"},
-    }
-    active_option_key = {
-        Network.WS.value: "ws-opts",
-        Network.H2.value: "h2-opts",
-        Network.HTTP.value: "http-opts",
-        Network.GRPC.value: "grpc-opts",
-        Network.XHTTP.value: "xhttp-opts",
-    }.get(str(net))
+    active_key = _TRANSPORT_OPTION_KEY.get(str(net))
+    active = option_blocks.get(active_key, {}) if active_key else {}
     extra = {
-        key: {
-            nested_key: copy.deepcopy(nested_value)
-            for nested_key, nested_value in value.items()
-            if key != active_option_key or nested_key not in modeled_keys[key]
-        }
-        for key, value in option_blocks.items()
+        k: {nk: copy.deepcopy(nv) for nk, nv in v.items() if k != active_key or nk not in _TRANSPORT_MODELED_KEYS[k]}
+        for k, v in option_blocks.items()
     }
-    extra = {key: value for key, value in extra.items() if value}
-
-    def first_present(*candidates: tuple[Dict[str, Any], str]) -> Any:
-        for options, key in candidates:
-            if key in options:
-                return options[key]
-        return None
+    extra = {k: v for k, v in extra.items() if v}
 
     return TransportSettings(
         network=network,
-        path=first_present(
-            (ws_opts, "path"),
-            (h2_opts, "path"),
-            (http_opts, "path"),
-            (xhttp_opts, "path"),
-        ),
-        headers=first_present(
-            (ws_opts, "headers"),
-            (http_opts, "headers"),
-            (xhttp_opts, "headers"),
-        ),
-        host=first_present((h2_opts, "host"), (xhttp_opts, "host")),
-        method=http_opts.get("method") if net == "http" else "GET",
-        grpc_service_name=grpc_opts.get("grpc-service-name"),
-        xhttp_mode=xhttp_opts.get("mode"),
-        max_early_data=ws_opts.get("max-early-data"),
-        early_data_header_name=ws_opts.get("early-data-header-name"),
+        path=active.get("path") if net in {"ws", "h2", "http", "xhttp"} else None,
+        headers=active.get("headers") if net in {"ws", "http", "xhttp"} else None,
+        host=active.get("host") if net in {"h2", "xhttp"} else None,
+        method=active.get("method") if net == "http" else "GET",
+        grpc_service_name=active.get("grpc-service-name") if net == "grpc" else None,
+        xhttp_mode=active.get("mode") if net == "xhttp" else None,
+        max_early_data=active.get("max-early-data") if net == "ws" else None,
+        early_data_header_name=active.get("early-data-header-name") if net == "ws" else None,
         extra=extra,
     )
 
@@ -214,11 +171,7 @@ def parse_smux(data: Dict[str, Any]) -> SmuxSettings:
         max_streams=parse_strict_int(smux_data, "max-streams", 0),
         padding=parse_strict_bool(smux_data, "padding", False),
         brutal_opts=smux_data.get("brutal-opts"),
-        extra={
-            key: copy.deepcopy(value) for key, value in smux_data.items()
-            if key not in {"enabled", "protocol", "max-connections", "min-streams",
-                           "max-streams", "padding", "brutal-opts"}
-        },
+        extra={k: copy.deepcopy(v) for k, v in smux_data.items() if k not in _SMUX_KEYS},
     )
 
 
@@ -226,28 +179,25 @@ def emit_base(node: Any) -> Dict[str, Any]:
     import subio_v2.adapters.clash_family.codecs as clash_registry
 
     desc = clash_registry.get(node.type)
-    clash_type = desc.clash_type if desc else node.type.value
     base: Dict[str, Any] = {
         "name": node.name,
         "server": node.server,
         "port": node.port,
-        "type": clash_type,
+        "type": desc.clash_type if desc else node.type.value,
         "udp": node.udp,
     }
-    if node.ip_version:
-        base["ip-version"] = node.ip_version
-    if node.tfo:
-        base["tfo"] = True
-    if node.mptcp:
-        base["mptcp"] = True
-    if node.dialer_proxy:
-        base["dialer-proxy"] = node.dialer_proxy
-    if node.interface_name:
-        base["interface-name"] = node.interface_name
+    for key, val in (
+        ("ip-version", node.ip_version),
+        ("tfo", True if node.tfo else None),
+        ("mptcp", True if node.mptcp else None),
+        ("dialer-proxy", node.dialer_proxy),
+        ("interface-name", node.interface_name),
+        ("users", node.users),
+    ):
+        if val:
+            base[key] = val
     if node.routing_mark is not None:
         base["routing-mark"] = node.routing_mark
-    if node.users:
-        base["users"] = node.users
     return base
 
 
@@ -255,97 +205,46 @@ def emit_tls(base: Dict[str, Any], tls: Optional[TLSSettings]) -> None:
     if not tls or not tls.enabled:
         return
     proxy_type = base.get("type", "")
-    if proxy_type not in ("anytls", "hysteria2", "tuic", "hysteria", "trusttunnel"):
+    if proxy_type not in _IMPLICIT_TLS_TYPES:
         base["tls"] = True
     if tls.server_name:
-        if proxy_type in ("vmess", "vless"):
-            base["servername"] = tls.server_name
-        else:
-            base["sni"] = tls.server_name
-    if tls.skip_cert_verify:
-        base["skip-cert-verify"] = True
-    if tls.certificate_sha256:
-        base["fingerprint"] = tls.certificate_sha256
-    if tls.client_fingerprint:
-        base["client-fingerprint"] = tls.client_fingerprint
-    if tls.verify_name:
-        base["name-cert-verify"] = tls.verify_name
-    if tls.alpn:
-        base["alpn"] = tls.alpn
-    if tls.reality_opts:
-        base["reality-opts"] = tls.reality_opts
-    if tls.ech_opts:
-        base["ech-opts"] = tls.ech_opts
-    if tls.certificate:
-        base["certificate"] = tls.certificate
-    if tls.private_key:
-        base["private-key"] = tls.private_key
+        base["servername" if proxy_type in ("vmess", "vless") else "sni"] = tls.server_name
+    for key, val in (
+        ("skip-cert-verify", True if tls.skip_cert_verify else None),
+        ("fingerprint", tls.certificate_sha256),
+        ("client-fingerprint", tls.client_fingerprint),
+        ("name-cert-verify", tls.verify_name),
+        ("alpn", tls.alpn),
+        ("reality-opts", tls.reality_opts),
+        ("ech-opts", tls.ech_opts),
+        ("certificate", tls.certificate),
+        ("private-key", tls.private_key),
+    ):
+        if val:
+            base[key] = val
 
 
-def emit_transport(
-    base: Dict[str, Any], transport: Optional[TransportSettings]
-) -> None:
+def emit_transport(base: Dict[str, Any], transport: Optional[TransportSettings]) -> None:
     if not transport:
         return
-
     for key, value in transport.extra.items():
         base[key] = copy.deepcopy(value)
-
     network = transport.network_value
     if network == Network.TCP.value:
         return
-
     base["network"] = network
-    if network == Network.WS.value:
-        opts: Dict[str, Any] = copy.deepcopy(transport.extra.get("ws-opts", {}))
-        if transport.path is not None:
-            opts["path"] = transport.path
-        if transport.headers is not None:
-            opts["headers"] = transport.headers
-        if transport.max_early_data is not None:
-            opts["max-early-data"] = transport.max_early_data
-        if transport.early_data_header_name is not None:
-            opts["early-data-header-name"] = transport.early_data_header_name
-        if opts:
-            base["ws-opts"] = opts
-    elif network == Network.HTTP.value:
-        opts = copy.deepcopy(transport.extra.get("http-opts", {}))
-        if transport.method is not None:
-            opts["method"] = transport.method
-        if transport.path is not None:
-            opts["path"] = (
-                [transport.path] if isinstance(transport.path, str) else transport.path
-            )
-        if transport.headers is not None:
-            opts["headers"] = transport.headers
-        if opts:
-            base["http-opts"] = opts
-    elif network == Network.H2.value:
-        opts = copy.deepcopy(transport.extra.get("h2-opts", {}))
-        if transport.host is not None:
-            opts["host"] = transport.host
-        if transport.path is not None:
-            opts["path"] = transport.path
-        if opts:
-            base["h2-opts"] = opts
-    elif network == Network.GRPC.value:
-        opts = copy.deepcopy(transport.extra.get("grpc-opts", {}))
-        if transport.grpc_service_name is not None:
-            opts["grpc-service-name"] = transport.grpc_service_name
-        if opts:
-            base["grpc-opts"] = opts
-    elif network == Network.XHTTP.value:
-        opts = copy.deepcopy(transport.extra.get("xhttp-opts", {}))
-        if transport.xhttp_mode is not None:
-            opts["mode"] = transport.xhttp_mode
-        if transport.path is not None:
-            opts["path"] = transport.path
-        if transport.host is not None:
-            opts["host"] = transport.host
-        if transport.headers is not None:
-            opts["headers"] = transport.headers
-        if opts:
-            base["xhttp-opts"] = opts
+    if (spec := _TRANSPORT_EMIT_SPECS.get(network)) is None:
+        return
+    block_key, mappings = spec
+    opts: Dict[str, Any] = copy.deepcopy(transport.extra.get(block_key, {}))
+    for out_key, attr in mappings:
+        value = getattr(transport, attr)
+        if value is not None:
+            if network == Network.HTTP.value and out_key == "path" and isinstance(value, str):
+                value = [value]
+            opts[out_key] = value
+    if opts:
+        base[block_key] = opts
 
 
 def emit_smux(base: Dict[str, Any], smux: Optional[SmuxSettings]) -> None:
@@ -365,16 +264,10 @@ def emit_smux(base: Dict[str, Any], smux: Optional[SmuxSettings]) -> None:
     base["smux"] = payload
 
 
-def merge_extra(
-    base: Dict[str, Any], node: Any, context: DialectContext | None = None
-) -> Dict[str, Any]:
+def merge_extra(base: Dict[str, Any], node: Any, context: DialectContext | None = None) -> Dict[str, Any]:
     if getattr(node, "extra", None):
         source_context = getattr(node, "source_context", None)
-        if (
-            context is not None
-            and source_context is not None
-            and source_context.dialect != context.dialect
-        ):
+        if context is not None and source_context is not None and source_context.dialect != context.dialect:
             return base
         for key, value in node.extra.items():
             if key not in base:
