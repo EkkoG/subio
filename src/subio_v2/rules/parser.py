@@ -13,6 +13,7 @@ from subio_v2.core.rule_model import (
     LiteralPolicy,
     LogicalExpression,
     ParameterizedEntry,
+    ParameterizedRuleSet,
     ParameterReference,
     Predicate,
     RuleComment,
@@ -185,12 +186,6 @@ SURGE_CLASSICAL_SPEC = ClassicalDialectSpec(
 )
 
 
-@dataclass(frozen=True)
-class SnippetParseResult:
-    entries: tuple[ParameterizedEntry, ...]
-    issues: tuple[ConversionIssue, ...] = ()
-
-
 def validate_identifier(value: str, kind: str) -> str:
     if not isinstance(value, str) or not IDENTIFIER_RE.fullmatch(value):
         raise ValueError(
@@ -217,53 +212,49 @@ def parse_argument_names(args: str) -> tuple[str, ...]:
     return parts
 
 
+def _iter_unquoted_chars(value: str, *, strict: bool = False):
+    """Yield (index, char, depth) for characters outside quotes/escapes."""
+    depth = 0
+    quote: str | None = None
+    escaped = False
+    for index, char in enumerate(value):
+        if escaped:
+            escaped = False
+            continue
+        if char == "\\":
+            escaped = True
+            continue
+        if quote is not None:
+            if char == quote:
+                quote = None
+            continue
+        if char in {'"', "'"}:
+            quote = char
+            continue
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if strict and depth < 0:
+                raise ValueError("unbalanced closing parenthesis")
+        yield index, char, depth
+    if strict:
+        if quote is not None:
+            raise ValueError("unterminated quoted value")
+        if depth != 0:
+            raise ValueError("unbalanced parentheses")
+
+
 def split_rule_tokens(value: str, *, decode: bool = True) -> tuple[str, ...]:
     """Split on top-level commas without truncating logical expressions."""
 
     tokens: list[str] = []
-    current: list[str] = []
-    depth = 0
-    quote: str | None = None
-    escaped = False
-
-    for char in value:
-        if escaped:
-            current.append(char)
-            escaped = False
-            continue
-        if char == "\\":
-            current.append(char)
-            escaped = True
-            continue
-        if quote is not None:
-            current.append(char)
-            if char == quote:
-                quote = None
-            continue
-
-        if char in {'"', "'"}:
-            quote = char
-            current.append(char)
-        elif char == "(":
-            depth += 1
-            current.append(char)
-        elif char == ")":
-            depth -= 1
-            if depth < 0:
-                raise ValueError("unbalanced closing parenthesis")
-            current.append(char)
-        elif char == "," and depth == 0:
-            tokens.append("".join(current).strip())
-            current = []
-        else:
-            current.append(char)
-
-    if quote is not None:
-        raise ValueError("unterminated quoted value")
-    if depth != 0:
-        raise ValueError("unbalanced parentheses")
-
-    tokens.append("".join(current).strip())
+    start = 0
+    for index, char, depth in _iter_unquoted_chars(value, strict=True):
+        if char == "," and depth == 0:
+            tokens.append(value[start:index].strip())
+            start = index + 1
+    tokens.append(value[start:].strip())
     return tuple(_decode_token(token) for token in tokens) if decode else tuple(tokens)
 
 
@@ -339,8 +330,7 @@ class ClassicalRuleParser:
         parameter_names: tuple[str, ...],
         content: str,
         source_context: DialectContext,
-    ) -> SnippetParseResult:
-        del source_context
+    ) -> ParameterizedRuleSet:
         entries: list[ParameterizedEntry] = []
         issues: list[ConversionIssue] = []
 
@@ -361,7 +351,13 @@ class ClassicalRuleParser:
         if not any(isinstance(entry, BoundRule) for entry in entries):
             raise ConfigError(f"Snippet {name!r} contains no Mihomo classical rules")
 
-        return SnippetParseResult(entries=tuple(entries), issues=tuple(issues))
+        return ParameterizedRuleSet(
+            name=name,
+            parameters=parameter_names,
+            entries=tuple(entries),
+            source_context=source_context,
+            issues=tuple(issues),
+        )
 
     def _parse_line(
         self,
@@ -659,34 +655,15 @@ class ClassicalRuleParser:
     ) -> str:
         if len(value) < 2 or value[0] != "(" or value[-1] != ")":
             self._fail(source, line_number, "logical sub-rules must be parenthesized")
-
-        depth = 0
-        quote: str | None = None
-        escaped = False
-        for index, char in enumerate(value):
-            if escaped:
-                escaped = False
-                continue
-            if char == "\\":
-                escaped = True
-                continue
-            if quote is not None:
-                if char == quote:
-                    quote = None
-                continue
-            if char in {'"', "'"}:
-                quote = char
-            elif char == "(":
-                depth += 1
-            elif char == ")":
-                depth -= 1
-                if depth == 0 and index != len(value) - 1:
+        try:
+            for index, char, depth in _iter_unquoted_chars(value, strict=True):
+                if char == ")" and depth == 0 and index != len(value) - 1:
                     self._fail(
                         source,
                         line_number,
                         "logical parentheses do not wrap the entire value",
                     )
-        if depth != 0 or quote is not None:
+        except ValueError:
             self._fail(source, line_number, "unbalanced logical expression")
         return value[1:-1].strip()
 
@@ -764,30 +741,8 @@ class ClassicalRuleParser:
         )
 
     def _strip_inline_comment(self, value: str) -> str:
-        quote: str | None = None
-        escaped = False
-        depth = 0
-        for index, char in enumerate(value):
-            if escaped:
-                escaped = False
-                continue
-            if char == "\\":
-                escaped = True
-                continue
-            if quote is not None:
-                if char == quote:
-                    quote = None
-                continue
-            if char in {'"', "'"}:
-                quote = char
-                continue
-            if char == "(":
-                depth += 1
-                continue
-            if char == ")":
-                depth -= 1
-                continue
-            if depth or (index and not value[index - 1].isspace()):
+        for index, char, depth in _iter_unquoted_chars(value):
+            if char in {"(", ")"} or depth or (index and not value[index - 1].isspace()):
                 continue
             if char in {"#", ";"} and char in self.spec.comment_prefixes:
                 return value[:index].rstrip()

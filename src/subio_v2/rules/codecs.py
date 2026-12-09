@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ipaddress
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Protocol
@@ -122,14 +123,10 @@ class RuleSetInputCodecCatalog:
             )
         return codec
 
-    @property
-    def combinations(self) -> tuple[tuple[str, str, str], ...]:
-        return tuple(sorted(self.codecs))
 
-
-class ClassicalTextCodec:
-    def __init__(self, parser: ClassicalRuleParser):
-        self.parser = parser
+@dataclass(frozen=True)
+class _FunctionCodec:
+    _parse: Callable[[str, bytes, DialectContext], RuleSetParseResult]
 
     def parse(
         self,
@@ -138,86 +135,42 @@ class ClassicalTextCodec:
         content: bytes,
         context: DialectContext,
     ) -> RuleSetParseResult:
-        text = _decode_utf8(content, name)
-        lines = list(enumerate(text.splitlines(), start=1))
-        return self.parser.parse_headless(
+        return self._parse(name, content, context)
+
+
+def _classical_codec(parser: ClassicalRuleParser, format_name: str) -> RuleSetInputCodec:
+    def parse(name: str, content: bytes, context: DialectContext) -> RuleSetParseResult:
+        raw_lines = (
+            _load_yaml_payload(content, name)
+            if format_name == "yaml"
+            else _decode_utf8(content, name).splitlines()
+        )
+        return parser.parse_headless(
             name=name,
-            lines=lines,
+            lines=list(enumerate(raw_lines, start=1)),
             source_context=context,
         )
 
-
-class ClassicalYamlCodec:
-    def __init__(self, parser: ClassicalRuleParser):
-        self.parser = parser
-
-    def parse(
-        self,
-        *,
-        name: str,
-        content: bytes,
-        context: DialectContext,
-    ) -> RuleSetParseResult:
-        payload = _load_yaml_payload(content, name)
-        lines = [(index, value) for index, value in enumerate(payload, start=1)]
-        return self.parser.parse_headless(
-            name=name,
-            lines=lines,
-            source_context=context,
-        )
+    return _FunctionCodec(parse)
 
 
-class ScalarRuleSetCodec:
-    def __init__(self, behavior: str, format_name: str):
-        self.behavior = behavior
-        self.format_name = format_name
-
-    def parse(
-        self,
-        *,
-        name: str,
-        content: bytes,
-        context: DialectContext,
-    ) -> RuleSetParseResult:
-        if self.format_name == "yaml":
-            values = [
-                (index, value)
-                for index, value in enumerate(
-                    _load_yaml_payload(content, name), start=1
-                )
-            ]
+def _scalar_codec(behavior: str, format_name: str) -> RuleSetInputCodec:
+    def parse(name: str, content: bytes, context: DialectContext) -> RuleSetParseResult:
+        if format_name == "mrs":
+            raw_values = decode_mrs(content, behavior)
+        elif format_name == "yaml":
+            raw_values = _load_yaml_payload(content, name)
         else:
-            text = _decode_utf8(content, name)
-            values = list(enumerate(text.splitlines(), start=1))
-
+            raw_values = _decode_utf8(content, name).splitlines()
         return _parse_scalar_values(
             name=name,
-            values=values,
+            values=list(enumerate(raw_values, start=1)),
             context=context,
-            behavior=self.behavior,
-            allow_comments=self.format_name == "text",
+            behavior=behavior,
+            allow_comments=format_name == "text",
         )
 
-
-class MrsRuleSetCodec:
-    def __init__(self, behavior: str):
-        self.behavior = behavior
-
-    def parse(
-        self,
-        *,
-        name: str,
-        content: bytes,
-        context: DialectContext,
-    ) -> RuleSetParseResult:
-        values = list(enumerate(decode_mrs(content, self.behavior), start=1))
-        return _parse_scalar_values(
-            name=name,
-            values=values,
-            context=context,
-            behavior=self.behavior,
-            allow_comments=False,
-        )
+    return _FunctionCodec(parse)
 
 
 def _parse_scalar_values(
@@ -391,37 +344,14 @@ def create_default_ruleset_codec_registry() -> RuleSetInputCodecCatalog:
         ("mihomo", MIHOMO_CLASSICAL_PARSER),
         ("stash", STASH_CLASSICAL_PARSER),
     ):
-        add(dialect, "classical", "text", ClassicalTextCodec(parser))
-        add(dialect, "classical", "yaml", ClassicalYamlCodec(parser))
+        for format_name in ("text", "yaml"):
+            add(dialect, "classical", format_name, _classical_codec(parser, format_name))
         for behavior in ("domain", "ipcidr"):
-            add(
-                dialect,
-                behavior,
-                "text",
-                ScalarRuleSetCodec(behavior, "text"),
-            )
-            add(
-                dialect,
-                behavior,
-                "yaml",
-                ScalarRuleSetCodec(behavior, "yaml"),
-            )
-            add(
-                dialect,
-                behavior,
-                "mrs",
-                MrsRuleSetCodec(behavior),
-            )
+            for format_name in ("text", "yaml", "mrs"):
+                add(dialect, behavior, format_name, _scalar_codec(behavior, format_name))
 
-    add(
-        "surge",
-        "classical",
-        "text",
-        ClassicalTextCodec(SURGE_CLASSICAL_PARSER),
-    )
-    add(
-        "surge", "domain", "text", ScalarRuleSetCodec("domain", "text")
-    )
+    add("surge", "classical", "text", _classical_codec(SURGE_CLASSICAL_PARSER, "text"))
+    add("surge", "domain", "text", _scalar_codec("domain", "text"))
     add("sing-box", "classical", "source", SingBoxSourceCodec())
     return RuleSetInputCodecCatalog(MappingProxyType(codecs))
 

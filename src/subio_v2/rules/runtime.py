@@ -65,44 +65,39 @@ class RuleIssueCollector:
             self.add(issue)
 
 
-class RuleSetRenderer:
-    def render(
-        self,
-        ruleset: ParameterizedRuleSet,
-        platform: str,
-        arguments: Mapping[str, Any],
-    ) -> RuleRenderResult:
-        platform = normalize_format(platform)
-        target = get_rule_output_target(platform)
-        if target is None:
-            raise ValueError(f"Unknown ruleset target platform: {platform}")
-        return target.render_ruleset(
-            ruleset, lambda entry: self._resolve_policy(entry, ruleset, arguments)
+def _resolve_policy(
+    entry: BoundRule,
+    ruleset: ParameterizedRuleSet,
+    arguments: Mapping[str, Any],
+) -> str:
+    binding = entry.policy_binding
+    if isinstance(binding, DefaultParameter):
+        value = arguments[ruleset.parameters[0]]
+    elif isinstance(binding, ParameterReference):
+        value = arguments[binding.name]
+    elif isinstance(binding, LiteralPolicy):
+        return binding.value
+    else:
+        raise TypeError(f"Unsupported policy binding: {type(binding).__name__}")
+    if not isinstance(value, str):
+        raise ValueError(
+            f"Ruleset {ruleset.name!r} policy argument must be a string"
         )
-
-    def _resolve_policy(
-        self,
-        entry: BoundRule,
-        ruleset: ParameterizedRuleSet,
-        arguments: Mapping[str, Any],
-    ) -> str:
-        binding = entry.policy_binding
-        if isinstance(binding, DefaultParameter):
-            value = arguments[ruleset.parameters[0]]
-        elif isinstance(binding, ParameterReference):
-            value = arguments[binding.name]
-        elif isinstance(binding, LiteralPolicy):
-            return binding.value
-        else:
-            raise TypeError(f"Unsupported policy binding: {type(binding).__name__}")
-        if not isinstance(value, str):
-            raise ValueError(
-                f"Ruleset {ruleset.name!r} policy argument must be a string"
-            )
-        return value
+    return value
 
 
-RULESET_RENDERER = RuleSetRenderer()
+def render_ruleset(
+    ruleset: ParameterizedRuleSet,
+    platform: str,
+    arguments: Mapping[str, Any],
+) -> RuleRenderResult:
+    platform = normalize_format(platform)
+    target = get_rule_output_target(platform)
+    if target is None:
+        raise ValueError(f"Unknown ruleset target platform: {platform}")
+    return target.render_ruleset(
+        ruleset, lambda entry: _resolve_policy(entry, ruleset, arguments)
+    )
 
 
 class RuleSet:
@@ -158,7 +153,7 @@ class RuleSet:
         self, platform: str, /, *values: Any, **kwargs: Any
     ) -> RuleRenderResult:
         arguments = self._bind_arguments(values, kwargs)
-        return RULESET_RENDERER.render(self.model, platform, arguments)
+        return render_ruleset(self.model, platform, arguments)
 
     def render(self, platform: str, /, *values: Any, **kwargs: Any) -> str:
         return self.render_result(platform, *values, **kwargs).content
@@ -213,14 +208,12 @@ class RuleSetStore:
 def load_remote_resource(
     url: str,
     user_agent: str | None = None,
-    debug: bool = False,
     *,
     loader: RunRemoteLoader | None = None,
     metadata_sink: dict[str, RemoteMetadata] | None = None,
     resource_name: str | None = None,
 ) -> bytes:
     """Load remote ruleset bytes without text decoding or content sniffing."""
-    del debug
     headers = {"User-Agent": user_agent} if user_agent else {}
     owned_loader = loader is None
     active_loader = loader or RunRemoteLoader()
@@ -377,18 +370,11 @@ def load_snippets(snippet_dir: str) -> RuleSetStore:
             if not lines:
                 raise ValueError("file is empty")
             parameters = parse_argument_names(lines[0].strip())
-            parsed = MIHOMO_CLASSICAL_PARSER.parse_snippet(
+            model = MIHOMO_CLASSICAL_PARSER.parse_snippet(
                 name=snippet_file,
                 parameter_names=parameters,
                 content="\n".join(lines[1:]),
                 source_context=DialectContext("mihomo", "text"),
-            )
-            model = ParameterizedRuleSet(
-                name=snippet_file,
-                parameters=parameters,
-                entries=parsed.entries,
-                source_context=DialectContext("mihomo", "text"),
-                issues=parsed.issues,
             )
             store.register(snippet_file, RuleSet(model))
         except ConfigError:

@@ -17,7 +17,10 @@ from subio_v2.core.rule_model import (
     BoundRule, LogicalExpression, ParameterizedRuleSet, Predicate,
     RuleComment, RuleExpression, RuleRenderResult,
 )
-from subio_v2.rules._lowering import canonical_process_matcher as _canonical_process_matcher
+from subio_v2.rules._lowering import (
+    canonical_source_form as _canonical_source_form,
+    lower_src_ip_option as _lower_src_ip_option,
+)
 from subio_v2.rules.singbox import SINGBOX_ROUTE_RULE_SERIALIZER
 from subio_v2.rules.parser import (
     MIHOMO_PREDICATES,
@@ -187,73 +190,14 @@ class RuleOutputDialect:
         return content, tuple(issues) if isinstance(expression, LogicalExpression) else ()
 
 
-def _canonical_source_form(
-    expression: RuleExpression,
-    source_context: DialectContext,
-) -> tuple[str, str]:
-    rule_type = (
-        expression.operator
-        if isinstance(expression, LogicalExpression)
-        else expression.rule_type
-    )
-    matcher = expression.matcher if isinstance(expression, Predicate) else ""
-
-    if rule_type == "FINAL":
-        rule_type = "MATCH"
-    elif rule_type == "DEST-PORT":
-        rule_type = "DST-PORT"
-
-    if not isinstance(expression, Predicate):
-        return rule_type, matcher
-
-    if source_context.dialect in {"stash", "surge"}:
-        if rule_type == "SRC-IP":
-            try:
-                network = ipaddress.ip_network(matcher, strict=False)
-            except ValueError:
-                pass
-            else:
-                rule_type = "SRC-IP-CIDR"
-                if "/" not in matcher:
-                    matcher = f"{matcher}/{network.max_prefixlen}"
-        elif rule_type == "PROTOCOL" and matcher.lower() in {"tcp", "udp"}:
-            rule_type = "NETWORK"
-        elif rule_type == "PROCESS-NAME":
-            rule_type, matcher = _canonical_process_matcher(matcher)
-    return rule_type, matcher
-
-
 def _lower_mihomo(
     expression: RuleExpression,
     source_context: DialectContext,
 ) -> tuple[str, str, tuple[str, ...]]:
-    rule_type, matcher = _canonical_source_form(expression, source_context)
-    options = expression.options
-    if isinstance(expression, Predicate) and rule_type == "SRC-IP":
-        try:
-            network = ipaddress.ip_network(matcher, strict=False)
-        except ValueError:
-            pass
-        else:
-            rule_type = "SRC-IP-CIDR"
-            if "/" not in matcher:
-                matcher = f"{matcher}/{network.max_prefixlen}"
-    if isinstance(expression, Predicate) and rule_type == "PROTOCOL":
-        if matcher.lower() in {"tcp", "udp"}:
-            rule_type = "NETWORK"
-    return rule_type, matcher, options
-
-
-def _lower_clash(
-    expression: RuleExpression,
-    source_context: DialectContext,
-) -> tuple[str, str, tuple[str, ...]]:
-    rule_type, matcher = _canonical_source_form(expression, source_context)
-    options = expression.options
-    if isinstance(expression, Predicate) and rule_type == "PROTOCOL":
-        if matcher.lower() in {"tcp", "udp"}:
-            rule_type = "NETWORK"
-    return rule_type, matcher, options
+    rule_type, matcher = _canonical_source_form(
+        expression, source_context, allow_cross_dialect_aliases=True
+    )
+    return rule_type, matcher, expression.options
 
 
 def _lower_stash(
@@ -261,16 +205,7 @@ def _lower_stash(
     source_context: DialectContext,
 ) -> tuple[str, str, tuple[str, ...]]:
     rule_type, matcher = _canonical_source_form(expression, source_context)
-    options = expression.options
-    if (
-        isinstance(expression, Predicate)
-        and rule_type in {"IP-CIDR", "IP-CIDR6"}
-        and "src" in options
-    ):
-        rule_type = "SRC-IP"
-        options = tuple(
-            option for option in options if option not in {"src", "no-resolve"}
-        )
+    rule_type, options = _lower_src_ip_option(expression, rule_type, expression.options)
     if rule_type == "SRC-IP-CIDR":
         rule_type = "SRC-IP"
     elif rule_type in {"PROCESS-NAME-WILDCARD", "PROCESS-PATH-WILDCARD"}:
@@ -283,16 +218,7 @@ def _lower_surge(
     source_context: DialectContext,
 ) -> tuple[str, str, tuple[str, ...]]:
     rule_type, matcher = _canonical_source_form(expression, source_context)
-    options = expression.options
-    if (
-        isinstance(expression, Predicate)
-        and rule_type in {"IP-CIDR", "IP-CIDR6"}
-        and "src" in options
-    ):
-        rule_type = "SRC-IP"
-        options = tuple(
-            option for option in options if option not in {"src", "no-resolve"}
-        )
+    rule_type, options = _lower_src_ip_option(expression, rule_type, expression.options)
     if rule_type == "MATCH":
         rule_type = "FINAL"
     elif rule_type == "DST-PORT":
@@ -308,13 +234,6 @@ def _lower_surge(
     }:
         rule_type = "PROCESS-NAME"
     return rule_type, matcher, options
-
-
-def _lower_dae(
-    expression: RuleExpression,
-    source_context: DialectContext,
-) -> tuple[str, str, tuple[str, ...]]:
-    return (*_canonical_source_form(expression, source_context), expression.options)
 
 
 def _validate_dae_values(rule_type: str, matcher: str, policy: str | None) -> str | None:
@@ -473,7 +392,7 @@ RULE_OUTPUT_DIALECTS: Mapping[str, RuleOutputDialect] = MappingProxyType(
             rule_types=_CLASH_RULE_TYPES,
             option_names=frozenset({"no-resolve"}),
             line_prefix="- ",
-            lower_expression=_lower_clash,
+            lower_expression=_lower_mihomo,
             serialize_expression=_serialize_expression,
         ),
         "stash": RuleOutputDialect(
@@ -500,7 +419,7 @@ RULE_OUTPUT_DIALECTS: Mapping[str, RuleOutputDialect] = MappingProxyType(
             name="dae",
             rule_types=_DAE_RULE_TYPES,
             option_names=frozenset({"no-resolve"}),
-            lower_expression=_lower_dae,
+            lower_expression=_lower_mihomo,
             serialize_expression=_serialize_dae,
             validate_values=_validate_dae_values,
         ),

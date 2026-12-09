@@ -20,7 +20,7 @@ from subio_v2.core.rule_model import (
     RuleRenderResult,
     RuleSetParseResult,
 )
-from subio_v2.rules._lowering import canonical_process_matcher as _canonical_process_matcher
+from subio_v2.rules._lowering import canonical_source_form as _canonical_source_form
 from subio_v2.rules.parser import MAX_LOGIC_DEPTH
 from subio_v2.rules.singbox_regex import (
     UnsupportedRegexError,
@@ -641,19 +641,13 @@ def _encode_source_rule(
 def _encode_source_predicate(
     predicate: Predicate, source_context: DialectContext
 ) -> dict[str, Any]:
-    rule_type = predicate.rule_type.upper()
-    matcher = predicate.matcher
+    normalized_predicate = Predicate(
+        predicate.rule_type.upper(), predicate.matcher, predicate.options, predicate.source_line
+    )
+    rule_type, matcher = _canonical_source_form(normalized_predicate, source_context)
+    if rule_type == "NETWORK":
+        matcher = matcher.lower()
     options = predicate.options
-    if source_context.dialect in {"surge", "stash"} and rule_type == "DEST-PORT":
-        rule_type = "DST-PORT"
-    if source_context.dialect in {"surge", "stash"}:
-        if rule_type == "SRC-IP":
-            rule_type = "SRC-IP-CIDR"
-        elif rule_type == "PROTOCOL" and matcher.lower() in {"tcp", "udp"}:
-            rule_type = "NETWORK"
-            matcher = matcher.lower()
-        elif rule_type == "PROCESS-NAME":
-            rule_type, matcher = _canonical_process_matcher(matcher)
     if (
         source_context.dialect == "mihomo"
         and rule_type in {"IP-CIDR", "IP-CIDR6"}
