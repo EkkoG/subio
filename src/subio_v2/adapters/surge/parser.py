@@ -200,7 +200,7 @@ class SurgeParser:
         keystore: dict[str, SurgeKeystoreEntry] = {}
         keystore_errors: dict[str, str] = {}
         proxy_lines: list[tuple[int, str]] = []
-        has_sections = any(l.strip().startswith("[") and l.strip().endswith("]") for l in lines)
+        has_sections = any(line.strip().startswith("[") and line.strip().endswith("]") for line in lines)
 
         mode = "bare" if not has_sections else "other"
         current_named: SurgeNamedSection | None = None
@@ -423,7 +423,8 @@ class SurgeParser:
 
     @staticmethod
     def _build_surge_options(values: dict[str, str]) -> SurgePolicyOptions:
-        opt_bool = lambda k: values[k] == "true" if values.get(k) in {"true", "false"} else None
+        def opt_bool(k: str) -> bool | None:
+            return values[k] == "true" if values.get(k) in {"true", "false"} else None
         try:
             test_timeout = int(values["test-timeout"]) if "test-timeout" in values else None
         except ValueError:

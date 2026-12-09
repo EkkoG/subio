@@ -282,8 +282,11 @@ def links_command(config, base_url, artifact, param, report_format, output, qr):
 def convert_command(config, dry_run, clean_gist, write_manifest, clean_dist, param, verbose):
     parameter_mode = bool(param)
     redactions = [raw.partition("=")[2] for raw in param]
-    level_ctx = lambda: logger.at_level("debug") if verbose else nullcontext()
-    redact_ctx = lambda: logger.redacting(redactions) if any(redactions) else nullcontext()
+    def level_ctx():
+        return logger.at_level("debug") if verbose else nullcontext()
+
+    def redact_ctx():
+        return logger.redacting(redactions) if any(redactions) else nullcontext()
     try:
         with level_ctx(), redact_ctx():
             parameter_pairs = _parse_param_pairs(param)

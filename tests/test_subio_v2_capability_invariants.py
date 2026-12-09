@@ -5,7 +5,6 @@ from collections.abc import Callable
 
 import pytest
 
-import subio_v2.adapters.clash_family.codecs as clash_registry
 from subio_v2.adapters.catalog import get_target
 from subio_v2.adapters.links import codecs as link
 from subio_v2.adapters.target import TargetValidationService as NodeConversionService

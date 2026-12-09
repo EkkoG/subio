@@ -13,7 +13,8 @@ from subio_v2.core.nodes import Node
 
 
 def make_target(policy) -> TargetAdapter:
-    precheck = lambda node: unsupported_grpc_parameters(node, "sing-box")
+    def precheck(node: Node):
+        return unsupported_grpc_parameters(node, "sing-box")
 
     def common(node: Node):
         fields = foreign_surge_options(node)
