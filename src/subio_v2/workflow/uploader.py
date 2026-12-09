@@ -85,6 +85,14 @@ def _redact(value: str, secret: str | None) -> str:
     return value
 
 
+def resolve_uploader_token(token: str) -> tuple[str, str | None]:
+    """Resolve an uploader token, returning (resolved_value, env_var_name_or_none)."""
+    if token.startswith("ENV_"):
+        env_var = token[4:]
+        return os.getenv(env_var, ""), env_var
+    return token, None
+
+
 class GistBatchUploader:
     """Collect all files for a workflow run and upload each Gist once."""
 
@@ -93,16 +101,8 @@ class GistBatchUploader:
         self.dry_run = dry_run
         self.clean_gist = clean_gist
 
-    def begin(self) -> None:
-        """Start a run with an empty queue."""
-        self.reset()
-
     def reset(self) -> None:
         self._pending.clear()
-
-    def abort(self) -> None:
-        """Discard files queued by a failed run."""
-        self.reset()
 
     def pending_uploads(self) -> list[str]:
         return [
@@ -119,16 +119,13 @@ class GistBatchUploader:
         uploader: UploaderConfig,
         username: str | None = None,
     ) -> None:
-        token = uploader.token
-        if token.startswith("ENV_"):
-            env_var = token[4:]
-            token = os.getenv(env_var, "")
-            if not token and not self.dry_run:
+        token, env_var = resolve_uploader_token(uploader.token)
+        if not token and not self.dry_run:
+            if env_var is not None:
                 raise UploadError(
                     f"Environment variable {env_var} required by uploader "
                     f"'{uploader.name}' is not set"
                 )
-        elif not token and not self.dry_run:
             raise UploadError(
                 f"Token required by uploader '{uploader.name}' is missing"
             )

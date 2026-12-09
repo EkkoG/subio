@@ -33,15 +33,15 @@ Mihomo 依据固定 `88d5239` 快照，sing-box 依据 v1.14.3，Surge 依据已
 | `clash-meta` | 兼容别名 | 与 `mihomo` 使用同一 target codec、emitter 和规则输出，加载配置时产生替代提示 |
 | `clash` | 已废弃但仍支持 | SS、VMess、Trojan、HTTP、SOCKS5；保持原版 Clash 的独立能力边界 |
 | `stash` | 支持 | SS、SSR、VMess、VLESS、Trojan、HTTP、SOCKS5、Snell、WireGuard、Hysteria、Hysteria2、TUIC、SSH、AnyTLS、Direct、Mieru、Juicity、Tailscale、MASQUE、TrustTunnel |
-| `surge` | 支持 | SS、VMess、VLESS、Trojan、HTTP/HTTPS/H2 CONNECT、SOCKS5、Snell、TUIC、Hysteria2、SSH、AnyTLS、WireGuard、Tailscale、MASQUE、TrustTunnel、Direct、Reject、External |
+| `surge` | 支持 | SS、VMess、VLESS、Trojan、HTTP/HTTPS/H2 CONNECT、SOCKS5、Snell、TUIC、Hysteria2、SSH、AnyTLS、WireGuard、Tailscale、MASQUE、TrustTunnel、Direct、Reject |
 | `sing-box` | 支持 | JSON outbounds：AnyTLS、Block、Direct、HTTP、Hysteria、Hysteria2、Naive、SS、ShadowTLS、Snell、SOCKS、SSH、Trojan、TUIC、VLESS、VMess；endpoints：`openconnect`、`openvpn-client`、`tailscale`、`wireguard` |
 | `dae` | 支持 | SS、VMess、VLESS、Trojan、HTTP、SOCKS5、Hysteria2、TUIC、AnyTLS |
 | `v2rayn` | 支持 | SS、VMess、VLESS、Trojan、SOCKS5 |
 
 补充约束：
 
-- SubIO v2 可直接构造当前 27 种公开具体 Node IR，不调用 Mihomo parser；`source-passthrough`、
-  Surge External 和运行期来源/保真字段不属于该格式，完整契约见 `docs/subio_node_format.md`；
+- SubIO v2 可直接构造当前 27 种公开具体 Node IR，不调用 Mihomo parser；`source-passthrough`
+  和运行期来源/保真字段不属于该格式，完整契约见 `docs/subio_node_format.md`；
 - Stash target codec 当前开放 20 种协议；Stash-only 的 Juicity 不会伪装成 Mihomo 强类型协议；
 - 固定 schema 基线中的 Mihomo type 均使用强类型 IR 和结构化 codec；实际数量由 schema fixture
   与 codec registry 不变量核对，不维护独立手写计数；`dns` 只表示
@@ -53,8 +53,7 @@ Mihomo 依据固定 `88d5239` 快照，sing-box 依据 v1.14.3，Surge 依据已
   issue，不视为完整 sing-box 支持或透传能力；
 - sing-box Snell 只支持 v4/v6 的已实现字段组合；Block 只对应 `RejectMode.REJECT`。OpenConnect 只接受
   显式 `https://` URL 与有效 authority（可含数字端口），拒绝空白、userinfo、query 和 fragment；
-- Surge External 的本地 file provider 默认可 Surge -> Surge 透传；远程 URL 默认忽略，只有
-  `allow_unsafe_external = true` 才允许同平台透传；任何来源都不能输出到其他平台；
+- Surge External Proxy Program 不支持；任意本地或远程来源遇到 `external` 均产生不支持协议错误并拒绝；
 - 同方言未知安全字段可保真，跨方言未消费字段产生结构化 issue，不直接泄漏到目标。
 
 `artifact.type = "sing-box"` 必须指定 JSON Jinja `template`，可调用

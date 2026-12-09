@@ -103,7 +103,7 @@ class WorkflowEngine:
             self.config_path,
             badge="(dry run)" if self.dry_run else None,
         )
-        self.batch_uploader.begin()
+        self.batch_uploader.reset()
         try:
             preparation = self.prepare()
             artifact_result = preparation.artifact_result
@@ -136,7 +136,7 @@ class WorkflowEngine:
                 )
             self.batch_uploader.flush()
         except BaseException:
-            self.batch_uploader.abort()
+            self.batch_uploader.reset()
             raise
         elapsed = format_duration(time.monotonic() - started_at)
         summary_parts: list[tuple[str, str]] = []

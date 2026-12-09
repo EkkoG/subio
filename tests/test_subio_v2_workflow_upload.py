@@ -53,7 +53,7 @@ def test_upload_queues_to_gist_and_flush(monkeypatch):
     assert batch.pending_uploads() == []
 
 
-def test_uploader_begin_and_abort_discard_pending_files():
+def test_uploader_reset_discards_pending_files():
     batch = GistBatchUploader(dry_run=True)
     uploader = UploaderConfig(name="gist1", uploader_type="gist", id="abc123")
     batch.add(
@@ -63,16 +63,7 @@ def test_uploader_begin_and_abort_discard_pending_files():
         uploader,
     )
 
-    batch.begin()
-    assert batch.pending_uploads() == []
-
-    batch.add(
-        "new",
-        ArtifactConfig(name="new.txt", artifact_type="v2rayn"),
-        UploadConfig(target="gist1"),
-        uploader,
-    )
-    batch.abort()
+    batch.reset()
     assert batch.pending_uploads() == []
 
 

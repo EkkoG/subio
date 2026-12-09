@@ -4,7 +4,7 @@ from contextlib import closing
 
 import pytest
 
-from subio_v2.main import _atomic_write_bytes
+from subio_v2.infrastructure.files import atomic_write_bytes as _atomic_write_bytes
 from subio_v2.infrastructure.files import filename_aliases
 from subio_v2.infrastructure.remote import RunRemoteLoader
 from subio_v2.workflow.artifacts import ArtifactDraft

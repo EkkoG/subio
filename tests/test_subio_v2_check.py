@@ -33,7 +33,7 @@ def test_check_json_is_machine_readable_and_has_no_dist_side_effect(
     config = _write_config(tmp_path)
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(
-        "subio_v2.workflow.uploader.GistBatchUploader.begin",
+        "subio_v2.workflow.uploader.GistBatchUploader.reset",
         lambda _self: (_ for _ in ()).throw(AssertionError("check uploaded")),
     )
     monkeypatch.setattr(sys, "argv", ["subio", "check", str(config), "--format", "json"])

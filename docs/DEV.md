@@ -140,7 +140,7 @@ DAE 值检查、sing-box route-rule JSON 序列化均属于规则目标，不建
 - `BaseNode.source_context` 是节点及其未建模字段的唯一来源方言；
 - `BaseNode.extra` 当前用于 Clash-family codec 未建模字段的同方言往返；
 - `TransportSettings.extra` 保存 `ws-opts`、`grpc-opts` 等嵌套块中的未建模字段；
-- `SourcePassthroughNode.raw` 只保存真正未知 YAML type 或 Surge External 的完整来源记录；
+- `SourcePassthroughNode.raw` 只保存真正未知 Clash-family YAML type 的完整来源记录；
 - `BaseNode.source_extensions[<dialect>]` 保存来源方言专属字段和节点附件。
 
 Clash-family 输入先经过 `pre_descriptor_normalize()`，共享 codec 输出后再经过
@@ -204,8 +204,8 @@ required、范围和协议组合以 `validate_node()` 及 `ProtocolSpec.validate
 AmneziaWG、Shadowsocks plugin、Snell obfs 与 header mapping 的 native key/type 契约集中在
 `adapters/subio/schema.py`；codec 负责把 snake_case native key 归一化为现有 Node IR 的内部键。
 `source_context`、`source_provider`、
-`original_name`、`extra`、`source_extensions`、`transport.extra`、`SourcePassthroughNode` 和 Surge
-External 固定排除。`SSH.keystore_id`、`TLSSettings.client_cert_ref` 和 Tailscale
+`original_name`、`extra`、`source_extensions`、`transport.extra` 和 `SourcePassthroughNode`
+固定排除。`SSH.keystore_id`、`TLSSettings.client_cert_ref` 和 Tailscale
 `interactive_login` 依赖本机 Surge 资源或状态，也固定排除。不要为了原生输入再建立一套 protocol
 codec；native codec 从 `ProtocolSpec` 取得 Node class，但不能借用 Clash 字段规格。
 
@@ -339,8 +339,8 @@ Surge 代理行不能使用普通 `split(",")`。值可以包含逗号、等号�
 4. 运行 `tests/test_subio_v2_surge_codec_invariants.py`。
 
 Codec registry 是实际 parser/emitter/target 支持入口，不允许再建立平行 handler map；协议特殊资源仍由
-document adapter 按节点附件所有权处理。External 的来源授权和透传仍属于 document adapter，
-不进入 codec registry。
+document adapter 按节点附件所有权处理。Surge External Proxy Program 不再支持，任意来源遇到
+`external` 均按不支持协议拒绝且不回显命令参数。
 
 分享链接位于 `src/subio_v2/adapters/links/codecs/`。每种协议拥有独立 `LinkCodec`；支持输入的 codec 同时声明
 scheme parser、dae/v2rayN 输出能力和 target constraints，均由 codec target registration 派生。不要在 document parser、
@@ -349,7 +349,7 @@ dae emitter 或 v2rayN emitter 中新增 scheme/protocol 分支。
 ### 5.2 UDP 与跨平台协议
 
 UDP 参数必须按协议定义生成，不能仅依据 `BaseNode.udp` 统一输出。HTTP/HTTPS 不支持
-`udp-relay`；HTTP/2 CONNECT、SOCKS5、Shadowsocks 和 External 等协议按各自文档处理；
+`udp-relay`；HTTP/2 CONNECT、SOCKS5 和 Shadowsocks 等协议按各自文档处理；
 Snell 等协议的 UDP 能力可能由版本派生。
 
 Tailscale、MASQUE 和 Trust Tunnel 是跨平台协议，应使用强类型节点。相同协议名称不代表
@@ -359,9 +359,6 @@ Tailscale、MASQUE 和 Trust Tunnel 是跨平台协议，应使用强类型节�
 - MASQUE 需要区分 forward proxy、CONNECT-IP、`h3-l4proxy`、H2/H3 传输和认证模型；
 - Trust Tunnel 的公共认证/TLS 可映射，平台扩展按 target codec 诊断。
 
-External Proxy Program 的本地 `file` provider 默认允许 Surge -> Surge 同平台透传；远程 URL
-provider 默认忽略，只有显式设置 `allow_unsafe_external = true` 才允许同平台透传并记录高可见度
-安全 WARNING。该开关只对远程 Surge provider 有意义，External 跨平台始终 WARNING 后跳过。
 直接调用 Parser 时，`source_kind = "unknown"` 按不可信输入处理，只有显式 `local` 使用本地语义。
 
 catalog 将来源权限传给 Clash-family、SubIO v2、sing-box 和 Surge parser。远程或未知来源的
@@ -438,9 +435,9 @@ Source 输入使用 Go/RE2 兼容语法校验器，不调用 Go 引擎编译；�
 
 运行期责任边界如下：
 
-- `ConfigLoader` 读取 TOML/YAML/JSON/JSON5，`ConfigValidator` 在构造 runtime config 前完成语义验证；
+- `ConfigLoader` 读取 TOML/YAML/JSON/JSON5，由 `RunConfig.from_mapping()` 单遍完成语义验证与强类型构造；
 - `RunConfig` 暴露 typed `ProviderConfig`、`ArtifactConfig`、`UploaderConfig` records；
-- `ProviderLoaderService` 负责 provider IO、remote dedup、Age/UTF-8、parser 和 `workflow.transforms`；
+- `ProviderLoaderService` 负责 provider IO、remote dedup、Age/UTF-8、parser 与节点变换（`filter_nodes` / `rename_nodes` / `set_dialer_proxy`）；
 - `SelectorEngine` 是 Artifact 选择和模板节点查询的唯一选择语义权威；命名 Selector 只访问安全节点摘要，
   不执行用户代码，也不暴露凭据或原始 source extension；
 - `ArtifactGenerationService` 负责 emitter、用户覆盖、filter、Selector、issue policy、template/ruleset、Age，并只返回
