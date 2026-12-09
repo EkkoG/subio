@@ -6,6 +6,8 @@ from typing import Any
 
 from subio_v2.adapters.singbox.codecs._fields import (
     _COMMON_KEYS,
+    _ENDPOINT_COMMON_NODE_FIELDS,
+    _LIFECYCLE_FIELDS,
     _ROUTING_MARK_MAX,
     SingBoxCodecError,
     _common_kwargs,
@@ -14,49 +16,15 @@ from subio_v2.adapters.singbox.codecs._fields import (
     _optional_string,
     _parse_network,
 )
-from subio_v2.core.nodes import (
-    BaseNode,
-    Node,
-    Protocol,
-    TLSSettings,
-    TransportSettings,
-)
+from subio_v2.core.nodes import BaseNode, Node, Protocol, TLSSettings, TransportSettings
 from subio_v2.core.results import IssueDraft, IssueSeverity
 
-_LIFECYCLE_FIELDS = frozenset(
-    {
-        "original_name",
-        "extra",
-        "source_extensions",
-        "source_provider",
-        "source_context",
-    }
-)
 _ENDPOINT_KEYS = frozenset({"server", "server_port"})
-_COMMON_NODE_FIELDS = frozenset(
-    {
-        "name",
-        "type",
-        "server",
-        "port",
-        "udp",
-        "tfo",
-        "mptcp",
-        "dialer_proxy",
-        "interface_name",
-        "routing_mark",
-    }
-) | _LIFECYCLE_FIELDS
+_COMMON_NODE_FIELDS = _ENDPOINT_COMMON_NODE_FIELDS | frozenset({"server", "port"})
 _MINIMAL_NODE_FIELDS = frozenset({"name", "type"}) | _LIFECYCLE_FIELDS
 _ADVANCED_TLS_ATTRS = (
-    "client_fingerprint",
-    "reality_opts",
-    "ech_opts",
-    "certificate",
-    "private_key",
-    "verify_name",
-    "certificate_sha256",
-    "client_cert_ref",
+    "client_fingerprint", "reality_opts", "ech_opts", "certificate",
+    "private_key", "verify_name", "certificate_sha256", "client_cert_ref",
 )
 
 
@@ -68,13 +36,7 @@ class _SingBoxCodecBase:
     allowed_node_fields: frozenset[str]
     _issue_target: str = "sing-box"
 
-    @property
-    def target_constraints(self) -> dict[str, object]:
-        return {}
-
-    def _unsupported_non_default_fields(
-        self, node: BaseNode, *, normalize_tcp_method: bool = False
-    ) -> list[str]:
+    def _unsupported_non_default_fields(self, node: BaseNode, *, normalize_tcp_method: bool = False) -> list[str]:
         default = self.node_class(name="__singbox_default__")
         unsupported = []
         for item in fields(node):
@@ -100,14 +62,21 @@ class _SingBoxCodecBase:
         ):
             unsupported.append("routing_mark")
         for attr in ("dialer_proxy", "interface_name"):
-            value = getattr(node, attr)
-            if value is not None and not isinstance(value, str):
+            if (val := getattr(node, attr)) is not None and not isinstance(val, str):
                 unsupported.append(attr)
-        bool_attrs = ("udp", "tfo", "mptcp") if include_udp else ("tfo", "mptcp")
-        for attr in bool_attrs:
+        for attr in (("udp", "tfo", "mptcp") if include_udp else ("tfo", "mptcp")):
             if type(getattr(node, attr)) is not bool:
                 unsupported.append(attr)
         return unsupported
+
+    def _check_instance(self, node: Node) -> list[IssueDraft] | None:
+        if not isinstance(node, self.node_class):
+            return [IssueDraft(
+                IssueSeverity.ERROR,
+                f"Expected {self.node_class.__name__}, got {type(node).__name__}",
+                "type",
+            )]
+        return None
 
     def _build_issues(self, unsupported: list[str]) -> list[IssueDraft]:
         return [
@@ -121,8 +90,7 @@ class _SingBoxCodecBase:
         ]
 
     def _require_valid_node(self, node: Node) -> dict[str, Any]:
-        issues = self.check(node)
-        if issues:
+        if issues := self.check(node):
             issue = issues[0]
             raise SingBoxCodecError(issue.field or "node", issue.message, issue.code)
         return {"type": self.singbox_type, "tag": node.name}
@@ -161,11 +129,9 @@ class SingBoxOutboundCodec(_SingBoxCodecBase):
         self.force_tls = force_tls
         self.common_options = common_options
         base_keys = _COMMON_KEYS if common_options else frozenset({"type", "tag"})
-        self.allowed_keys = base_keys | protocol_keys
-        if endpoint:
-            self.allowed_keys |= _ENDPOINT_KEYS
-        base_node_fields = _COMMON_NODE_FIELDS if common_options else _MINIMAL_NODE_FIELDS
-        self.allowed_node_fields = base_node_fields | allowed_node_fields
+        self.allowed_keys = base_keys | protocol_keys | (_ENDPOINT_KEYS if endpoint else frozenset())
+        base_fields = _COMMON_NODE_FIELDS if common_options else _MINIMAL_NODE_FIELDS
+        self.allowed_node_fields = base_fields | allowed_node_fields
 
     def parse(self, data: dict[str, Any]) -> Node:
         udp = False if self.tcp_only else (_parse_network(data) if self.network else True)
@@ -178,21 +144,12 @@ class SingBoxOutboundCodec(_SingBoxCodecBase):
         return self.node_class(**kwargs)
 
     def check(self, node: Node) -> list[IssueDraft]:
-        if not isinstance(node, self.node_class):
-            return [
-                IssueDraft(
-                    IssueSeverity.ERROR,
-                    f"Expected {self.node_class.__name__}, got {type(node).__name__}",
-                    "type",
-                )
-            ]
+        if (err := self._check_instance(node)) is not None:
+            return err
         unsupported = self._unsupported_non_default_fields(node, normalize_tcp_method=True)
-        if self.tcp_only and node.udp:
+        if (self.tcp_only and node.udp) or (not self.tcp_only and not self.network and not node.udp):
             unsupported.append("udp")
-        if not self.tcp_only and not self.network and not node.udp:
-            unsupported.append("udp")
-        tls = getattr(node, "tls", None)
-        if isinstance(tls, TLSSettings):
+        if isinstance(tls := getattr(node, "tls", None), TLSSettings):
             unsupported.extend(f"tls.{name}" for name in _ADVANCED_TLS_ATTRS if getattr(tls, name))
             if self.force_tls and not tls.enabled:
                 unsupported.append("tls.enabled")
@@ -204,8 +161,7 @@ class SingBoxOutboundCodec(_SingBoxCodecBase):
     def encode(self, node: Node) -> dict[str, Any]:
         out = self._require_valid_node(node)
         if self.endpoint:
-            out["server"] = node.server
-            out["server_port"] = node.port
+            out["server"], out["server_port"] = node.server, node.port
         if self.common_options:
             _emit_common(out, node)
         if self.network and not node.udp:
@@ -219,14 +175,8 @@ class SingBoxEndpointCodec(_SingBoxCodecBase):
     _issue_target = "sing-box endpoint"
 
     def check(self, node: Node) -> list[IssueDraft]:
-        if not isinstance(node, self.node_class):
-            return [
-                IssueDraft(
-                    IssueSeverity.ERROR,
-                    f"Expected {self.node_class.__name__}, got {type(node).__name__}",
-                    "type",
-                )
-            ]
+        if (err := self._check_instance(node)) is not None:
+            return err
         unsupported = self._unsupported_non_default_fields(node)
         if not isinstance(node.name, str) or not node.name:
             unsupported.append("name")

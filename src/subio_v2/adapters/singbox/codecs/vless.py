@@ -3,21 +3,15 @@ from __future__ import annotations
 from typing import Any
 
 from subio_v2.adapters.checks import vless_security_requirements
-from subio_v2.adapters.singbox.codecs._base import (
-    SingBoxOutboundCodec,
-)
+from subio_v2.adapters.singbox.codecs._base import SingBoxOutboundCodec
 from subio_v2.adapters.singbox.codecs._fields import (
-    _emit_tls,
+    SingBoxCodecError,
+    _emit_optional_tls,
     _keys,
     _optional_string,
     _parse_tls,
-    SingBoxCodecError,
 )
-from subio_v2.core.nodes import (
-    Node,
-    Protocol,
-    VlessNode,
-)
+from subio_v2.core.nodes import Node, Protocol, VlessNode
 
 
 def _parse_vless(data: dict[str, Any]) -> dict[str, Any]:
@@ -38,8 +32,7 @@ def _emit_vless(out: dict[str, Any], node: Node) -> None:
         out["flow"] = node.flow
     if node.packet_encoding is not None:
         out["packet_encoding"] = node.packet_encoding
-    if node.tls.enabled or node.tls.server_name or node.tls.alpn:
-        out["tls"] = _emit_tls(node.tls)
+    _emit_optional_tls(out, node.tls)
 
 
 def _check_vless(node: Node) -> list[str]:
@@ -52,13 +45,8 @@ def _check_vless(node: Node) -> list[str]:
 
 
 CODEC = SingBoxOutboundCodec(
-    "vless",
-    Protocol.VLESS,
-    VlessNode,
+    "vless", Protocol.VLESS, VlessNode,
     _keys("uuid", "flow", "network", "tls", "packet_encoding"),
     _keys("uuid", "flow", "tls", "packet_encoding"),
-    parse_fields=_parse_vless,
-    emit_fields=_emit_vless,
-    check_fields=_check_vless,
-    network=True,
+    parse_fields=_parse_vless, emit_fields=_emit_vless, check_fields=_check_vless, network=True,
 )
