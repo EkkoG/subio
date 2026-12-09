@@ -16,7 +16,6 @@ from subio_v2.adapters.clash_family.codecs._fields import (
 from subio_v2.core.dialect import DialectContext
 from subio_v2.core.nodes import Node, Protocol, SnellNode
 from subio_v2.core.results import IssueDraft
-from subio_v2.protocols.specs import SNELL_SPEC as SPEC
 
 
 def _parse_obfs_opts(data: Mapping[str, Any]) -> dict[str, Any]:
@@ -41,7 +40,6 @@ def _emit_obfs_opts(out: MutableMapping[str, Any], node: Node) -> None:
 
 
 class SnellCodec(StructuredClashProtocolCodec):
-    spec = SPEC
     protocol = Protocol.SNELL
     clash_dialects = frozenset({"mihomo", "stash"})
     clash_type = "snell"

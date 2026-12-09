@@ -5,11 +5,9 @@ from subio_v2.adapters.clash_family.codecs._dialects import stash_fields
 from subio_v2.adapters.clash_family.codecs._fields import EmitPolicy, scalar_field
 from subio_v2.core.nodes import Node, Protocol, SSHNode
 from subio_v2.core.results import IssueDraft, IssueSeverity
-from subio_v2.protocols.ssh import SPEC
 
 
 class SSHCodec(StructuredClashProtocolCodec):
-    spec = SPEC
     stash_input_aliases = {"user": "username"}
     stash_output_aliases = {"username": "user"}
 

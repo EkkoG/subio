@@ -20,7 +20,6 @@ from subio_v2.core.nodes import (
     Protocol,
 )
 from subio_v2.core.results import IssueDraft, IssueSeverity
-from subio_v2.protocols.mieru import SPEC
 
 
 def _decode_optional_enum(enum_type: type, value: Any) -> Any:
@@ -32,7 +31,6 @@ def _encode_enum(value: Any) -> str:
 
 
 class MieruCodec(StructuredClashProtocolCodec):
-    spec = SPEC
 
     def stash_lossless_default(self, node: Node, key: str, value: object) -> bool:
         return key == "udp" and node.udp

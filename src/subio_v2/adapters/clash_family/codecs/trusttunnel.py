@@ -10,11 +10,9 @@ from subio_v2.adapters.clash_family.codecs._fields import (
 )
 from subio_v2.core.nodes import Node, Protocol
 from subio_v2.core.results import IssueDraft, IssueSeverity
-from subio_v2.protocols.trusttunnel import SPEC
 
 
 class TrustTunnelCodec(StructuredClashProtocolCodec):
-    spec = SPEC
 
     def stash_lossless_default(self, node: Node, key: str, value: object) -> bool:
         return key == "udp" and value is False

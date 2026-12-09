@@ -86,9 +86,10 @@ def register(codec: ClashProtocolCodec) -> None:
     existing_type = _clash_type_index.get(codec.clash_type)
     if existing_type is not None and existing_type is not codec:
         raise ValueError(f"Clash type already registered: {codec.clash_type}")
-    if codec.spec is None:
+    definition = get_definition(codec.protocol)
+    if definition is None:
         raise ValueError(f"Protocol has no definition: {codec.protocol!r}")
-    if get_definition(codec.protocol) is not codec.spec:
+    if codec.spec is not None and codec.spec is not definition:
         raise ValueError(f"Protocol definition does not match: {codec.protocol!r}")
     _registry[codec.protocol] = codec
     _clash_type_index[codec.clash_type] = codec

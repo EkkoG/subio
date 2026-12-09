@@ -14,7 +14,6 @@ from subio_v2.adapters.clash_family.errors import ClashParseError
 from subio_v2.core.dialect import DialectContext
 from subio_v2.core.nodes import Node, Protocol, WireguardNode, WireguardPeer
 from subio_v2.core.results import IssueDraft, IssueSeverity
-from subio_v2.protocols.wireguard import SPEC
 
 _PEER_KEYS = {
     "server",
@@ -76,7 +75,6 @@ def _encode_peers(value: list[WireguardPeer] | None) -> list[dict[str, Any]] | N
 
 
 class WireguardCodec(StructuredClashProtocolCodec):
-    spec = SPEC
     stash_input_aliases = {"keepalive": "persistent-keepalive"}
     stash_output_aliases = {"persistent-keepalive": "keepalive"}
     protocol = Protocol.WIREGUARD

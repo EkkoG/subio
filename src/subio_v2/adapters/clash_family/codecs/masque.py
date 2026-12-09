@@ -15,7 +15,6 @@ from subio_v2.adapters.clash_family.codecs._fields import (
 from subio_v2.adapters.clash_family.errors import ClashParseError
 from subio_v2.core.nodes import MasqueMode, MasqueNode, Node, Protocol
 from subio_v2.core.results import IssueDraft, IssueSeverity
-from subio_v2.protocols.masque import SPEC
 
 
 def _parse_network(data: Mapping[str, Any]) -> dict[str, Any]:
@@ -42,7 +41,6 @@ def _emit_network(out: MutableMapping[str, Any], node: Node) -> None:
 
 
 class MasqueCodec(StructuredClashProtocolCodec):
-    spec = SPEC
     stash_input_aliases = {"connect-uri": "uri"}
     stash_output_aliases = {"uri": "connect-uri"}
 

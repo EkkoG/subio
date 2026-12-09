@@ -38,7 +38,6 @@ class TemplateNodeSet:
     _rendered: str
     _summaries: tuple[TemplateNodeSummary, ...]
     _representation: FormatRepresentation
-    _fragments: EmissionFragments
     _selector_engine: SelectorEngine
 
     def render(self) -> str:
@@ -97,7 +96,7 @@ def build_template_context(
         for node in nodes
     )
     node_set = TemplateNodeSet(
-        rendered, summaries, get_representation(platform), fragments, selector_engine
+        rendered, summaries, get_representation(platform), selector_engine
     )
     context: dict[str, Any] = {
         "nodes": node_set,
@@ -210,11 +209,14 @@ class PreparedTemplates:
         explicit_roots = set(root_names.values())
         # FileSystemLoader deliberately does not traverse directory symlinks.
         discovered = {
-            _template_name(name)
+            normalized
             for name in loader.list_templates()
-            if not fallback_root
-            or _template_name(name) in explicit_roots
-            or not _is_excluded_fallback_template(_template_name(name), excluded_names)
+            if (normalized := _template_name(name))
+            and (
+                not fallback_root
+                or normalized in explicit_roots
+                or not _is_excluded_fallback_template(normalized, excluded_names)
+            )
         }
         names = sorted(discovered | explicit_roots)
         if len(names) > _MAX_CAPTURED_TEMPLATES:

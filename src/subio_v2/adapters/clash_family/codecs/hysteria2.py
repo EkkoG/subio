@@ -10,11 +10,9 @@ from subio_v2.adapters.clash_family.codecs._fields import (
 )
 from subio_v2.core.nodes import Hysteria2Node, Node, Protocol
 from subio_v2.core.results import IssueDraft, IssueSeverity
-from subio_v2.protocols.specs import HYSTERIA2_SPEC as SPEC
 
 
 class Hysteria2Codec(StructuredClashProtocolCodec):
-    spec = SPEC
     stash_input_aliases = {
         "auth": "password",
         "up-speed": "up",

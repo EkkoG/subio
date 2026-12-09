@@ -1,8 +1,18 @@
+"""Protocol specification model and shared native field classification."""
+
 from collections.abc import Callable
 from dataclasses import dataclass
 
 from subio_v2.core.nodes import BaseNode, Node, Protocol
 from subio_v2.core.validation import NodeValidationError
+
+TERMINAL_NATIVE_COMMON_FIELDS = frozenset({
+    "name", "type", "server", "port", "udp", "ip_version", "tfo", "mptcp",
+    "dialer_proxy", "users", "interface_name", "routing_mark", "surge_options", "shadow_tls",
+})
+TERMINAL_NATIVE_COMMON_EXCLUDED_FIELDS = frozenset({
+    "original_name", "extra", "source_extensions", "source_provider", "source_context",
+})
 
 
 @dataclass(frozen=True)

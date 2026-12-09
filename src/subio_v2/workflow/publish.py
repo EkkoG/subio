@@ -61,6 +61,14 @@ def _config_digest(config_path: str) -> str:
     return hasher.hexdigest()
 
 
+def _provider_summary_entry(summary: ProviderSummary) -> dict[str, Any]:
+    return {
+        "content_sha256": summary.content_sha256,
+        "parsed_nodes": summary.parsed_nodes,
+        "selected_nodes": summary.selected_nodes,
+    }
+
+
 def build_manifest(
     config_path: str,
     summaries: tuple[ArtifactSummary, ...],
@@ -71,11 +79,7 @@ def build_manifest(
         "generated_at": datetime.now(UTC).isoformat(),
         "config_sha256": _config_digest(config_path),
         "providers": {
-            name: {
-                "content_sha256": summary.content_sha256,
-                "parsed_nodes": summary.parsed_nodes,
-                "selected_nodes": summary.selected_nodes,
-            }
+            name: _provider_summary_entry(summary)
             for name, summary in (provider_summaries or {}).items()
         },
         "artifacts": {
@@ -91,11 +95,7 @@ def build_manifest(
                 **(
                     {
                         "parameterized_providers": {
-                            provider.name: {
-                                "content_sha256": provider.content_sha256,
-                                "parsed_nodes": provider.parsed_nodes,
-                                "selected_nodes": provider.selected_nodes,
-                            }
+                            provider.name: _provider_summary_entry(provider)
                             for provider in summary.parameterized_providers
                         },
                     }

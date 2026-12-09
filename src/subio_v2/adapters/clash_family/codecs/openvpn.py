@@ -10,7 +10,7 @@ from subio_v2.adapters.clash_family.codecs._fields import (
 )
 from subio_v2.core.nodes import Node, OpenVPNNode, Protocol
 from subio_v2.core.results import IssueDraft, IssueSeverity
-from subio_v2.protocols.openvpn import _CIPHERS, SPEC
+from subio_v2.protocols.validators import OPENVPN_CIPHERS as _CIPHERS
 
 
 def _optional_string(value: Any) -> str | None:
@@ -18,7 +18,6 @@ def _optional_string(value: Any) -> str | None:
 
 
 class OpenVPNCodec(StructuredClashProtocolCodec):
-    spec = SPEC
     protocol = Protocol.OPENVPN
     clash_type = "openvpn"
     target_constraints = {"mihomo": {"features": {"smux"}}}

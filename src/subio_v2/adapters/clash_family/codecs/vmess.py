@@ -29,7 +29,6 @@ from subio_v2.protocols.values import (
     TRANSPORT_WS,
     VMESS_CIPHERS,
 )
-from subio_v2.protocols.specs import VMESS_SPEC as SPEC
 
 
 def _decode_alter_id(value: object) -> int:
@@ -56,7 +55,6 @@ def _decode_global_padding(value: object) -> bool:
 
 
 class VmessCodec(StructuredClashProtocolCodec):
-    spec = SPEC
     protocol = Protocol.VMESS
     clash_dialects = frozenset({"mihomo", "clash", "stash"})
     clash_type = "vmess"

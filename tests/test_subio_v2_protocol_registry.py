@@ -8,7 +8,7 @@ import subio_v2.protocols as registry
 from subio_v2.adapters.clash_family.codecs._base import ClashProtocolCodec
 from subio_v2.core.nodes import BaseNode, Protocol, SSHNode, ShadowsocksNode
 from subio_v2.core.validation import validate_node
-from subio_v2.protocols.definitions import (
+from subio_v2.protocols.spec import (
     TERMINAL_NATIVE_COMMON_EXCLUDED_FIELDS,
     TERMINAL_NATIVE_COMMON_FIELDS,
 )

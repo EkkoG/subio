@@ -9,11 +9,9 @@ from subio_v2.adapters.clash_family.codecs._fields import (
     smux_group,
 )
 from subio_v2.core.nodes import Node, Protocol
-from subio_v2.protocols.rematch import SPEC
 
 
 class RematchCodec(StructuredClashProtocolCodec):
-    spec = SPEC
     protocol = Protocol.REMATCH
     clash_type = "rematch"
     target_constraints = {"mihomo": {"features": {"smux"}}}

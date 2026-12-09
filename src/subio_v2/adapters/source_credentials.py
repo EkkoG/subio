@@ -5,68 +5,40 @@ from collections.abc import Iterator, Mapping
 from subio_v2.core.nodes import (
     Node,
     OpenVPNNode,
-    SSHNode,
     ShadowsocksNode,
     SnellNode,
     SourcePassthroughNode,
+    SSHNode,
     TailscaleNode,
 )
 from subio_v2.core.results import ConversionIssue, IssueSeverity, ParseResult
 from subio_v2.protocols.user_overrides import clone_node_for_user
 
-
 _CERTIFICATE = ("CERTIFICATE",)
-_PRIVATE_KEY = tuple(
-    prefix + "PRIVATE KEY"
-    for prefix in ("", "RSA ", "EC ", "DSA ", "OPENSSH ", "ENCRYPTED ")
-)
+_PRIVATE_KEY = tuple(p + "PRIVATE KEY" for p in ("", "RSA ", "EC ", "DSA ", "OPENSSH ", "ENCRYPTED "))
 _OPENVPN_STATIC_KEY = ("OpenVPN Static key V1",)
-_OPENVPN_TLS_CRYPT_V2 = (
-    "OpenVPN tls-crypt-v2 client key",
-    "OpenVPN tls-crypt-v2 server key",
-)
+_OPENVPN_TLS_CRYPT_V2 = ("OpenVPN tls-crypt-v2 client key", "OpenVPN tls-crypt-v2 server key")
+
 _PEM_KEYS: dict[str, tuple[str, ...]] = {
     "certificate": _CERTIFICATE,
     "cert": _CERTIFICATE,
     "ca": _CERTIFICATE,
     "private-key": _PRIVATE_KEY,
-    "private_key": _PRIVATE_KEY,
     "client-cert": _CERTIFICATE,
-    "client_cert": _CERTIFICATE,
     "client-key": _PRIVATE_KEY,
-    "client_key": _PRIVATE_KEY,
     "tls-auth": _OPENVPN_STATIC_KEY,
-    "tls_auth": _OPENVPN_STATIC_KEY,
     "tls-crypt": _OPENVPN_STATIC_KEY,
-    "tls_crypt": _OPENVPN_STATIC_KEY,
     "tls-crypt-v2": _OPENVPN_TLS_CRYPT_V2,
-    "tls_crypt_v2": _OPENVPN_TLS_CRYPT_V2,
 }
-_LOCAL_REF_KEYS = frozenset(
-    {
-        "certificate-path",
-        "certificate_path",
-        "cert-path",
-        "cert_path",
-        "ca-path",
-        "ca_path",
-        "private-key-path",
-        "private_key_path",
-        "key-path",
-        "key_path",
-        "tls-auth-path",
-        "tls_auth_path",
-        "tls-crypt-path",
-        "tls_crypt_path",
-        "tls-crypt-v2-path",
-        "tls_crypt_v2_path",
-        "state-dir",
-        "state_dir",
-        "state-directory",
-        "state_directory",
-    }
-)
+_LOCAL_REF_KEYS = frozenset({
+    "certificate-path", "cert-path", "ca-path", "private-key-path", "key-path",
+    "tls-auth-path", "tls-crypt-path", "tls-crypt-v2-path", "state-dir", "state-directory",
+})
 _MAX_SCAN_DEPTH = 32
+
+
+def _norm_key(raw_key: str) -> str:
+    return raw_key.lower().replace("_", "-")
 
 
 def _is_inline_pem(value: object, labels: tuple[str, ...]) -> bool:
@@ -81,16 +53,14 @@ def _is_inline_pem(value: object, labels: tuple[str, ...]) -> bool:
 
 
 def _scan_mapping(
-    mapping: Mapping[object, object],
-    prefix: str,
-    depth: int = 0,
+    mapping: Mapping[object, object], prefix: str, depth: int = 0,
 ) -> Iterator[tuple[str, object, tuple[str, ...] | None]]:
     if depth >= _MAX_SCAN_DEPTH:
         return
     for raw_key, value in mapping.items():
         if not isinstance(raw_key, str):
             continue
-        key = raw_key.lower()
+        key = _norm_key(raw_key)
         field_name = f"{prefix}.{raw_key}" if prefix else raw_key
         if key in _LOCAL_REF_KEYS:
             yield field_name, value, None
@@ -106,25 +76,17 @@ def _scan_mapping(
 
 def _has_inline_surge_keystore(node: Node, key_id: str) -> bool:
     surge_ext = node.source_extensions.get("surge")
-    if not isinstance(surge_ext, Mapping):
-        return False
-    attachments = surge_ext.get("attachments")
-    keystore = getattr(attachments, "keystore", None)
-    if not isinstance(keystore, Mapping):
-        return False
-    entry = keystore.get(key_id)
-    values = getattr(entry, "values", None)
+    keystore = getattr(surge_ext.get("attachments"), "keystore", None) if isinstance(surge_ext, Mapping) else None
+    values = getattr(keystore.get(key_id), "values", None) if isinstance(keystore, Mapping) else None
     if not isinstance(values, Mapping):
         return False
     return bool(values.get("base64")) and not any(
-        isinstance(k, str) and k.lower() in _LOCAL_REF_KEYS
-        for k in values
+        isinstance(k, str) and _norm_key(k) in _LOCAL_REF_KEYS for k in values
     )
 
 
 def _credential_fields(node: Node) -> Iterator[tuple[str, object, tuple[str, ...] | None]]:
-    tls = getattr(node, "tls", None)
-    if tls is not None:
+    if (tls := getattr(node, "tls", None)) is not None:
         yield "tls.certificate", tls.certificate, _CERTIFICATE
         yield "tls.private_key", tls.private_key, _PRIVATE_KEY
         if tls.client_cert_ref and not _has_inline_surge_keystore(node, tls.client_cert_ref):
@@ -147,20 +109,13 @@ def _credential_fields(node: Node) -> Iterator[tuple[str, object, tuple[str, ...
     if isinstance(node, TailscaleNode) and node.state_dir:
         yield "state_dir", node.state_dir, None
 
-    # Known file references can also be replayed through same-dialect extras/extensions.
     raw = node.raw if isinstance(node, SourcePassthroughNode) else node.extra
     if isinstance(raw, Mapping):
         yield from _scan_mapping(raw, "")
     if isinstance(node.source_extensions, Mapping):
         for dialect, ext in node.source_extensions.items():
             if isinstance(ext, Mapping):
-                # Skip opaque Surge attachment objects here; Surge keystore refs are
-                # validated via tls.client_cert_ref / SSHNode.keystore_id above.
-                filtered = {
-                    k: v
-                    for k, v in ext.items()
-                    if not (dialect == "surge" and k == "attachments")
-                }
+                filtered = {k: v for k, v in ext.items() if not (dialect == "surge" and k == "attachments")}
                 yield from _scan_mapping(filtered, f"source_extensions.{dialect}")
 
 
@@ -170,14 +125,11 @@ def restrict_source_credentials(result: ParseResult, source_kind: str) -> ParseR
         return result
     retained = []
     for node in result.nodes:
-        blocked_fields = []
-        candidates = [("", node)]
+        blocked_fields: list[str] = []
+        candidates: list[tuple[str, Node | None]] = [("", node)]
         if node.users:
             try:
-                candidates.extend(
-                    (f"users.{username}.", clone_node_for_user(node, username))
-                    for username in node.users
-                )
+                candidates.extend((f"users.{u}.", clone_node_for_user(node, u)) for u in node.users)
             except (TypeError, ValueError):
                 blocked_fields.append("users")
         for prefix, candidate in candidates:
@@ -196,8 +148,8 @@ def restrict_source_credentials(result: ParseResult, source_kind: str) -> ParseR
             continue
         result.issues.extend(
             ConversionIssue(
-                severity=IssueSeverity.ERROR, node=node.name,
-                protocol=node.type.value, source=None, target=None, field=field,
+                severity=IssueSeverity.ERROR, node=node.name, protocol=node.type.value,
+                source=None, target=None, field=field,
                 message="This credential or local state reference requires a local source",
                 stage="parse", code="security.local-credential-blocked",
             )

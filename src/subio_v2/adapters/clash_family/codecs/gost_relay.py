@@ -8,11 +8,9 @@ from subio_v2.adapters.clash_family.codecs._fields import (
     tls_group,
 )
 from subio_v2.core.nodes import Protocol
-from subio_v2.protocols.specs import GOST_RELAY_SPEC as SPEC
 
 
 class GostRelayCodec(StructuredClashProtocolCodec):
-    spec = SPEC
     protocol = Protocol.GOST_RELAY
     clash_type = "gost-relay"
     target_constraints = {"mihomo": {"features": {"smux"}}}

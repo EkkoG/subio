@@ -9,11 +9,9 @@ from subio_v2.adapters.clash_family.codecs._fields import (
 )
 from subio_v2.core.nodes import HttpNode, HttpVariant, Node, Protocol
 from subio_v2.core.results import IssueDraft, IssueSeverity
-from subio_v2.protocols.http import SPEC
 
 
 class HttpCodec(StructuredClashProtocolCodec):
-    spec = SPEC
     protocol = Protocol.HTTP
     clash_dialects = frozenset({"mihomo", "clash", "stash"})
     clash_type = "http"

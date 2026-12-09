@@ -1,6 +1,7 @@
 """Node and name filters exposed to templates as `filter.*`."""
 
 import re
+from types import SimpleNamespace
 from typing import Any, Callable, List
 
 FilterFunc = Callable[[List[Any]], List[Any]]
@@ -15,9 +16,7 @@ def _item_key(item: Any) -> tuple[Any, ...]:
 def _get_name(item: Any) -> str:
     if isinstance(item, str):
         return item
-    if hasattr(item, "name"):
-        return item.name
-    return str(item)
+    return item.name if hasattr(item, "name") else str(item)
 
 
 def _select_preserving_order(data: List[Any], selected: set[tuple[Any, ...]]) -> List[Any]:
@@ -53,13 +52,14 @@ jp_filter = _make_region_filter(r"日本|Japan|(?<![a-zA-Z])JP(?![a-zA-Z])")
 kr_filter = _make_region_filter(r"韩国|Korea|(?<![a-zA-Z])KR(?![a-zA-Z])")
 us_filter = _make_region_filter(r"美国|United\s*States|(?<![a-zA-Z])USA?(?![a-zA-Z])")
 
-
-def keyword(kw: str) -> FilterFunc:
-    return lambda data: regex_filter(data, kw)
+keyWord_filter = regex_filter
 
 
 def regex(pattern: str) -> FilterFunc:
     return lambda data: regex_filter(data, pattern)
+
+
+keyword = regex
 
 
 def excluding(pattern: str) -> FilterFunc:
@@ -70,8 +70,7 @@ def union(*filters: FilterFunc) -> FilterFunc:
     def _filter(data: List[Any]) -> List[Any]:
         if not filters:
             return data
-        selected = {_item_key(item) for f in filters for item in f(data)}
-        return _select_preserving_order(data, selected)
+        return _select_preserving_order(data, {_item_key(i) for f in filters for i in f(data)})
 
     return _filter
 
@@ -80,9 +79,9 @@ def intersect(*filters: FilterFunc) -> FilterFunc:
     def _filter(data: List[Any]) -> List[Any]:
         if not filters:
             return data
-        selected = {_item_key(item) for item in filters[0](data)}
+        selected = {_item_key(i) for i in filters[0](data)}
         for f in filters[1:]:
-            selected.intersection_update(_item_key(item) for item in f(data))
+            selected.intersection_update(_item_key(i) for i in f(data))
         return _select_preserving_order(data, selected)
 
     return _filter
@@ -98,52 +97,22 @@ def chain(*filters: FilterFunc) -> FilterFunc:
     return _filter
 
 
-class F:
-    hk = staticmethod(hk_filter)
-    tw = staticmethod(tw_filter)
-    sg = staticmethod(sg_filter)
-    jp = staticmethod(jp_filter)
-    kr = staticmethod(kr_filter)
-    us = staticmethod(us_filter)
-
-
-def keyWord_filter(data: List[Any], keyWord: str) -> List[Any]:
-    return regex_filter(data, keyWord)
-
-
 def combine(
-    data: List[Any],
-    left_func,
-    right_func,
-    left_args=None,
-    right_args=None,
-    relation=False,
+    data: List[Any], left_func, right_func, left_args=None, right_args=None, relation=False,
 ) -> List[Any]:
     left = left_func(data, left_args) if left_args is not None else left_func(data)
     right = right_func(data, right_args) if right_args is not None else right_func(data)
-    left_keys = {_item_key(item) for item in left}
-    right_keys = {_item_key(item) for item in right}
-    selected = (left_keys & right_keys) if relation else (left_keys | right_keys)
-    return _select_preserving_order(data, selected)
+    left_keys = {_item_key(i) for i in left}
+    right_keys = {_item_key(i) for i in right}
+    return _select_preserving_order(data, (left_keys & right_keys) if relation else (left_keys | right_keys))
 
 
-class FilterCollection:
-    hk_filter = staticmethod(hk_filter)
-    tw_filter = staticmethod(tw_filter)
-    sg_filter = staticmethod(sg_filter)
-    jp_filter = staticmethod(jp_filter)
-    kr_filter = staticmethod(kr_filter)
-    us_filter = staticmethod(us_filter)
-    keyWord_filter = staticmethod(keyWord_filter)
-    regex_filter = staticmethod(regex_filter)
-    exclude = staticmethod(exclude)
-    combine = staticmethod(combine)
-    keyword = staticmethod(keyword)
-    regex = staticmethod(regex)
-    excluding = staticmethod(excluding)
-    union = staticmethod(union)
-    intersect = staticmethod(intersect)
-    chain = staticmethod(chain)
+F = SimpleNamespace(hk=hk_filter, tw=tw_filter, sg=sg_filter, jp=jp_filter, kr=kr_filter, us=us_filter)
 
-
-all_filters = FilterCollection()
+all_filters = SimpleNamespace(
+    hk_filter=hk_filter, tw_filter=tw_filter, sg_filter=sg_filter,
+    jp_filter=jp_filter, kr_filter=kr_filter, us_filter=us_filter,
+    keyWord_filter=keyWord_filter, regex_filter=regex_filter, exclude=exclude,
+    combine=combine, keyword=keyword, regex=regex, excluding=excluding,
+    union=union, intersect=intersect, chain=chain,
+)

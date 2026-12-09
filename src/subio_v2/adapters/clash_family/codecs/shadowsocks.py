@@ -13,12 +13,10 @@ from subio_v2.adapters.clash_family.codecs._fields import (
 )
 from subio_v2.core.nodes import Node, Protocol, ShadowsocksNode
 from subio_v2.core.results import IssueDraft, IssueSeverity
-from subio_v2.protocols.shadowsocks import SPEC
 from subio_v2.protocols.values import SS_CIPHERS_2022, SS_CIPHERS_EXTENDED
 
 
 class ShadowsocksCodec(StructuredClashProtocolCodec):
-    spec = SPEC
 
     def post_stash_emit(
         self, data: dict[str, object], node: Node

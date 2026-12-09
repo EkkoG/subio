@@ -20,11 +20,9 @@ from subio_v2.protocols.values import (
     TRANSPORT_WS,
     TRANSPORT_XHTTP,
 )
-from subio_v2.protocols.specs import VLESS_SPEC as SPEC
 
 
 class VlessCodec(StructuredClashProtocolCodec):
-    spec = SPEC
     protocol = Protocol.VLESS
     clash_dialects = frozenset({"mihomo", "stash"})
     clash_type = "vless"

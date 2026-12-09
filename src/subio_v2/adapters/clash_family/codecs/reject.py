@@ -6,11 +6,9 @@ from subio_v2.adapters.clash_family.codecs._base import StructuredClashProtocolC
 from subio_v2.adapters.clash_family.codecs._fields import smux_group
 from subio_v2.core.nodes import Node, Protocol, RejectNode
 from subio_v2.core.results import IssueDraft, IssueSeverity
-from subio_v2.protocols.specs import REJECT_SPEC as SPEC
 
 
 class RejectCodec(StructuredClashProtocolCodec):
-    spec = SPEC
     protocol = Protocol.REJECT
     clash_type = "reject"
     target_constraints = {

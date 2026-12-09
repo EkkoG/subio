@@ -16,6 +16,7 @@ from subio_v2.adapters.clash_family.fields import (
 from subio_v2.core.dialect import DialectContext
 from subio_v2.core.nodes import BaseNode, Node, Protocol, TLSSettings
 from subio_v2.core.results import IssueDraft, IssueSeverity
+from subio_v2.protocols import get_definition
 from subio_v2.protocols.spec import ProtocolSpec
 
 
@@ -33,9 +34,10 @@ class ClashProtocolCodec(ABC):
 
     @property
     def definition(self) -> ProtocolSpec:
-        if self.spec is None:
+        spec = self.spec if self.spec is not None else get_definition(self.protocol)
+        if spec is None:
             raise ValueError(f"Protocol has no definition: {self.protocol!r}")
-        return self.spec
+        return spec
 
     @property
     def node_class(self) -> type[BaseNode]:

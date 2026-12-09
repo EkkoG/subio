@@ -25,7 +25,7 @@ from subio_v2.core.nodes import (
     WireguardNode,
     WireguardPeer,
 )
-from subio_v2.protocols.definitions import TERMINAL_NATIVE_COMMON_FIELDS
+from subio_v2.protocols.spec import TERMINAL_NATIVE_COMMON_FIELDS
 
 all_definitions = protocol_registry.all_definitions
 get_definition = protocol_registry.get_definition

@@ -12,7 +12,6 @@ from subio_v2.adapters.clash_family.codecs._fields import (
 )
 from subio_v2.core.nodes import Node, Protocol, ShadowQUICNode, TLSSettings
 from subio_v2.core.results import IssueDraft, IssueSeverity
-from subio_v2.protocols.shadowquic import SPEC
 
 
 def _parse_tls(data: Mapping[str, object]) -> dict[str, object]:
@@ -34,7 +33,6 @@ def _emit_tls(out: MutableMapping[str, object], node: Node) -> None:
 
 
 class ShadowQUICCodec(StructuredClashProtocolCodec):
-    spec = SPEC
     protocol = Protocol.SHADOWQUIC
     clash_type = "shadowquic"
     target_constraints = {"mihomo": {"features": {"smux"}}}

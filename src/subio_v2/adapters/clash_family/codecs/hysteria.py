@@ -10,11 +10,9 @@ from subio_v2.adapters.clash_family.codecs._fields import (
 )
 from subio_v2.core.nodes import HysteriaNode, Node, Protocol
 from subio_v2.core.results import IssueDraft, IssueSeverity
-from subio_v2.protocols.specs import HYSTERIA_SPEC as SPEC
 
 
 class HysteriaCodec(StructuredClashProtocolCodec):
-    spec = SPEC
 
     def post_stash_emit(
         self, data: dict[str, object], node: Node

@@ -23,7 +23,7 @@ from subio_v2.core.nodes import (
     OpenConnectNode,
     Protocol,
 )
-from subio_v2.protocols.openconnect import is_valid_openconnect_server
+from subio_v2.protocols.validators import is_valid_openconnect_server
 
 _OPENCONNECT_KEYS = _COMMON_KEYS | frozenset(
     {"server", "flavor", "username", "password", "auth_group", "cookie", "mtu"}

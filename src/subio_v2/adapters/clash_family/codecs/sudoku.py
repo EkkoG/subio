@@ -18,7 +18,6 @@ from subio_v2.core.nodes import (
     SudokuHTTPMaskSettings,
     SudokuNode,
 )
-from subio_v2.protocols.sudoku import SPEC
 
 _HTTPMASK_KEYS = {"disable", "mode", "tls", "host", "path-root", "multiplex"}
 
@@ -65,7 +64,6 @@ def _emit_httpmask(out: MutableMapping[str, Any], node: Node) -> None:
 
 
 class SudokuCodec(StructuredClashProtocolCodec):
-    spec = SPEC
     protocol = Protocol.SUDOKU
     clash_type = "sudoku"
 

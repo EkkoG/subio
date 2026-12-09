@@ -14,11 +14,9 @@ from subio_v2.adapters.clash_family.codecs._fields import (
 from subio_v2.adapters.clash_family.errors import ClashParseError
 from subio_v2.core.nodes import Node, Protocol, TUICNode
 from subio_v2.core.results import IssueDraft, IssueSeverity
-from subio_v2.protocols.tuic import SPEC
 
 
 class TUICCodec(StructuredClashProtocolCodec):
-    spec = SPEC
 
     def normalize_stash(self, data: dict[str, object]) -> dict[str, object]:
         if "version" not in data:

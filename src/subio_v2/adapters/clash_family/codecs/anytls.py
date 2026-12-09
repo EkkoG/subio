@@ -14,7 +14,6 @@ from subio_v2.adapters.clash_family.codecs._fields import (
 from subio_v2.adapters.clash_family.fields import parse_strict_bool
 from subio_v2.core.nodes import AnyTLSNode, Node, Protocol
 from subio_v2.core.results import IssueDraft, IssueSeverity
-from subio_v2.protocols.specs import ANYTLS_SPEC as SPEC
 
 
 def _parse_reuse(data: Mapping[str, Any]) -> dict[str, Any]:
@@ -28,7 +27,6 @@ def _emit_reuse(out: MutableMapping[str, Any], node: Node) -> None:
 
 
 class AnyTLSCodec(StructuredClashProtocolCodec):
-    spec = SPEC
     protocol = Protocol.ANYTLS
     clash_dialects = frozenset({"mihomo", "stash"})
     clash_type = "anytls"

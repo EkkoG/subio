@@ -12,7 +12,6 @@ from subio_v2.adapters.clash_family.codecs._fields import (
 )
 from subio_v2.core.nodes import Node, Protocol, TrojanNode
 from subio_v2.core.results import IssueDraft, IssueSeverity
-from subio_v2.protocols.specs import TROJAN_SPEC as SPEC
 from subio_v2.protocols.values import (
     TRANSPORT_GRPC,
     TRANSPORT_H2,
@@ -22,7 +21,6 @@ from subio_v2.protocols.values import (
 
 
 class TrojanCodec(StructuredClashProtocolCodec):
-    spec = SPEC
 
     def normalize_stash(self, data: dict[str, object]) -> dict[str, object]:
         data.setdefault("tls", True)

@@ -11,11 +11,9 @@ from subio_v2.adapters.clash_family.codecs._fields import (
 )
 from subio_v2.core.nodes import Node, Protocol, ShadowsocksRNode
 from subio_v2.core.results import IssueDraft, IssueSeverity
-from subio_v2.protocols.specs import SHADOWSOCKSR_SPEC as SPEC
 
 
 class ShadowsocksRCodec(StructuredClashProtocolCodec):
-    spec = SPEC
     protocol = Protocol.SHADOWSOCKSR
     clash_dialects = frozenset({"mihomo", "stash"})
     clash_type = "ssr"

@@ -9,7 +9,7 @@ from subio_v2.adapters.singbox.parser import SingBoxParser
 from subio_v2.adapters.target import TargetValidationService
 from subio_v2.core.nodes import OpenConnectNode, OpenVPNNode, Protocol
 from subio_v2.core.results import IssueSeverity
-from subio_v2.protocols.openvpn import SPEC as OPENVPN_SPEC
+from subio_v2.protocols.specs import OPENVPN_SPEC
 
 
 def _openconnect() -> dict:
