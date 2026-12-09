@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import ipaddress
 import re
-import yaml
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import TypeAlias
+
+import yaml
 
 from subio_v2.adapters.catalog import normalize_format
 from subio_v2.core.dialect import DialectContext
@@ -21,22 +22,35 @@ from subio_v2.rules._lowering import (
     canonical_source_form as _canonical_source_form,
     lower_src_ip_option as _lower_src_ip_option,
 )
-from subio_v2.rules.singbox import SINGBOX_ROUTE_RULE_SERIALIZER
 from subio_v2.rules.parser import (
+    MAX_LOGIC_DEPTH,
     MIHOMO_PREDICATES,
     STASH_PREDICATES,
     SURGE_PREDICATES,
-    MAX_LOGIC_DEPTH,
 )
+from subio_v2.rules.singbox import render_singbox_ruleset
 
 _LINE_SEPARATORS = frozenset("\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029")
+_PORT_RULE_TYPES = frozenset({"DST-PORT", "SRC-PORT", "DEST-PORT", "IN-PORT"})
 
-LowerExpression: TypeAlias = Callable[
-    [RuleExpression, DialectContext], tuple[str, str, tuple[str, ...]]
-]
-SerializeExpression: TypeAlias = Callable[
-    [RuleExpression, str, str, tuple[str, ...], str | None, tuple[str, ...]], str
-]
+LowerExpression: TypeAlias = Callable[[RuleExpression, DialectContext], tuple[str, str, tuple[str, ...]]]
+SerializeExpression: TypeAlias = Callable[[RuleExpression, str, str, tuple[str, ...], str | None, tuple[str, ...]], str]
+
+_STASH_RENAMES = {
+    "SRC-IP-CIDR": "SRC-IP",
+    "PROCESS-NAME-WILDCARD": "PROCESS-NAME",
+    "PROCESS-PATH-WILDCARD": "PROCESS-NAME",
+}
+_SURGE_RENAMES = {
+    "MATCH": "FINAL",
+    "DST-PORT": "DEST-PORT",
+    "NETWORK": "PROTOCOL",
+    "SRC-IP-CIDR": "SRC-IP",
+    "PROCESS-NAME-WILDCARD": "PROCESS-NAME",
+    "PROCESS-PATH": "PROCESS-NAME",
+    "PROCESS-PATH-WILDCARD": "PROCESS-NAME",
+}
+_DAE_DOMAIN_MODES = {"DOMAIN": "full", "DOMAIN-SUFFIX": "suffix", "DOMAIN-KEYWORD": "keyword"}
 
 
 @dataclass(frozen=True)
@@ -53,18 +67,13 @@ class RuleOutputDialect:
     validate_values: Callable[[str, str, str | None], str | None] | None = None
 
     def render_ruleset(
-        self,
-        ruleset: ParameterizedRuleSet,
-        resolve_policy: Callable[[BoundRule], str],
+        self, ruleset: ParameterizedRuleSet, resolve_policy: Callable[[BoundRule], str],
     ) -> RuleRenderResult:
         issues = [replace(issue, target=self.name) for issue in ruleset.issues]
         lines: list[str] = []
         for entry in ruleset.entries:
             if isinstance(entry, RuleComment):
-                if any(
-                    char in _LINE_SEPARATORS or (not char.isprintable() and char != "\t")
-                    for char in entry.content
-                ):
+                if any(c in _LINE_SEPARATORS or (not c.isprintable() and c != "\t") for c in entry.content):
                     issues.append(_issue(
                         ruleset.name, entry, self.name, "ruleset.invalid-target-value",
                         "Rule comments must contain a single printable line",
@@ -72,13 +81,11 @@ class RuleOutputDialect:
                     continue
                 lines.append(entry.content)
                 continue
-            rendered, expression_issues = self.render(
-                source=ruleset.name,
-                expression=entry.expression,
-                source_context=ruleset.source_context,
-                policy=resolve_policy(entry),
+            rendered, expr_issues = self.render(
+                source=ruleset.name, expression=entry.expression,
+                source_context=ruleset.source_context, policy=resolve_policy(entry),
             )
-            issues.extend(expression_issues)
+            issues.extend(expr_issues)
             if rendered is not None:
                 lines.append(rendered)
         return RuleRenderResult(content="\n".join(lines), issues=tuple(issues))
@@ -107,221 +114,114 @@ class RuleOutputDialect:
                     source, expression, self.name, "ruleset.unsupported-target-rule",
                     f"Logical rule exceeds {self.name}'s max nesting depth ({limit})",
                 ),)
-        rule_type, matcher, options = self.lower_expression(
-            expression, source_context
-        )
-        if any(
-            char in _LINE_SEPARATORS
-            for value in (matcher, policy or "", *options)
-            for char in value
-        ):
-            return None, (_issue(
-                source, expression, self.name, "ruleset.invalid-target-value",
-                "Rule values cannot contain line breaks",
-            ),)
+        rule_type, matcher, options = self.lower_expression(expression, source_context)
+        if any(c in _LINE_SEPARATORS for value in (matcher, policy or "", *options) for c in value):
+            return None, (_issue(source, expression, self.name, "ruleset.invalid-target-value", "Rule values cannot contain line breaks"),)
         if not self.supports_rule(rule_type):
-            return None, (
-                _issue(
-                    source,
-                    expression,
-                    self.name,
-                    "ruleset.unsupported-target-rule",
-                    f"Unsupported rule {rule_type} for {self.name}",
-                ),
-            )
-
+            return None, (_issue(source, expression, self.name, "ruleset.unsupported-target-rule", f"Unsupported rule {rule_type} for {self.name}"),)
         for option in options:
             if not self.supports_option(option):
-                return None, (
-                    _issue(
-                        source,
-                        expression,
-                        self.name,
-                        "ruleset.unsupported-target-option",
-                        f"Unsupported rule option {option!r} for {self.name}",
-                    ),
-                )
+                return None, (_issue(source, expression, self.name, "ruleset.unsupported-target-option", f"Unsupported rule option {option!r} for {self.name}"),)
+        if self.validate_values is not None and (error := self.validate_values(rule_type, matcher, policy)) is not None:
+            return None, (_issue(source, expression, self.name, "ruleset.invalid-target-value", error),)
 
-        if self.validate_values is not None:
-            error = self.validate_values(rule_type, matcher, policy)
-            if error is not None:
-                return None, (_issue(
-                    source, expression, self.name, "ruleset.invalid-target-value",
-                    error,
-                ),)
-
+        operands: list[str] = []
+        issues: list[ConversionIssue] = []
         if isinstance(expression, LogicalExpression):
-            operands: list[str] = []
-            issues: list[ConversionIssue] = []
             for operand in expression.operands:
-                rendered, operand_issues = self.render(
-                    source=source,
-                    expression=operand,
-                    source_context=source_context,
-                    policy=None,
-                    nested=True,
-                    logic_depth=logic_depth,
+                rendered, op_issues = self.render(
+                    source=source, expression=operand, source_context=source_context,
+                    policy=None, nested=True, logic_depth=logic_depth,
                 )
-                issues.extend(operand_issues)
+                issues.extend(op_issues)
                 if rendered is None:
                     return None, tuple(issues)
                 operands.append(f"({rendered})")
-        else:
-            operands = []
 
-        content = self.serialize_expression(
-            expression,
-            rule_type,
-            matcher,
-            options,
-            policy,
-            tuple(operands),
-        )
+        content = self.serialize_expression(expression, rule_type, matcher, options, policy, tuple(operands))
         if not nested:
             if self.line_prefix == "- " and (
                 re.search(r":(?:\s|$)|\s#", content)
-                or any(not char.isprintable() for char in content)
+                or any(not c.isprintable() for c in content)
                 or content != content.rstrip()
             ):
-                content = yaml.safe_dump(
-                    content, default_style='"', allow_unicode=True, width=2**31 - 1,
-                ).rstrip("\n")
+                content = yaml.safe_dump(content, default_style='"', allow_unicode=True, width=2**31 - 1).rstrip("\n")
             content = f"{self.line_prefix}{content}"
-        return content, tuple(issues) if isinstance(expression, LogicalExpression) else ()
+        return content, tuple(issues)
 
 
-def _lower_mihomo(
-    expression: RuleExpression,
-    source_context: DialectContext,
-) -> tuple[str, str, tuple[str, ...]]:
-    rule_type, matcher = _canonical_source_form(
-        expression, source_context, allow_cross_dialect_aliases=True
-    )
+def _lower_mihomo(expression: RuleExpression, source_context: DialectContext) -> tuple[str, str, tuple[str, ...]]:
+    rule_type, matcher = _canonical_source_form(expression, source_context, allow_cross_dialect_aliases=True)
     return rule_type, matcher, expression.options
 
 
-def _lower_stash(
-    expression: RuleExpression,
-    source_context: DialectContext,
-) -> tuple[str, str, tuple[str, ...]]:
-    rule_type, matcher = _canonical_source_form(expression, source_context)
-    rule_type, options = _lower_src_ip_option(expression, rule_type, expression.options)
-    if rule_type == "SRC-IP-CIDR":
-        rule_type = "SRC-IP"
-    elif rule_type in {"PROCESS-NAME-WILDCARD", "PROCESS-PATH-WILDCARD"}:
-        rule_type = "PROCESS-NAME"
-    return rule_type, matcher, options
+def _lower_with_renames(renames: dict[str, str]) -> LowerExpression:
+    def _lower(expression: RuleExpression, source_context: DialectContext) -> tuple[str, str, tuple[str, ...]]:
+        rule_type, matcher = _canonical_source_form(expression, source_context)
+        rule_type, options = _lower_src_ip_option(expression, rule_type, expression.options)
+        return renames.get(rule_type, rule_type), matcher, options
 
-
-def _lower_surge(
-    expression: RuleExpression,
-    source_context: DialectContext,
-) -> tuple[str, str, tuple[str, ...]]:
-    rule_type, matcher = _canonical_source_form(expression, source_context)
-    rule_type, options = _lower_src_ip_option(expression, rule_type, expression.options)
-    if rule_type == "MATCH":
-        rule_type = "FINAL"
-    elif rule_type == "DST-PORT":
-        rule_type = "DEST-PORT"
-    elif rule_type == "NETWORK":
-        rule_type = "PROTOCOL"
-    elif rule_type == "SRC-IP-CIDR":
-        rule_type = "SRC-IP"
-    elif rule_type in {
-        "PROCESS-NAME-WILDCARD",
-        "PROCESS-PATH",
-        "PROCESS-PATH-WILDCARD",
-    }:
-        rule_type = "PROCESS-NAME"
-    return rule_type, matcher, options
+    return _lower
 
 
 def _validate_dae_values(rule_type: str, matcher: str, policy: str | None) -> str | None:
-    safe_policy = policy is not None and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]*", policy)
-    safe_matcher = re.fullmatch(r"[A-Za-z0-9_.-]+", matcher)
+    safe_policy = policy is not None and bool(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]*", policy))
     if rule_type in {"IP-CIDR", "IP-CIDR6"}:
-        if "/" not in matcher:
-            safe_matcher = False
-        else:
-            _, prefix = matcher.rsplit("/", 1)
-            if not prefix.isascii() or not prefix.isdigit():
+        _, sep, prefix = matcher.rpartition("/")
+        safe_matcher = bool(sep and prefix.isascii() and prefix.isdigit() and re.fullmatch(r"[0-9A-Fa-f:./]+", matcher))
+        if safe_matcher:
+            try:
+                ipaddress.ip_network(matcher, strict=False)
+            except ValueError:
                 safe_matcher = False
-            else:
-                try:
-                    ipaddress.ip_network(matcher, strict=False)
-                    safe_matcher = re.fullmatch(r"[0-9A-Fa-f:./]+", matcher)
-                except ValueError:
-                    safe_matcher = False
+    else:
+        safe_matcher = bool(re.fullmatch(r"[A-Za-z0-9_.-]+", matcher))
     if not safe_policy or (rule_type != "MATCH" and not safe_matcher):
         return "Rule matcher or policy cannot be represented safely in dae"
     return None
 
 
 def _serialize_expression(
-    expression: RuleExpression,
-    rule_type: str,
-    matcher: str,
-    options: tuple[str, ...],
-    policy: str | None,
-    operands: tuple[str, ...],
+    expression: RuleExpression, rule_type: str, matcher: str, options: tuple[str, ...],
+    policy: str | None, operands: tuple[str, ...],
 ) -> str:
     if isinstance(expression, LogicalExpression):
         fields = [rule_type, f"({','.join(operands)})"]
     else:
-        fields = [rule_type]
-        if matcher:
-            fields.append(_serialize_matcher(rule_type, matcher))
+        fields = [rule_type, *([_serialize_matcher(rule_type, matcher)] if matcher else [])]
     if policy is not None:
-        fields.append(_serialize_token(
-            policy, force_quote=bool(re.fullmatch(r"\d+(?:-\d+)?", policy)),
-        ))
-    fields.extend(_serialize_option(option) for option in options)
+        fields.append(_serialize_token(policy, force_quote=bool(re.fullmatch(r"\d+(?:-\d+)?", policy))))
+    fields.extend(_serialize_option(opt) for opt in options)
     return ",".join(fields)
 
 
 def _serialize_dae(
-    expression: RuleExpression,
-    _rule_type: str,
-    _matcher: str,
-    _options: tuple[str, ...],
-    policy: str | None,
-    _operands: tuple[str, ...],
+    expression: RuleExpression, _rt: str, _m: str, _opts: tuple[str, ...], policy: str | None, _ops: tuple[str, ...],
 ) -> str:
-    assert isinstance(expression, Predicate)
-    assert policy is not None
+    assert isinstance(expression, Predicate) and policy is not None
     if expression.rule_type in {"MATCH", "FINAL"}:
         return f"fallback: {policy}"
-    if expression.rule_type == "DOMAIN":
-        return f"domain(full: {expression.matcher}) -> {policy}"
-    if expression.rule_type == "DOMAIN-SUFFIX":
-        return f"domain(suffix: {expression.matcher}) -> {policy}"
-    if expression.rule_type == "DOMAIN-KEYWORD":
-        return f"domain(keyword: {expression.matcher}) -> {policy}"
+    if (mode := _DAE_DOMAIN_MODES.get(expression.rule_type)) is not None:
+        return f"domain({mode}: {expression.matcher}) -> {policy}"
     return f"dip({expression.matcher}) -> {policy}"
 
 
 def _serialize_token(value: str, *, force_quote: bool = False) -> str:
     if not force_quote and not (
-        any(char in value for char in (",", '"', "'", "(", ")"))
+        any(c in value for c in (",", '"', "'", "(", ")"))
         or value.endswith("\\")
         or re.search(r"(?:^|\s)(?:#|;|//)", value)
         or value != value.strip()
     ):
         return value
-    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
-    return f'"{escaped}"'
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
 def _serialize_matcher(rule_type: str, matcher: str) -> str:
-    if rule_type in {"DST-PORT", "SRC-PORT", "DEST-PORT", "IN-PORT"}:
+    if rule_type in _PORT_RULE_TYPES:
         fragments = matcher.split(",")
         if fragments and all(
-            fragment.isdigit()
-            or (
-                "-" in fragment
-                and all(part.isdigit() for part in fragment.split("-", 1))
-            )
-            for fragment in fragments
+            f.isdigit() or ("-" in f and all(p.isdigit() for p in f.split("-", 1))) for f in fragments
         ):
             return matcher
     return _serialize_token(matcher)
@@ -334,104 +234,58 @@ def _serialize_option(option: str) -> str:
     return f"{name}={_serialize_token(value)}"
 
 
-def _issue(
-    source: str,
-    expression: RuleExpression | RuleComment,
-    target: str,
-    code: str,
-    message: str,
-) -> ConversionIssue:
+def _issue(source: str, expression: RuleExpression | RuleComment, target: str, code: str, message: str) -> ConversionIssue:
     return ConversionIssue(
-        severity=IssueSeverity.ERROR,
-        node=None,
-        protocol=None,
-        source=source,
-        target=target,
-        field=(
-            f"line {expression.source_line}"
-            if expression.source_line is not None
-            else None
-        ),
-        message=message,
-        stage="render",
-        code=code,
+        severity=IssueSeverity.ERROR, node=None, protocol=None, source=source, target=target,
+        field=f"line {expression.source_line}" if expression.source_line is not None else None,
+        message=message, stage="render", code=code,
     )
 
 
-_CLASH_RULE_TYPES = frozenset(
-    {
-        "DOMAIN",
-        "DOMAIN-SUFFIX",
-        "DOMAIN-KEYWORD",
-        "IP-CIDR",
-        "IP-CIDR6",
-        "GEOIP",
-        "DST-PORT",
-        "SRC-PORT",
-        "PROCESS-NAME",
-        "MATCH",
-    }
-)
-_DAE_RULE_TYPES = frozenset(
-    {"DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD", "IP-CIDR", "IP-CIDR6", "MATCH"}
-)
+_CLASH_RULE_TYPES = frozenset({
+    "DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD", "IP-CIDR", "IP-CIDR6",
+    "GEOIP", "DST-PORT", "SRC-PORT", "PROCESS-NAME", "MATCH",
+})
+_DAE_RULE_TYPES = frozenset({"DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD", "IP-CIDR", "IP-CIDR6", "MATCH"})
 
-
-RULE_OUTPUT_DIALECTS: Mapping[str, RuleOutputDialect] = MappingProxyType(
-    {
-        "mihomo": RuleOutputDialect(
-            name="mihomo",
-            rule_types=MIHOMO_PREDICATES | {"MATCH", "AND", "OR", "NOT"},
-            option_names=frozenset({"src", "no-resolve"}),
-            line_prefix="- ",
-            lower_expression=_lower_mihomo,
-            serialize_expression=_serialize_expression,
-        ),
-        "clash": RuleOutputDialect(
-            name="clash",
-            rule_types=_CLASH_RULE_TYPES,
-            option_names=frozenset({"no-resolve"}),
-            line_prefix="- ",
-            lower_expression=_lower_mihomo,
-            serialize_expression=_serialize_expression,
-        ),
-        "stash": RuleOutputDialect(
-            name="stash",
-            rule_types=(STASH_PREDICATES - {"SCRIPT"}) | {"MATCH", "AND", "OR", "NOT"},
-            option_names=frozenset({"no-resolve", "no-track"}),
-            line_prefix="- ",
-            lower_expression=_lower_stash,
-            serialize_expression=_serialize_expression,
-        ),
-        "surge": RuleOutputDialect(
-            name="surge",
-            rule_types=(SURGE_PREDICATES - {"SCRIPT"}) | {"FINAL", "AND", "OR", "NOT"},
-            option_names=frozenset({"no-resolve", "extended-matching", "requires-resolve"}),
-            option_prefixes=(
-                "notification-text=",
-                "notification-interval=",
-                "always-capture=",
-            ),
-            lower_expression=_lower_surge,
-            serialize_expression=_serialize_expression,
-        ),
-        "dae": RuleOutputDialect(
-            name="dae",
-            rule_types=_DAE_RULE_TYPES,
-            option_names=frozenset({"no-resolve"}),
-            lower_expression=_lower_mihomo,
-            serialize_expression=_serialize_dae,
-            validate_values=_validate_dae_values,
-        ),
-    }
-)
-
-
-RULE_OUTPUT_TARGETS = MappingProxyType({
-    **RULE_OUTPUT_DIALECTS,
-    "sing-box": SINGBOX_ROUTE_RULE_SERIALIZER,
+RULE_OUTPUT_DIALECTS: Mapping[str, RuleOutputDialect] = MappingProxyType({
+    "mihomo": RuleOutputDialect(
+        name="mihomo", rule_types=MIHOMO_PREDICATES | {"MATCH", "AND", "OR", "NOT"},
+        option_names=frozenset({"src", "no-resolve"}), line_prefix="- ",
+        lower_expression=_lower_mihomo, serialize_expression=_serialize_expression,
+    ),
+    "clash": RuleOutputDialect(
+        name="clash", rule_types=_CLASH_RULE_TYPES,
+        option_names=frozenset({"no-resolve"}), line_prefix="- ",
+        lower_expression=_lower_mihomo, serialize_expression=_serialize_expression,
+    ),
+    "stash": RuleOutputDialect(
+        name="stash", rule_types=(STASH_PREDICATES - {"SCRIPT"}) | {"MATCH", "AND", "OR", "NOT"},
+        option_names=frozenset({"no-resolve", "no-track"}), line_prefix="- ",
+        lower_expression=_lower_with_renames(_STASH_RENAMES), serialize_expression=_serialize_expression,
+    ),
+    "surge": RuleOutputDialect(
+        name="surge", rule_types=(SURGE_PREDICATES - {"SCRIPT"}) | {"FINAL", "AND", "OR", "NOT"},
+        option_names=frozenset({"no-resolve", "extended-matching", "requires-resolve"}),
+        option_prefixes=("notification-text=", "notification-interval=", "always-capture="),
+        lower_expression=_lower_with_renames(_SURGE_RENAMES), serialize_expression=_serialize_expression,
+    ),
+    "dae": RuleOutputDialect(
+        name="dae", rule_types=_DAE_RULE_TYPES,
+        option_names=frozenset({"no-resolve"}),
+        lower_expression=_lower_mihomo, serialize_expression=_serialize_dae,
+        validate_values=_validate_dae_values,
+    ),
 })
 
 
-def get_rule_output_target(platform: str):
-    return RULE_OUTPUT_TARGETS.get(normalize_format(platform))
+def render_ruleset_for_target(
+    platform: str, ruleset: ParameterizedRuleSet, resolve_policy: Callable[[BoundRule], str],
+) -> RuleRenderResult:
+    normalized = normalize_format(platform)
+    if normalized == "sing-box":
+        return render_singbox_ruleset(ruleset, resolve_policy)
+    dialect = RULE_OUTPUT_DIALECTS.get(normalized)
+    if dialect is None:
+        raise ValueError(f"Unknown ruleset target platform: {normalized}")
+    return dialect.render_ruleset(ruleset, resolve_policy)

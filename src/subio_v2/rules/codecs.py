@@ -27,9 +27,10 @@ from subio_v2.rules.parser import (
     SURGE_CLASSICAL_PARSER,
     ClassicalRuleParser,
 )
-from subio_v2.rules.singbox import SingBoxSourceCodec
+from subio_v2.rules.singbox import parse_singbox_source
 
 SUPPORTED_RULESET_DIALECTS = frozenset({"mihomo", "sing-box", "stash", "surge"})
+_LINE_BREAKS = frozenset("\r\n\v\f\x1c\x1d\x1e\x85\u2028\u2029")
 
 
 class _UniqueKeySafeLoader(yaml.SafeLoader):
@@ -37,10 +38,7 @@ class _UniqueKeySafeLoader(yaml.SafeLoader):
         if self.check_event(yaml.AliasEvent):
             event = self.get_event()
             raise yaml.composer.ComposerError(
-                None,
-                None,
-                "YAML aliases are not allowed in ruleset payloads",
-                event.start_mark,
+                None, None, "YAML aliases are not allowed in ruleset payloads", event.start_mark,
             )
         return super().compose_node(parent, index)
 
@@ -53,24 +51,17 @@ def _construct_unique_mapping(loader, node, deep=False):
             hash(key)
         except TypeError as exc:
             raise yaml.constructor.ConstructorError(
-                "while constructing a mapping", node.start_mark,
-                "found unhashable key", key_node.start_mark,
+                "while constructing a mapping", node.start_mark, "found unhashable key", key_node.start_mark,
             ) from exc
         if key in mapping:
             raise yaml.constructor.ConstructorError(
-                "while constructing a mapping",
-                node.start_mark,
-                f"found duplicate key {key!r}",
-                key_node.start_mark,
+                "while constructing a mapping", node.start_mark, f"found duplicate key {key!r}", key_node.start_mark,
             )
         mapping[key] = loader.construct_object(value_node, deep=deep)
     return mapping
 
 
-_UniqueKeySafeLoader.add_constructor(
-    yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG,
-    _construct_unique_mapping,
-)
+_UniqueKeySafeLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _construct_unique_mapping)
 
 
 @dataclass(frozen=True)
@@ -84,28 +75,16 @@ class RuleSetInputSelection:
         dialect = config.get("type", "mihomo")
         behavior = config.get("behavior", "classical")
         format_name = config.get("format", "text")
-
-        for field_name, value in (
-            ("type", dialect),
-            ("behavior", behavior),
-            ("format", format_name),
-        ):
+        for field_name, value in (("type", dialect), ("behavior", behavior), ("format", format_name)):
             if not isinstance(value, str) or not value:
                 raise ConfigError(f"Ruleset {field_name!r} must be a non-empty string")
-
         if dialect not in SUPPORTED_RULESET_DIALECTS:
             raise ConfigError(f"Unsupported ruleset input type: {dialect!r}")
         return cls(dialect=dialect, behavior=behavior, format=format_name)
 
 
 class RuleSetInputCodec(Protocol):
-    def parse(
-        self,
-        *,
-        name: str,
-        content: bytes,
-        context: DialectContext,
-    ) -> RuleSetParseResult: ...
+    def parse(self, *, name: str, content: bytes, context: DialectContext) -> RuleSetParseResult: ...
 
 
 @dataclass(frozen=True)
@@ -113,13 +92,11 @@ class RuleSetInputCodecCatalog:
     codecs: MappingProxyType
 
     def get(self, selection: RuleSetInputSelection) -> RuleSetInputCodec:
-        key = (selection.dialect, selection.behavior, selection.format)
-        codec = self.codecs.get(key)
+        codec = self.codecs.get((selection.dialect, selection.behavior, selection.format))
         if codec is None:
             raise ConfigError(
-                "Unsupported ruleset input combination: "
-                f"type={selection.dialect!r}, behavior={selection.behavior!r}, "
-                f"format={selection.format!r}"
+                f"Unsupported ruleset input combination: type={selection.dialect!r}, "
+                f"behavior={selection.behavior!r}, format={selection.format!r}"
             )
         return codec
 
@@ -128,28 +105,14 @@ class RuleSetInputCodecCatalog:
 class _FunctionCodec:
     _parse: Callable[[str, bytes, DialectContext], RuleSetParseResult]
 
-    def parse(
-        self,
-        *,
-        name: str,
-        content: bytes,
-        context: DialectContext,
-    ) -> RuleSetParseResult:
+    def parse(self, *, name: str, content: bytes, context: DialectContext) -> RuleSetParseResult:
         return self._parse(name, content, context)
 
 
 def _classical_codec(parser: ClassicalRuleParser, format_name: str) -> RuleSetInputCodec:
     def parse(name: str, content: bytes, context: DialectContext) -> RuleSetParseResult:
-        raw_lines = (
-            _load_yaml_payload(content, name)
-            if format_name == "yaml"
-            else _decode_utf8(content, name).splitlines()
-        )
-        return parser.parse_headless(
-            name=name,
-            lines=list(enumerate(raw_lines, start=1)),
-            source_context=context,
-        )
+        lines = _load_yaml_payload(content, name) if format_name == "yaml" else _decode_utf8(content, name).splitlines()
+        return parser.parse_headless(name=name, lines=list(enumerate(lines, start=1)), source_context=context)
 
     return _FunctionCodec(parse)
 
@@ -157,63 +120,44 @@ def _classical_codec(parser: ClassicalRuleParser, format_name: str) -> RuleSetIn
 def _scalar_codec(behavior: str, format_name: str) -> RuleSetInputCodec:
     def parse(name: str, content: bytes, context: DialectContext) -> RuleSetParseResult:
         if format_name == "mrs":
-            raw_values = decode_mrs(content, behavior)
+            values = decode_mrs(content, behavior)
         elif format_name == "yaml":
-            raw_values = _load_yaml_payload(content, name)
+            values = _load_yaml_payload(content, name)
         else:
-            raw_values = _decode_utf8(content, name).splitlines()
+            values = _decode_utf8(content, name).splitlines()
         return _parse_scalar_values(
-            name=name,
-            values=list(enumerate(raw_values, start=1)),
-            context=context,
-            behavior=behavior,
-            allow_comments=format_name == "text",
+            name=name, values=list(enumerate(values, start=1)),
+            context=context, behavior=behavior, allow_comments=format_name == "text",
         )
 
     return _FunctionCodec(parse)
 
 
 def _parse_scalar_values(
-    *,
-    name: str,
-    values: list[tuple[int, str]],
-    context: DialectContext,
-    behavior: str,
-    allow_comments: bool = True,
+    *, name: str, values: list[tuple[int, str]], context: DialectContext, behavior: str, allow_comments: bool = True,
 ) -> RuleSetParseResult:
     entries: list[RuleSetEntry] = []
-    for line_number, raw_value in values:
+    for line_no, raw_value in values:
         value = raw_value.strip()
         if not value:
             if not allow_comments:
-                raise ConfigError(
-                    f"Invalid ruleset {name!r} at line {line_number}: empty rule entry"
-                )
+                raise ConfigError(f"Invalid ruleset {name!r} at line {line_no}: empty rule entry")
             continue
-        if value.startswith("#") or value.startswith("//"):
+        if value.startswith(("#", "//")):
             if not allow_comments:
-                raise ConfigError(
-                    f"Invalid ruleset {name!r} at line {line_number}: "
-                    "comments are not allowed in structured ruleset entries"
-                )
-            prefix_length = 2 if value.startswith("//") else 1
-            comment = f"# {value[prefix_length:].strip()}".rstrip()
-            entries.append(RuleComment(comment, line_number))
+                raise ConfigError(f"Invalid ruleset {name!r} at line {line_no}: comments are not allowed in structured ruleset entries")
+            prefix_len = 2 if value.startswith("//") else 1
+            entries.append(RuleComment(f"# {value[prefix_len:].strip()}".rstrip(), line_no))
             continue
-        if behavior == "domain":
-            entries.append(_parse_domain(value, context.dialect, name, line_number))
-        else:
-            entries.append(_parse_ipcidr(value, name, line_number))
-
+        entries.append(
+            _parse_domain(value, context.dialect, name, line_no)
+            if behavior == "domain"
+            else _parse_ipcidr(value, name, line_no)
+        )
     if not entries:
         raise ConfigError(f"Ruleset {name!r} contains no rules or comments")
     return RuleSetParseResult(
-        ruleset=HeadlessRuleSet(
-            name=name,
-            source_context=context,
-            behavior=behavior,
-            entries=tuple(entries),
-        )
+        ruleset=HeadlessRuleSet(name=name, source_context=context, behavior=behavior, entries=tuple(entries))
     )
 
 
@@ -227,132 +171,74 @@ def _decode_utf8(content: bytes, name: str) -> str:
 
 
 def _load_yaml_payload(content: bytes, name: str) -> list[str]:
-    text = _decode_utf8(content, name)
     try:
-        document = yaml.load(text, Loader=_UniqueKeySafeLoader)
+        document = yaml.load(_decode_utf8(content, name), Loader=_UniqueKeySafeLoader)
     except yaml.YAMLError as exc:
         raise ConfigError(f"Ruleset {name!r} is not valid YAML") from exc
-
     if not isinstance(document, dict) or set(document) != {"payload"}:
-        raise ConfigError(
-            f"Ruleset {name!r} YAML must contain exactly one 'payload' field"
-        )
+        raise ConfigError(f"Ruleset {name!r} YAML must contain exactly one 'payload' field")
     payload = document["payload"]
     if not isinstance(payload, list) or not payload:
         raise ConfigError(f"Ruleset {name!r} YAML payload must be a non-empty list")
-    if any(not isinstance(value, str) for value in payload):
+    if any(not isinstance(v, str) for v in payload):
         raise ConfigError(f"Ruleset {name!r} YAML payload items must be strings")
-    for index, value in enumerate(payload, start=1):
-        if any(char in value for char in "\r\n\v\f\x1c\x1d\x1e\x85\u2028\u2029"):
-            raise ConfigError(f"Ruleset {name!r} YAML payload item {index} must be a single line")
+    for idx, value in enumerate(payload, start=1):
+        if any(c in _LINE_BREAKS for c in value):
+            raise ConfigError(f"Ruleset {name!r} YAML payload item {idx} must be a single line")
     return payload
 
 
-def _parse_domain(
-    value: str, dialect: str, source: str, line_number: int
-) -> RuleExpression:
-    if (
-        "," in value
-        or any(char.isspace() or not char.isprintable() for char in value)
-    ):
-        raise ConfigError(
-            f"Invalid ruleset {source!r} at line {line_number}: invalid domain entry"
-        )
-    if value.startswith("+."):
-        rule_type, matcher = "DOMAIN-SUFFIX", value[2:]
+def _parse_domain(value: str, dialect: str, source: str, line_no: int) -> RuleExpression:
+    if "," in value or any(c.isspace() or not c.isprintable() for c in value):
+        raise ConfigError(f"Invalid ruleset {source!r} at line {line_no}: invalid domain entry")
+    if value.startswith("+.") or value.startswith("."):
+        matcher = value[2:] if value.startswith("+.") else value[1:]
         if not matcher or matcher.startswith(".") or "*" in matcher:
-            raise ConfigError(
-                f"Invalid ruleset {source!r} at line {line_number}: invalid domain suffix"
-            )
-    elif value.startswith("."):
-        matcher = value[1:]
-        if not matcher or matcher.startswith(".") or "*" in matcher:
-            raise ConfigError(
-                f"Invalid ruleset {source!r} at line {line_number}: invalid domain suffix"
-            )
-        if dialect in {"mihomo", "stash"}:
+            raise ConfigError(f"Invalid ruleset {source!r} at line {line_no}: invalid domain suffix")
+        if value.startswith(".") and dialect in {"mihomo", "stash"}:
             return LogicalExpression(
                 operator="AND",
                 operands=(
-                    Predicate("DOMAIN-SUFFIX", matcher, source_line=line_number),
-                    LogicalExpression(
-                        operator="NOT",
-                        operands=(
-                            Predicate("DOMAIN", matcher, source_line=line_number),
-                        ),
-                        source_line=line_number,
-                    ),
+                    Predicate("DOMAIN-SUFFIX", matcher, source_line=line_no),
+                    LogicalExpression("NOT", (Predicate("DOMAIN", matcher, source_line=line_no),), source_line=line_no),
                 ),
-                source_line=line_number,
+                source_line=line_no,
             )
         rule_type = "DOMAIN-SUFFIX"
     elif "*" in value:
-        matcher = _domain_label_pattern_to_regex(value)
+        matcher = "^" + r"\.".join(re.escape(lbl).replace(r"\*", "[^.]*") for lbl in value.split(".")) + "$"
         rule_type = "DOMAIN-REGEX"
     else:
         rule_type, matcher = "DOMAIN", value
     if not matcher:
-        raise ConfigError(
-            f"Invalid ruleset {source!r} at line {line_number}: empty domain entry"
-        )
-    return Predicate(rule_type=rule_type, matcher=matcher, source_line=line_number)
+        raise ConfigError(f"Invalid ruleset {source!r} at line {line_no}: empty domain entry")
+    return Predicate(rule_type=rule_type, matcher=matcher, source_line=line_no)
 
 
-def _domain_label_pattern_to_regex(value: str) -> str:
-    labels = []
-    for label in value.split("."):
-        escaped = re.escape(label).replace(r"\*", "[^.]*")
-        labels.append(escaped)
-    return "^" + r"\.".join(labels) + "$"
-
-
-def _parse_ipcidr(value: str, source: str, line_number: int) -> Predicate:
-    if "/" not in value:
-        raise ConfigError(
-            f"Invalid ruleset {source!r} at line {line_number}: invalid IP CIDR"
-        )
-    _, prefix = value.rsplit("/", 1)
-    if not prefix.isascii() or not prefix.isdigit():
-        raise ConfigError(
-            f"Invalid ruleset {source!r} at line {line_number}: invalid IP CIDR"
-        )
+def _parse_ipcidr(value: str, source: str, line_no: int) -> Predicate:
+    _, sep, prefix = value.rpartition("/")
+    if not sep or not prefix.isascii() or not prefix.isdigit():
+        raise ConfigError(f"Invalid ruleset {source!r} at line {line_no}: invalid IP CIDR")
     try:
         network = ipaddress.ip_network(value, strict=False)
     except ValueError as exc:
-        raise ConfigError(
-            f"Invalid ruleset {source!r} at line {line_number}: invalid IP CIDR"
-        ) from exc
-    rule_type = "IP-CIDR" if network.version == 4 else "IP-CIDR6"
-    return Predicate(rule_type=rule_type, matcher=value, source_line=line_number)
+        raise ConfigError(f"Invalid ruleset {source!r} at line {line_no}: invalid IP CIDR") from exc
+    return Predicate(rule_type="IP-CIDR" if network.version == 4 else "IP-CIDR6", matcher=value, source_line=line_no)
 
 
 def create_default_ruleset_codec_registry() -> RuleSetInputCodecCatalog:
     codecs: dict[tuple[str, str, str], RuleSetInputCodec] = {}
-
-    def add(
-        dialect: str,
-        behavior: str,
-        format_name: str,
-        codec: RuleSetInputCodec,
-    ) -> None:
-        key = (dialect, behavior, format_name)
-        if key in codecs:
-            raise ValueError(f"Duplicate ruleset input codec: {key!r}")
-        codecs[key] = codec
-
-    for dialect, parser in (
-        ("mihomo", MIHOMO_CLASSICAL_PARSER),
-        ("stash", STASH_CLASSICAL_PARSER),
-    ):
-        for format_name in ("text", "yaml"):
-            add(dialect, "classical", format_name, _classical_codec(parser, format_name))
+    for dialect, parser in (("mihomo", MIHOMO_CLASSICAL_PARSER), ("stash", STASH_CLASSICAL_PARSER)):
+        for fmt in ("text", "yaml"):
+            codecs[(dialect, "classical", fmt)] = _classical_codec(parser, fmt)
         for behavior in ("domain", "ipcidr"):
-            for format_name in ("text", "yaml", "mrs"):
-                add(dialect, behavior, format_name, _scalar_codec(behavior, format_name))
-
-    add("surge", "classical", "text", _classical_codec(SURGE_CLASSICAL_PARSER, "text"))
-    add("surge", "domain", "text", _scalar_codec("domain", "text"))
-    add("sing-box", "classical", "source", SingBoxSourceCodec())
+            for fmt in ("text", "yaml", "mrs"):
+                codecs[(dialect, behavior, fmt)] = _scalar_codec(behavior, fmt)
+    codecs[("surge", "classical", "text")] = _classical_codec(SURGE_CLASSICAL_PARSER, "text")
+    codecs[("surge", "domain", "text")] = _scalar_codec("domain", "text")
+    codecs[("sing-box", "classical", "source")] = _FunctionCodec(
+        lambda name, content, context: parse_singbox_source(name=name, content=content, context=context)
+    )
     return RuleSetInputCodecCatalog(MappingProxyType(codecs))
 
 
