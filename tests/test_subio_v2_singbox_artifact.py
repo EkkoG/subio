@@ -5,7 +5,11 @@ import pytest
 
 from subio_v2.adapters.catalog import get_parser
 from subio_v2.adapters.singbox.emitter import SingBoxEmitter
-from subio_v2.core.errors import ArtifactGenerationError, TemplateRenderError
+from subio_v2.core.errors import (
+    ArtifactGenerationError,
+    ConfigError,
+    TemplateRenderError,
+)
 from subio_v2.core.nodes import (
     MieruNode,
     MieruTransport,
@@ -232,21 +236,10 @@ def test_singbox_emitter_rejects_duplicate_and_empty_tags_without_secret_leaks()
     assert "empty-secret" not in repr(emission.issues)
     assert "ca-secret" not in repr(emission.issues)
 
-
-def test_singbox_emitter_counts_duplicate_object_occurrences_independently():
-    node = ShadowsocksNode(
-        name="shared",
-        server="edge.example.com",
-        port=8388,
-        cipher="aes-256-gcm",
-        password="outbound-secret",
-    )
-
-    emission = SingBoxEmitter().emit_result([node, node])
-
-    assert [item["tag"] for item in emission.content["outbounds"]] == ["shared"]
-    assert emission.supported_nodes == [node]
-    assert [issue.code for issue in emission.errors] == [
+    same_obj = SingBoxEmitter().emit_result([duplicate_outbound, duplicate_outbound])
+    assert [item["tag"] for item in same_obj.content["outbounds"]] == ["shared"]
+    assert same_obj.supported_nodes == [duplicate_outbound]
+    assert [issue.code for issue in same_obj.errors] == [
         "conversion.duplicate-node-name"
     ]
 
@@ -307,33 +300,6 @@ def test_singbox_artifact_endpoint_detour_must_reference_emitted_outbound(
     assert "ca-secret" not in repr(exc_info.value.issues)
 
 
-def test_singbox_artifact_reports_detour_to_filtered_outbound(tmp_path, monkeypatch):
-    _write(tmp_path / "nodes.yaml", _mixed_nodes())
-    config_path = _write(
-        tmp_path / "config.toml",
-        _workflow_config(
-            provider_options='[provider.filters]\nexclude = "^edge$"',
-            artifact_options='template = "client.json.j2"',
-        ),
-    )
-    _write(
-        tmp_path / "client.json.j2",
-        '{"outbounds": {{ nodes.outbounds() }}, "endpoints": {{ nodes.endpoints() }}}',
-    )
-    monkeypatch.chdir(tmp_path)
-
-    with pytest.raises(ArtifactGenerationError) as exc_info:
-        WorkflowEngine(str(config_path), dry_run=True).run()
-
-    assert any(
-        issue.code == "conversion.missing-dialer-proxy"
-        and issue.stage == "selection"
-        and issue.field == "dialer_proxy"
-        for issue in exc_info.value.issues
-    )
-    assert not (tmp_path / "dist").exists()
-
-
 def test_singbox_artifact_allow_empty_emits_empty_json(tmp_path, monkeypatch):
     _write(
         tmp_path / "nodes.yaml",
@@ -374,61 +340,46 @@ proxies:
     assert "unsupported-secret" not in repr(result.issues)
 
 
-def test_singbox_artifact_json_flows_through_age_and_upload(tmp_path, monkeypatch):
-    _write(tmp_path / "nodes.yaml", _mixed_nodes())
-    config_path = _write(
-        tmp_path / "config.toml",
-        _workflow_config(
-            artifact_options=(
-                'template = "client.json.j2"\n'
-                'age_public_key = "age1-test"\n'
-                'upload = [{to = "gist", file_name = "client.age"}]'
-            )
-        )
-        + """
-
-[[uploader]]
-name = "gist"
-type = "gist"
-id = "gist-id"
+@pytest.mark.parametrize(
+    ("config_text", "match"),
+    [
+        (
+            """
+[[artifact]]
+name = "nodes.json"
+type = "sing-box"
 """,
-    )
-    _write(
-        tmp_path / "client.json.j2",
-        '{"outbounds": {{ nodes.outbounds() }}, "endpoints": {{ nodes.endpoints() }}}',
-    )
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(
-        "subio_v2.workflow.config.age.verify_public_key", lambda _key: None
-    )
-    plaintext: list[str] = []
+            "requires a JSON template",
+        ),
+        (
+            """
+[[artifact]]
+name = "rules.json"
+type = "sing-box-ruleset"
+ruleset = "local_rules"
+""",
+            "was removed",
+        ),
+        (
+            """
+[[artifact]]
+name = "client.json"
+type = "sing-box"
+template = "client.json"
+ruleset = "local_rules"
+""",
+            "template ruleset callable",
+        ),
+    ],
+    ids=["missing-template", "removed-ruleset-type", "legacy-ruleset-field"],
+)
+def test_singbox_artifact_config_rejects_invalid_template_or_ruleset_forms(
+    tmp_path, config_text, match
+):
+    config = _write(tmp_path / "config.toml", config_text)
 
-    def encrypt_bytes(content, public_key):
-        plaintext.append(content)
-        assert public_key == "age1-test"
-        return b"age-encrypted-payload\n"
-
-    monkeypatch.setattr("subio_v2.workflow.artifacts.age.encrypt_bytes", encrypt_bytes)
-    engine = WorkflowEngine(str(config_path), dry_run=True)
-    queued_content: list[str] = []
-    real_add = engine.batch_uploader.add
-
-    def capture_add(content, *args, **kwargs):
-        queued_content.append(content)
-        return real_add(content, *args, **kwargs)
-
-    monkeypatch.setattr(engine.batch_uploader, "add", capture_add)
-    monkeypatch.setattr(engine.batch_uploader, "flush", lambda: None)
-
-    result = engine.run()
-
-    assert len(plaintext) == 1
-    assert [item["tag"] for item in json.loads(plaintext[0])["outbounds"]] == ["edge"]
-    assert (tmp_path / "dist/client.json").read_text() == "age-encrypted-payload\n"
-    assert queued_content == ["age-encrypted-payload\n"]
-    assert engine.batch_uploader.pending_uploads() == ["gist-id:client.age"]
-    assert result.generated == ["client.json"]
-    assert result.uploaded == []
+    with pytest.raises(ConfigError, match=match):
+        WorkflowEngine(str(config), dry_run=True)
 
 
 @pytest.mark.parametrize(

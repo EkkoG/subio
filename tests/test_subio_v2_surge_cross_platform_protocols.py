@@ -1,3 +1,7 @@
+from pathlib import Path
+
+import pytest
+
 from subio_v2.adapters.clash_family.emitter import ClashEmitter
 from subio_v2.adapters.clash_family.parser import ClashParser
 from subio_v2.adapters.surge.emitter import SurgeEmitter
@@ -11,6 +15,14 @@ from subio_v2.core.nodes import (
     TailscaleNode,
     TrustTunnelNode,
 )
+from subio_v2.core.results import IssueSeverity
+from subio_v2.workflow.engine import WorkflowEngine
+
+
+def _write(tmp_path: Path, name: str, content: str) -> Path:
+    path = tmp_path / name
+    path.write_text(content)
+    return path
 
 
 def test_surge_tailscale_common_fields_emit_to_mihomo():
@@ -323,3 +335,166 @@ Gif = reject-tinygif
         "Stable",
         "Gif",
     }
+
+
+def test_surge_masque_and_trust_tunnel_round_trip_as_strong_nodes():
+    content = """
+[Proxy]
+masque = masque, masque.example.com, 443, username=user, password=pass, port-hopping=8443;9443-9450, port-hopping-interval=20, sni=masque.example.com, future=one, future=two
+trust = trust-tunnel, trust.example.com, 443, username=user, password=pass, headers="X-Padding:<random-string(16-32)>,X-Test:a=b", max-streams=5, h3=true
+"""
+
+    result = SurgeParser(source_kind="remote").parse_result(content)
+
+    assert [type(node) for node in result.nodes] == [MasqueNode, TrustTunnelNode]
+    assert result.issues == []
+
+    emission = SurgeEmitter().emit_result(result.nodes)
+
+    assert emission.errors == []
+    assert [node.name for node in emission.supported_nodes] == ["masque", "trust"]
+    assert "future=one, future=two" in emission.content
+    assert 'headers="X-Padding:<random-string(16-32)>,X-Test:a=b"' in emission.content
+    assert SurgeParser(source_kind="remote").parse_result(emission.content).issues == []
+
+
+@pytest.mark.parametrize(
+    ("line", "code", "message"),
+    [
+        (
+            "bad = masque, example.com, 443, port-hopping=8443, underlying-proxy=upstream",
+            "parse.protocol",
+            "port-hopping cannot be combined",
+        ),
+        (
+            "bad = trust-tunnel, example.com, 443, username=u, password=p, h3=true, ws=true",
+            "parse.protocol",
+            "h3 and ws cannot be enabled together",
+        ),
+        (
+            "bad = trust-tunnel, example.com, 443, username=u, password=p, udp-relay=true",
+            "parse.protocol-parameter",
+            "does not support udp-relay",
+        ),
+    ],
+)
+def test_surge_strong_protocol_constraints_are_validated(line, code, message):
+    result = SurgeParser().parse_result(f"[Proxy]\n{line}")
+
+    assert result.nodes == []
+    assert len(result.issues) == 1
+    issue = result.issues[0]
+    assert (issue.code, issue.field, issue.severity) == (
+        code,
+        "lines[1]",
+        IssueSeverity.ERROR,
+    )
+    assert message in issue.message
+
+
+@pytest.mark.parametrize(
+    ("provider_options", "expected", "unexpected"),
+    [
+        (
+            '[provider.rename]\nadd_prefix = "renamed-"',
+            "renamed-On = direct",
+            "On = direct",
+        ),
+        ('[provider.filters]\nexclude = "On"', None, "On = direct"),
+        ('dialer_proxy = "upstream"', "underlying-proxy=upstream", None),
+    ],
+)
+def test_builtin_aliases_follow_provider_processors(
+    tmp_path, monkeypatch, provider_options, expected, unexpected
+):
+    _write(tmp_path, "source.conf", "On = direct, interface=en0")
+    cfg = _write(
+        tmp_path,
+        "config.toml",
+        f"""
+[[provider]]
+name = "source"
+type = "surge"
+file = "source.conf"
+{provider_options}
+
+[[artifact]]
+name = "out.conf"
+type = "surge"
+providers = ["source"]
+allow_conversion_errors = true
+allow_empty = true
+""",
+    )
+    monkeypatch.chdir(tmp_path)
+
+    result = WorkflowEngine(str(cfg), dry_run=True).run()
+
+    if provider_options.startswith("dialer_proxy"):
+        assert result.errors
+        assert result.errors[0].field == "dialer_proxy"
+    else:
+        assert result.errors == []
+    output = (tmp_path / "dist" / "out.conf").read_text()
+    if expected and not provider_options.startswith("dialer_proxy"):
+        assert expected in output
+    if unexpected:
+        assert not any(line.startswith(unexpected) for line in output.splitlines())
+
+
+def test_global_filter_applies_to_builtin_alias(tmp_path, monkeypatch):
+    _write(tmp_path, "source.conf", "On = direct, interface=en0")
+    cfg = _write(
+        tmp_path,
+        "config.toml",
+        """
+[filters]
+exclude = "On"
+
+[[provider]]
+name = "source"
+type = "surge"
+file = "source.conf"
+
+[[artifact]]
+name = "out.conf"
+type = "surge"
+providers = ["source"]
+allow_conversion_errors = true
+allow_empty = true
+""",
+    )
+    monkeypatch.chdir(tmp_path)
+
+    result = WorkflowEngine(str(cfg), dry_run=True).run()
+
+    assert result.errors == []
+    assert "On = direct" not in (tmp_path / "dist" / "out.conf").read_text()
+
+
+def test_user_artifact_keeps_shared_builtin_alias(tmp_path, monkeypatch):
+    _write(tmp_path, "source.conf", "On = direct, interface=en0")
+    cfg = _write(
+        tmp_path,
+        "config.toml",
+        """
+[[provider]]
+name = "source"
+type = "surge"
+file = "source.conf"
+
+[[artifact]]
+name = "out.conf"
+type = "surge"
+providers = ["source"]
+user = "alice"
+allow_conversion_errors = true
+allow_empty = true
+""",
+    )
+    monkeypatch.chdir(tmp_path)
+
+    result = WorkflowEngine(str(cfg), dry_run=True).run()
+
+    assert result.errors == []
+    assert "On = direct" in (tmp_path / "dist" / "out.conf").read_text()

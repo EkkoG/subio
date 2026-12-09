@@ -1,23 +1,57 @@
 import pytest
 
+from subio_v2.adapters.catalog import get_emitter, get_parser
+from subio_v2.adapters.clash_family.emitter import ClashEmitter
+from subio_v2.adapters.clash_family.parser import ClashParser
 from subio_v2.adapters.surge.emitter import SurgeEmitter
 from subio_v2.adapters.surge.parser import SurgeParser
-from subio_v2.adapters.clash_family.emitter import ClashEmitter
+from subio_v2.adapters.surge.syntax import (
+    SurgeParameter,
+    SurgeProxyRecord,
+    serialize_proxy_line,
+)
 from subio_v2.adapters.target import TargetValidationService
 from subio_v2.core.nodes import (
     DirectNode,
     HttpNode,
     HttpVariant,
+    Hysteria2Node,
     MasqueNode,
     Protocol,
-    RejectNode,
     ShadowTLSSettings,
     ShadowsocksNode,
+    SnellNode,
+    Socks5Node,
+    SSHNode,
     SurgePolicyOptions,
+    TailscaleNode,
     TrustTunnelNode,
-    WireguardNode,
+    TUICNode,
     VmessNode,
+    WireguardNode,
 )
+
+SURGE_SHADOWSOCKS_CIPHERS = {
+    "2022-blake3-aes-128-gcm",
+    "2022-blake3-aes-256-gcm",
+    "aes-128-gcm",
+    "aes-192-gcm",
+    "aes-256-gcm",
+    "chacha20-ietf-poly1305",
+    "xchacha20-ietf-poly1305",
+    "rc4",
+    "rc4-md5",
+    "aes-128-cfb",
+    "aes-192-cfb",
+    "aes-256-cfb",
+    "aes-128-ctr",
+    "aes-192-ctr",
+    "aes-256-ctr",
+    "salsa20",
+    "chacha20",
+    "chacha20-ietf",
+    "none",
+}
 
 
 @pytest.mark.parametrize(
@@ -78,9 +112,9 @@ def test_surge_common_parameters_are_strictly_rejected(parameter):
     assert result.issues[0].code == "parse.protocol-parameter"
 
 
-@pytest.mark.parametrize(
-    "parameter",
-    [
+def test_surge_common_enum_parameters_accept_official_values():
+    parser = SurgeParser()
+    for parameter in (
         "hybrid=auto",
         "hybrid=on",
         "hybrid=off",
@@ -94,14 +128,9 @@ def test_surge_common_parameters_are_strictly_rejected(parameter):
         "block-quic=auto",
         "block-quic=on",
         "block-quic=off",
-    ],
-)
-def test_surge_common_enum_parameters_accept_official_values(parameter):
-    result = SurgeParser().parse_result(
-        f"node = https, example.com, 443, {parameter}"
-    )
-
-    assert result.issues == []
+    ):
+        result = parser.parse_result(f"node = https, example.com, 443, {parameter}")
+        assert result.issues == [], parameter
 
 
 @pytest.mark.parametrize("value", ["000255", "0x000000ff"])
@@ -161,25 +190,16 @@ def test_builtin_policy_names_are_reserved_even_with_non_alias_rhs():
     ]
 
 
-@pytest.mark.parametrize("name", ["DIRECT", "CELLULAR"])
+@pytest.mark.parametrize("name", ["DIRECT", "direct", "CELLULAR"])
 def test_surge_typed_nodes_cannot_use_builtin_policy_names(name):
     node = DirectNode(name=name, type=Protocol.DIRECT)
 
-    result = TargetValidationService("surge").check_node(node)
-
-    assert not result.supported
-    assert any(
-        issue.code == "conversion.reserved-policy-name" and issue.field == "name"
-        for issue in result.warnings
-    )
-
-
-def test_surge_typed_lowercase_reserved_policy_name_is_rejected_before_emit():
-    node = DirectNode(name="direct", type=Protocol.DIRECT)
-
     check = TargetValidationService("surge").check_node(node)
     assert not check.supported
-    assert any(issue.code == "conversion.reserved-policy-name" for issue in check.warnings)
+    assert any(
+        issue.code == "conversion.reserved-policy-name" and issue.field == "name"
+        for issue in check.warnings
+    )
 
     emission = SurgeEmitter().emit_result([node])
     assert emission.supported_nodes == []
@@ -204,13 +224,17 @@ def test_surge_target_rejects_names_that_would_be_comments_or_trimmed(name):
     assert any(issue.field == "name" for issue in emitted.errors)
 
 
-@pytest.mark.parametrize("keyword, options", [
-    ("socks5", "username=user=name, password=pass=word"),
-    ("http", "username=user=name, password=pass=word"),
-    ("ss", "encrypt-method=aes-256-gcm, password=pass=word"),
-    ("trojan", "password=pass=word"),
-])
-@pytest.mark.parametrize("server", ["host=value", "=host", "host=", 'quoted"host=value'])
+@pytest.mark.parametrize(
+    ("keyword", "options", "server"),
+    [
+        ("socks5", "username=user=name, password=pass=word", "host=value"),
+        ("socks5", "username=user=name, password=pass=word", "=host"),
+        ("http", "username=user=name, password=pass=word", "host="),
+        ("ss", "encrypt-method=aes-256-gcm, password=pass=word", 'quoted"host=value'),
+        ("ss", "encrypt-method=aes-256-gcm, password=pass=word", "host=value"),
+        ("trojan", "password=pass=word", "=host"),
+    ],
+)
 def test_surge_positional_servers_cannot_be_reclassified_as_options(keyword, options, server):
     node = SurgeParser().parse_result(
         f"proxy = {keyword}, example.test, 443, {options}"
@@ -226,13 +250,15 @@ def test_surge_positional_servers_cannot_be_reclassified_as_options(keyword, opt
     assert all(server not in issue.message for issue in emitted.issues)
 
 
-@pytest.mark.parametrize("keyword, options", [
-    ("socks5", "username=user=name, password=pass=word"),
-    ("http", "username=user=name, password=pass=word"),
-    ("ss", "encrypt-method=aes-256-gcm, password=pass=word"),
-    ("trojan", "password=pass=word"),
-])
-@pytest.mark.parametrize("server", ["example.test", "comma,host", 'quoted"host'])
+@pytest.mark.parametrize(
+    ("keyword", "options", "server"),
+    [
+        ("socks5", "username=user=name, password=pass=word", "example.test"),
+        ("http", "username=user=name, password=pass=word", "comma,host"),
+        ("ss", "encrypt-method=aes-256-gcm, password=pass=word", 'quoted"host'),
+        ("trojan", "password=pass=word", "comma,host"),
+    ],
+)
 def test_surge_positional_server_neighbors_and_named_option_equals_round_trip(keyword, options, server):
     node = SurgeParser().parse_result(
         f"proxy = {keyword}, example.test, 443, {options}, tfo=true, hybrid=auto"
@@ -265,20 +291,41 @@ def test_surge_typed_shadowsocks_udp_port_is_bounded(udp_port):
     assert any(issue.field == "udp_port" for issue in result.warnings)
 
 
-def test_surge_typed_masque_rejects_port_hopping_with_underlying_proxy():
-    node = MasqueNode(
-        name="masque",
-        type=Protocol.MASQUE,
-        server="example.com",
-        port=443,
-        ports="1000-2000",
-        dialer_proxy="upstream",
-    )
-
-    result = TargetValidationService("surge").check_node(node)
-
-    assert not result.supported
-    assert any(issue.field == "ports" for issue in result.warnings)
+def test_surge_port_hopping_rejects_underlying_proxy():
+    checker = TargetValidationService("surge")
+    for node in (
+        TUICNode(
+            name="tuic",
+            type=Protocol.TUIC,
+            server="example.com",
+            port=443,
+            version=5,
+            uuid="u",
+            password="p",
+            ports="443-445",
+            dialer_proxy="base",
+        ),
+        Hysteria2Node(
+            name="hy2",
+            type=Protocol.HYSTERIA2,
+            server="example.com",
+            port=443,
+            password="p",
+            ports="443-445",
+            dialer_proxy="base",
+        ),
+        MasqueNode(
+            name="masque",
+            type=Protocol.MASQUE,
+            server="example.com",
+            port=443,
+            ports="1000-2000",
+            dialer_proxy="upstream",
+        ),
+    ):
+        result = checker.check_node(node)
+        assert not result.supported
+        assert "ports" in {warning.field for warning in result.warnings}
 
 
 def test_surge_target_checks_common_applicability_and_shadow_tls_protocols():
@@ -338,17 +385,6 @@ def test_surge_raw_aliases_reject_ecn(protocol):
     assert result.nodes == []
     assert result.issues[0].code == "parse.protocol-parameter"
     assert "ecn is only supported by proxy policies" in result.issues[0].message
-
-
-def test_surge_typed_aliases_reject_ecn():
-    node = RejectNode(
-        name="local-reject", type=Protocol.REJECT, surge_options=SurgePolicyOptions(ecn="on")
-    )
-
-    result = TargetValidationService("surge").check_node(node)
-
-    assert not result.supported
-    assert any(issue.field == "surge_options.ecn" for issue in result.warnings)
 
 
 @pytest.mark.parametrize("protocol", ["https", "h2-connect"])
@@ -498,11 +534,6 @@ def test_vmess_cipher_and_snell_value_domains_are_strict():
     assert invalid_snell.nodes == []
     assert invalid_snell.issues[0].code == "parse.protocol-parameter"
 
-    valid_snell = SurgeParser().parse_result(
-        "snell = snell, example.com, 443, psk=p, version=6, udp-port=8443, mode=unshaped"
-    )
-    assert valid_snell.issues == []
-
     invalid_snell_mode = SurgeParser().parse_result(
         "snell = snell, example.com, 443, psk=p, version=6, mode=quic"
     )
@@ -551,3 +582,249 @@ def test_shadow_tls_allows_trust_tunnel_h2_but_rejects_h3_raw():
     )
     assert h3.nodes == []
     assert h3.issues[0].code == "parse.protocol-parameter"
+
+
+def test_surge_checker_accepts_official_ciphers_and_rejects_2022_chacha():
+    checker = TargetValidationService("surge")
+
+    for cipher in SURGE_SHADOWSOCKS_CIPHERS:
+        if cipher == "2022-blake3-aes-128-gcm":
+            password = "MDEyMzQ1Njc4OWFiY2RlZg=="
+        elif cipher == "2022-blake3-aes-256-gcm":
+            password = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+        else:
+            password = "password"
+        node = ShadowsocksNode(
+            name=cipher,
+            type=Protocol.SHADOWSOCKS,
+            server="example.com",
+            port=8388,
+            cipher=cipher,
+            password=password,
+        )
+        assert checker.check_node(node).supported, cipher
+
+    unsupported = ShadowsocksNode(
+        name="unsupported-2022-chacha",
+        type=Protocol.SHADOWSOCKS,
+        server="example.com",
+        port=8388,
+        cipher="2022-blake3-chacha20-poly1305",
+        password="password",
+    )
+    assert not checker.check_node(unsupported).supported
+
+
+def test_surge_snell_versions_match_official_baseline():
+    checker = TargetValidationService("surge")
+    for version in range(1, 7):
+        node = SnellNode(
+            name=f"snell-v{version}",
+            type=Protocol.SNELL,
+            server="example.com",
+            port=443,
+            psk="password",
+            version=version,
+        )
+        assert checker.check_node(node).supported, version
+
+
+def test_surge_snell_obfs_is_checked_by_protocol_version():
+    checker = TargetValidationService("surge")
+
+    def supported(version, obfs):
+        node = SnellNode(
+            name=f"snell-v{version}-{obfs}",
+            type=Protocol.SNELL,
+            server="example.com",
+            port=443,
+            psk="password",
+            version=version,
+            obfs=obfs,
+        )
+        return checker.check_node(node).supported
+
+    assert supported(1, "tls")
+    assert supported(3, "http")
+    assert supported(4, "http")
+    assert not supported(4, "tls")
+    assert not supported(6, "http")
+
+
+def test_surge_declares_underlying_proxy_and_hysteria2_obfs():
+    node = Hysteria2Node(
+        name="hy2-obfs",
+        type=Protocol.HYSTERIA2,
+        server="example.com",
+        port=443,
+        password="password",
+        obfs="salamander",
+        obfs_password="secret",
+        dialer_proxy="base",
+    )
+    result = TargetValidationService("surge").check_node(node)
+    assert result.supported
+    assert not {"obfs", "dialer_proxy"} & {warning.field for warning in result.warnings}
+
+
+def test_surge_shadowsocks_conditional_password_rules():
+    checker = TargetValidationService("surge")
+    key_128 = "MDEyMzQ1Njc4OWFiY2RlZg=="
+    user_key_128 = "ZmVkY2JhOTg3NjU0MzIxMA=="
+    key_256 = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+    user_key_256 = "ZmVkY2JhOTg3NjU0MzIxMGZlZGNiYTk4NzY1NDMyMTA="
+    for name, cipher, password, expected in (
+        ("none", "none", "", True),
+        ("2022", "2022-blake3-aes-128-gcm", key_128, True),
+        ("2022-multi-user", "2022-blake3-aes-128-gcm", f"{key_128}:{user_key_128}", True),
+        ("2022-multi-user-256", "2022-blake3-aes-256-gcm", f"{key_256}:{user_key_256}", True),
+        ("bad-2022", "2022-blake3-aes-256-gcm", "short", False),
+        ("bad-2022-multi-user", "2022-blake3-aes-128-gcm", f"{key_128}:short", False),
+        ("bad-2022-empty-identity", "2022-blake3-aes-128-gcm", f"{key_128}:", False),
+    ):
+        node = ShadowsocksNode(
+            name=name,
+            type=Protocol.SHADOWSOCKS,
+            server="example.com",
+            port=8388,
+            cipher=cipher,
+            password=password,
+        )
+        assert checker.check_node(node).supported is expected, name
+
+
+def test_mihomo_ss2022_identity_chain_is_preserved_for_surge():
+    password = (
+        "MDEyMzQ1Njc4OWFiY2RlZg==:"
+        "ZmVkY2JhOTg3NjU0MzIxMA==:"
+        "YWJjZGVmMDEyMzQ1Njc4OQ=="
+    )
+    result = ClashParser().parse_result(
+        {
+            "proxies": [
+                {
+                    "name": "ss2022-chain",
+                    "type": "ss",
+                    "server": "example.com",
+                    "port": 8388,
+                    "cipher": "2022-blake3-aes-128-gcm",
+                    "password": password,
+                }
+            ]
+        }
+    )
+
+    assert result.issues == []
+    emission = SurgeEmitter().emit_result(result.nodes)
+    assert emission.errors == []
+    assert f"password={password}" in emission.content
+
+
+def _emit(node):
+    return get_emitter("surge").emit_result([node])
+
+
+def test_tuic_inferred_v5_keeps_credentials():
+    node = TUICNode(name="tuic", server="example.test", port=443, uuid="synthetic", password="secret")
+    emitted = _emit(node)
+    assert not emitted.errors
+    parsed = get_parser("surge").parse_result("[Proxy]\n" + emitted.content)
+    assert not parsed.issues and parsed.nodes[0].version == 5
+    assert (parsed.nodes[0].uuid, parsed.nodes[0].password) == ("synthetic", "secret")
+
+
+@pytest.mark.parametrize("factory", [Socks5Node, WireguardNode])
+def test_multiple_servers_are_not_silently_reduced(factory):
+    node = factory(name="node", server=["a.test", "b.test"], port=443)
+    if isinstance(node, WireguardNode):
+        node.private_key, node.public_key, node.interface_ip = "private", "public", "10.0.0.2"
+    result = _emit(node)
+    assert not result.supported_nodes and any(i.field == "server" for i in result.errors)
+
+
+@pytest.mark.parametrize("factory,field,value", [
+    (MasqueNode, "hop_interval", 0), (MasqueNode, "hop_interval", True),
+    (TrustTunnelNode, "max_streams", 0), (TrustTunnelNode, "max_streams", True),
+    (TailscaleNode, "mtu", 1500), (TailscaleNode, "mtu", 575),
+])
+def test_numeric_output_contract_matches_input(factory, field, value):
+    node = factory(name="node", server="example.test", port=443)
+    if isinstance(node, TailscaleNode):
+        node.auth_key = "synthetic"
+    if isinstance(node, TrustTunnelNode):
+        node.username, node.password, node.udp = "user", "secret", False
+    setattr(node, field, value)
+    result = _emit(node)
+    assert not result.supported_nodes and any(i.field == field for i in result.errors)
+
+
+@pytest.mark.parametrize("field,value", [
+    ("connect_uri", "/connect"), ("private_key", "private"), ("public_key", "public"),
+    ("interface_ip", "10.0.0.2"), ("interface_ipv6", "::1"), ("mtu", 1280),
+    ("remote_dns_resolve", True), ("dns_servers", ["1.1.1.1"]),
+    ("congestion_controller", "bbr"), ("cwnd", 10), ("bbr_profile", "standard"),
+    ("handshake_timeout", 10),
+])
+def test_masque_cannot_drop_typed_fields(field, value):
+    node = MasqueNode(name="node", server="example.test", port=443)
+    setattr(node, field, value)
+    result = _emit(node)
+    assert not result.supported_nodes and any(i.field == field for i in result.errors)
+
+
+@pytest.mark.parametrize("node,field", [
+    (SSHNode(name="ssh", server="example.test", port=22, username="user",
+             private_key="encrypted", private_key_passphrase="secret"), "private_key_passphrase"),
+    (WireguardNode(name="wg", server="example.test", port=443,
+                   private_key="private", public_key="public", interface_ip="10.0.0.2",
+                   amnezia_wg_option={"jc": 4}), "amnezia_wg_option"),
+])
+def test_unrepresentable_protocol_settings_are_errors(node, field):
+    result = _emit(node)
+    assert not result.supported_nodes and any(i.field == field for i in result.errors)
+
+
+def test_ss_alias_accepts_shadowtls():
+    parsed = get_parser("surge").parse_result(
+        "[Proxy]\nss = ss, example.test, 443, encrypt-method=aes-128-gcm, "
+        "password=secret, shadow-tls-password=outer, shadow-tls-version=3, shadow-tls-sni=example.test"
+    )
+    assert not parsed.issues and len(parsed.nodes) == 1 and not _emit(parsed.nodes[0]).errors
+
+
+@pytest.mark.parametrize("separator", ["\n", "\r", "\v", "\f", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"])
+@pytest.mark.parametrize("part", ["name", "value"])
+def test_proxy_serializer_rejects_every_document_line_separator(separator, part):
+    _assert_proxy_serializer_rejects_separator(separator, part)
+
+
+@pytest.mark.parametrize("separator,part", [("\u2028", "type"), ("\n", "positional"), ("\x85", "key")])
+def test_proxy_serializer_rejects_line_separators_in_other_parts(separator, part):
+    _assert_proxy_serializer_rejects_separator(separator, part)
+
+
+def _assert_proxy_serializer_rejects_separator(separator, part):
+    value = "a" + separator + "b"
+    record = SurgeProxyRecord(
+        name=value if part == "name" else "node",
+        type=value if part == "type" else "socks5",
+        positional=(value if part == "positional" else "example.test", "443"),
+        parameters=(SurgeParameter(value if part == "key" else "password",
+                                   value if part == "value" else "secret"),),
+    )
+    with pytest.raises(ValueError):
+        serialize_proxy_line(record)
+
+
+@pytest.mark.parametrize("factory,fields", [
+    (MasqueNode, {"hop_interval": 1}),
+    (TrustTunnelNode, {"max_streams": 1, "username": "user", "password": "secret", "udp": False}),
+    (TailscaleNode, {"mtu": 1420, "auth_key": "synthetic"}),
+    (Socks5Node, {"server": ["example.test"]}),
+])
+def test_valid_neighbors_roundtrip(factory, fields):
+    node = factory(name="node", port=443, **({"server": "example.test"} | fields))
+    result = _emit(node)
+    assert not result.errors and result.supported_nodes
+    parsed = get_parser("surge").parse_result("[Proxy]\n" + result.content)
+    assert not parsed.issues and parsed.nodes

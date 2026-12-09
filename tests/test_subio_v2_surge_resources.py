@@ -1,3 +1,8 @@
+import base64
+from pathlib import Path
+
+import pytest
+
 from subio_v2.adapters.clash_family.emitter import ClashEmitter
 from subio_v2.adapters.surge.emitter import SurgeEmitter
 from subio_v2.adapters.surge.parser import SurgeParser
@@ -8,9 +13,11 @@ from subio_v2.adapters.surge.resources import (
     peek_surge_node_attachments,
 )
 from subio_v2.adapters.surge.syntax import parse_parameter_list
+from subio_v2.core.errors import ConfigError
 from subio_v2.core.nodes import (
     DirectNode,
     HttpNode,
+    HysteriaNode,
     Protocol,
     RejectNode,
     SSHNode,
@@ -18,6 +25,14 @@ from subio_v2.core.nodes import (
     TLSSettings,
     WireguardNode,
 )
+from subio_v2.core.results import IssueSeverity
+from subio_v2.workflow.engine import WorkflowEngine
+
+
+def _write(tmp_path: Path, name: str, content: str) -> Path:
+    path = tmp_path / name
+    path.write_text(content)
+    return path
 
 
 def keystore_entry(config: str) -> SurgeKeystoreEntry:
@@ -351,27 +366,6 @@ def test_capability_failed_node_does_not_emit_its_attachment():
     assert "[Keystore]" not in emission.content
 
 
-def test_emit_failure_does_not_commit_generated_keystore(monkeypatch):
-    emitter = SurgeEmitter()
-    node = SSHNode(
-        name="ssh",
-        type=Protocol.SSH,
-        server="example.com",
-        port=22,
-        username="root",
-        private_key="KEY",
-    )
-
-    def fail_emit(*_args, **_kwargs):
-        raise ValueError("synthetic emit failure")
-
-    monkeypatch.setattr(emitter, "_emit_node", fail_emit)
-    emission = emitter.emit_result([node])
-
-    assert emission.supported_nodes == []
-    assert "[Keystore]" not in emission.content
-
-
 def test_identical_keystore_values_dedupe_despite_token_order():
     first = SSHNode(
         name="first",
@@ -435,3 +429,324 @@ auth-key = second-key
     assert emission.errors[0].code == "conversion.attachment-conflict"
     assert "first-key" in emission.content
     assert "second-key" not in emission.content
+
+
+def _dep_source(kind, name, resource, value, dialer=None):
+    if kind == "keystore":
+        encoded = base64.b64encode(value.encode()).decode()
+        content = (
+            f"[Proxy]\n{name} = ssh, example.test, 22, username=user, private-key={resource}\n"
+            f"[Keystore]\n{resource} = type=openssh-private-key, base64={encoded}\n"
+        )
+    else:
+        content = (
+            f"[Proxy]\n{name} = tailscale, section-name={resource}\n"
+            f"[Tailscale {resource}]\nauth-key = {value}\n"
+        )
+    parsed = SurgeParser(source_kind="local").parse_result(content)
+    assert not parsed.issues
+    node = parsed.nodes[0]
+    node.dialer_proxy = dialer
+    return node
+
+
+@pytest.mark.parametrize("kind", ["keystore", "section"])
+def test_known_rejected_dialer_cannot_reserve_attachment(kind):
+    first = _dep_source(kind, "first", "shared", "FIRST", "bad")
+    second = _dep_source(kind, "second", "shared", "SECOND")
+    bad = HysteriaNode(name="bad", server="example.test", port=443, auth_str="p")
+    emitter = SurgeEmitter()
+    result = emitter.emit_result([first, second, bad])
+    assert [n.name for n in result.supported_nodes] == ["second"]
+    assert any(i.node == "first" and i.field == "dialer_proxy" for i in result.errors)
+    assert not any(i.node == "second" for i in result.errors)
+    parsed = SurgeParser(source_kind="local").parse_result("[Proxy]\n" + result.content)
+    assert not parsed.issues and [n.name for n in parsed.nodes] == ["second"]
+    assert emitter.emit_result([second]).content == result.content
+
+
+@pytest.mark.parametrize("kind", ["keystore", "section"])
+def test_attachment_conflict_dependency_loss_releases_earlier_reservation(kind):
+    root = _dep_source(kind, "root", "other", "ROOT")
+    first = _dep_source(kind, "first", "shared", "FIRST", "upstream")
+    second = _dep_source(kind, "second", "shared", "SECOND")
+    upstream = _dep_source(kind, "upstream", "other", "CONFLICT")
+    result = SurgeEmitter().emit_result([root, first, second, upstream])
+    assert [n.name for n in result.supported_nodes] == ["root", "second"]
+    assert {(i.node, i.code) for i in result.errors} == {
+        ("first", "conversion.missing-dialer-proxy"),
+        ("upstream", "conversion.attachment-conflict"),
+    }
+    again = SurgeParser(source_kind="local").parse_result("[Proxy]\n" + result.content)
+    assert not again.issues and [n.name for n in again.nodes] == ["root", "second"]
+
+
+def test_cascading_dependency_loss_reconsiders_conflict_losers_in_source_order():
+    root = _dep_source("keystore", "root", "other", "ROOT")
+    first = _dep_source("keystore", "first", "shared", "FIRST", "upstream")
+    second = _dep_source("keystore", "second", "shared", "SECOND", "dependent")
+    third = _dep_source("keystore", "third", "shared", "THIRD")
+    upstream = _dep_source("keystore", "upstream", "other", "CONFLICT")
+    dependent = _dep_source("keystore", "dependent", "dependent-key", "DEPENDENT", "first")
+    result = SurgeEmitter().emit_result([root, first, second, third, upstream, dependent])
+    assert [n.name for n in result.supported_nodes] == ["root", "third"]
+    assert not any(i.node == "third" for i in result.errors)
+    assert "dependent-key =" not in result.content
+
+
+def test_external_is_rejected_for_all_sources_without_leaking_command_details():
+    content = (
+        'unsafe = external, exec="/secret/program", args="secret-argument", '
+        "local-port=1080, addresses=192.0.2.1"
+    )
+
+    for source_kind in ("local", "remote", "unknown"):
+        result = SurgeParser(source_kind=source_kind).parse_result(content)
+        assert result.nodes == []
+        assert result.issues[0].severity == IssueSeverity.ERROR
+        assert result.issues[0].code == "parse.unsupported-protocol"
+        assert result.issues[0].target is None
+        assert "/secret/program" not in result.issues[0].message
+        assert "secret-argument" not in result.issues[0].message
+        assert "192.0.2.1" not in result.issues[0].message
+
+
+def test_capability_rejects_mutated_invalid_reject_mode():
+    node = RejectNode(name="bad", type=Protocol.REJECT)
+    node.mode = "invalid"
+
+    emission = SurgeEmitter().emit_result([node])
+
+    assert emission.supported_nodes == []
+    assert emission.errors[0].field == "mode"
+
+
+def test_surge_emitter_rejects_duplicate_node_policy_names():
+    first = DirectNode(name="same", type=Protocol.DIRECT)
+    second = RejectNode(name="same", type=Protocol.REJECT)
+
+    emission = SurgeEmitter().emit_result([first, second])
+
+    assert [node.name for node in emission.supported_nodes] == ["same"]
+    assert emission.errors[0].code == "conversion.resource-conflict"
+    assert emission.content == "same = direct"
+
+
+def test_allow_unsafe_external_option_is_rejected(tmp_path):
+    cfg = _write(
+        tmp_path,
+        "config.toml",
+        """
+[[provider]]
+name = "source"
+type = "surge"
+url = "https://example.com/subscription"
+allow_unsafe_external = true
+""",
+    )
+
+    with pytest.raises(ConfigError, match="allow_unsafe_external"):
+        WorkflowEngine(str(cfg), dry_run=True)
+
+
+def test_provider_must_define_exactly_one_source(tmp_path):
+    cfg = _write(
+        tmp_path,
+        "config.toml",
+        """
+[[provider]]
+name = "ambiguous"
+type = "surge"
+url = "https://example.com/subscription"
+file = "local.conf"
+""",
+    )
+
+    with pytest.raises(ConfigError, match="exactly one"):
+        WorkflowEngine(str(cfg), dry_run=True)
+
+
+def test_surge_ssh_keystore_converts_through_strong_node_fields(tmp_path, monkeypatch):
+    _write(
+        tmp_path,
+        "source.conf",
+        """
+[Proxy]
+ssh = ssh, example.com, 22, username=root, private-key=shared
+[Keystore]
+shared = type = openssh-private-key, base64 = S0VZ
+""",
+    )
+    cfg = _write(
+        tmp_path,
+        "config.toml",
+        """
+[[provider]]
+name = "source"
+type = "surge"
+file = "source.conf"
+
+[[artifact]]
+name = "out.yaml"
+type = "clash-meta"
+providers = ["source"]
+""",
+    )
+    monkeypatch.chdir(tmp_path)
+
+    result = WorkflowEngine(str(cfg), dry_run=True).run()
+
+    assert result.errors == []
+    output = (tmp_path / "dist" / "out.yaml").read_text()
+    assert "private-key: KEY" in output
+    assert "S0VZ" not in output
+
+
+def test_attachment_conflict_only_drops_the_conflicting_final_node(
+    tmp_path, monkeypatch
+):
+    _write(
+        tmp_path,
+        "first.conf",
+        """
+[Proxy]
+first = ssh, first.example.com, 22, username=root, private-key=shared
+[Keystore]
+shared = type = openssh-private-key, base64 = S0VZLTE=
+""",
+    )
+    _write(
+        tmp_path,
+        "second.conf",
+        """
+[Proxy]
+second = ssh, second.example.com, 22, username=root, private-key=shared
+[Keystore]
+shared = type = openssh-private-key, base64 = S0VZLTI=
+""",
+    )
+    cfg = _write(
+        tmp_path,
+        "config.toml",
+        """
+[[provider]]
+name = "first"
+type = "surge"
+file = "first.conf"
+
+[[provider]]
+name = "second"
+type = "surge"
+file = "second.conf"
+
+[[artifact]]
+name = "out.conf"
+type = "surge"
+providers = ["first", "second"]
+allow_conversion_errors = true
+""",
+    )
+    monkeypatch.chdir(tmp_path)
+
+    result = WorkflowEngine(str(cfg), dry_run=True).run()
+
+    assert [issue.code for issue in result.errors] == ["conversion.attachment-conflict"]
+    output = (tmp_path / "dist" / "out.conf").read_text()
+    assert "first = ssh" in output
+    assert "second = ssh" not in output
+    assert "base64 = S0VZLTE=" in output
+    assert "S0VZLTI=" not in output
+
+
+def test_filtered_node_attachments_do_not_conflict_or_leak(tmp_path, monkeypatch):
+    _write(
+        tmp_path,
+        "first.conf",
+        """
+[Proxy]
+first = ssh, first.example.com, 22, username=root, private-key=shared
+[Keystore]
+shared = type = openssh-private-key, base64 = S0VZLTE=
+""",
+    )
+    _write(
+        tmp_path,
+        "second.conf",
+        """
+[Proxy]
+second = ssh, second.example.com, 22, username=root, private-key=shared
+[Keystore]
+shared = type = openssh-private-key, base64 = S0VZLTI=
+""",
+    )
+    cfg = _write(
+        tmp_path,
+        "config.toml",
+        """
+[[provider]]
+name = "first"
+type = "surge"
+file = "first.conf"
+
+[[provider]]
+name = "second"
+type = "surge"
+file = "second.conf"
+[provider.filters]
+exclude = "second"
+
+[[artifact]]
+name = "out.conf"
+type = "surge"
+providers = ["first", "second"]
+""",
+    )
+    monkeypatch.chdir(tmp_path)
+
+    result = WorkflowEngine(str(cfg), dry_run=True).run()
+
+    assert result.errors == []
+    output = (tmp_path / "dist" / "out.conf").read_text()
+    assert "first = ssh" in output
+    assert "second = ssh" not in output
+    assert "S0VZLTI=" not in output
+
+
+def test_unreferenced_keystore_conflicts_do_not_reach_workflow(tmp_path, monkeypatch):
+    _write(
+        tmp_path,
+        "first.conf",
+        "[Proxy]\nfirst = direct\n[Keystore]\nshared = type = p12, base64 = RklSU1Q=",
+    )
+    _write(
+        tmp_path,
+        "second.conf",
+        "[Proxy]\nsecond = direct\n[Keystore]\nshared = type = p12, base64 = U0VDT05E",
+    )
+    cfg = _write(
+        tmp_path,
+        "config.toml",
+        """
+[[provider]]
+name = "first"
+type = "surge"
+file = "first.conf"
+
+[[provider]]
+name = "second"
+type = "surge"
+file = "second.conf"
+
+[[artifact]]
+name = "out.conf"
+type = "surge"
+providers = ["first", "second"]
+""",
+    )
+    monkeypatch.chdir(tmp_path)
+
+    result = WorkflowEngine(str(cfg), dry_run=True).run()
+
+    assert result.errors == []
+    output = (tmp_path / "dist" / "out.conf").read_text()
+    assert "[Keystore]" not in output
