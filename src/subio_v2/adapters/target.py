@@ -187,76 +187,58 @@ class TargetValidationService:
                     )
                 )
 
-            for source_dialect, extension in node.source_extensions.items():
-                if source_dialect == self.target_context.dialect:
-                    continue
-                fields = extension_semantic_fields(extension)
+            def record_dropped(
+                fields: list[str] | tuple[str, ...],
+                issue_field: str,
+                *,
+                prefix: str = "",
+            ) -> None:
                 if not fields:
-                    continue
+                    return
                 noun = "field" if len(fields) == 1 else "fields"
+                label = f"{prefix} {noun}" if prefix else noun
                 issues.append(
                     self.issue_for_node(
                         node,
                         IssueSeverity.WARNING,
-                        f"Dropped unsupported {noun}: " + ", ".join(fields),
-                        field=f"source_extensions.{source_dialect}",
+                        f"Dropped unsupported {label}: " + ", ".join(fields),
+                        field=issue_field,
                         stage="conversion",
                         code="conversion.unconsumed-source-field",
                     )
                 )
+
+            for source_dialect, extension in node.source_extensions.items():
+                if source_dialect != self.target_context.dialect:
+                    record_dropped(
+                        extension_semantic_fields(extension),
+                        f"source_extensions.{source_dialect}",
+                    )
 
             source_context = node.source_context
-            smux = getattr(node, "smux", None)
-            if (smux is not None and smux.extra and source_context is not None
-                    and source_context.dialect != self.target_context.dialect):
-                smux_fields = sorted(smux.extra)
-                noun = "field" if len(smux_fields) == 1 else "fields"
-                issues.append(self.issue_for_node(
-                    node, IssueSeverity.WARNING,
-                    f"Dropped unsupported SMUX {noun}: " + ", ".join(smux_fields),
-                    field=f"smux.extra.{source_context.dialect}", stage="conversion",
-                    code="conversion.unconsumed-source-field",
-                ))
             if (
-                node.extra
-                and source_context is not None
+                source_context is not None
                 and source_context.dialect != self.target_context.dialect
             ):
-                extra_fields = sorted(node.extra)
-                noun = "field" if len(extra_fields) == 1 else "fields"
-                issues.append(
-                    self.issue_for_node(
-                        node,
-                        IssueSeverity.WARNING,
-                        f"Dropped unsupported {noun}: " + ", ".join(extra_fields),
-                        field=f"extra.{source_context.dialect}",
-                        stage="conversion",
-                        code="conversion.unconsumed-source-field",
+                source_dialect = source_context.dialect
+                smux = getattr(node, "smux", None)
+                if smux is not None and smux.extra:
+                    record_dropped(
+                        sorted(smux.extra),
+                        f"smux.extra.{source_dialect}",
+                        prefix="SMUX",
                     )
-                )
-
-            transport = getattr(node, "transport", None)
-            if (
-                transport is not None
-                and getattr(transport, "extra", None)
-                and source_context is not None
-                and source_context.dialect != self.target_context.dialect
-            ):
-                fields = sorted(
-                    f"transport.{block}.{key}"
-                    for block, values in transport.extra.items()
-                    for key in values
-                )
-                noun = "field" if len(fields) == 1 else "fields"
-                issues.append(
-                    self.issue_for_node(
-                        node,
-                        IssueSeverity.WARNING,
-                        f"Dropped unsupported {noun}: " + ", ".join(fields),
-                        field=f"transport.extra.{source_context.dialect}",
-                        stage="conversion",
-                        code="conversion.unconsumed-source-field",
+                if node.extra:
+                    record_dropped(sorted(node.extra), f"extra.{source_dialect}")
+                transport = getattr(node, "transport", None)
+                if transport is not None and getattr(transport, "extra", None):
+                    record_dropped(
+                        sorted(
+                            f"transport.{block}.{key}"
+                            for block, values in transport.extra.items()
+                            for key in values
+                        ),
+                        f"transport.extra.{source_dialect}",
                     )
-                )
 
         return supported_nodes, issues

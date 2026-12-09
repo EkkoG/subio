@@ -39,22 +39,11 @@ class SurgeProtocolParseContext:
         return None if value is None else int(value)
 
     def build_tls(self, *, enabled: bool = False) -> TLSSettings:
-        values = self.values
-        sni = values.get("sni")
-        alpn = values.get("alpn")
-        return TLSSettings(
+        return _surge_tls(
+            self.values,
             enabled=enabled or self.get_bool("tls", False),
-            server_name=None if sni == "off" else sni,
             skip_cert_verify=self.get_bool("skip-cert-verify", False),
-            alpn=(
-                [item.strip() for item in alpn.split(",")]
-                if alpn and "," in alpn
-                else ([alpn] if alpn else None)
-            ),
-            sni_disabled=sni == "off",
-            verify_name=values.get("server-cert-verify-name"),
-            certificate_sha256=values.get("server-cert-fingerprint-sha256"),
-            client_cert_ref=values.get("client-cert"),
+            strip_single_alpn=False,
         )
 
     def build_transport(self) -> TransportSettings:
@@ -136,22 +125,31 @@ def _serialize_headers(headers: dict[str, str], *, separator: str, field: str) -
 
 def _parameter_bool(values: dict[str, str], key: str, *, default: bool = False) -> bool:
     value = values.get(key)
-    if value is None:
-        return default
-    normalized = value.lower()
-    if normalized not in {"true", "false"}:
-        raise ValueError(f"{key} must be true or false")
-    return normalized == "true"
+    return default if value is None else _value_bool(value, key)
 
 
-def _surge_tls(values: dict[str, str], *, enabled: bool = True) -> TLSSettings:
+def _surge_tls(
+    values: dict[str, str],
+    *,
+    enabled: bool = True,
+    skip_cert_verify: bool | None = None,
+    strip_single_alpn: bool = True,
+) -> TLSSettings:
     sni = values.get("sni")
     alpn = values.get("alpn")
+    if alpn and ("," in alpn or strip_single_alpn):
+        alpn_list: list[str] | None = [part.strip() for part in alpn.split(",")]
+    else:
+        alpn_list = [alpn] if alpn else None
     return TLSSettings(
         enabled=enabled,
         server_name=None if sni == "off" else sni,
-        skip_cert_verify=values.get("skip-cert-verify") == "true",
-        alpn=[part.strip() for part in alpn.split(",")] if alpn else None,
+        skip_cert_verify=(
+            values.get("skip-cert-verify") == "true"
+            if skip_cert_verify is None
+            else skip_cert_verify
+        ),
+        alpn=alpn_list,
         sni_disabled=sni == "off",
         verify_name=values.get("server-cert-verify-name"),
         certificate_sha256=values.get("server-cert-fingerprint-sha256"),

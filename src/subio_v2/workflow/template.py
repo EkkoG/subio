@@ -10,8 +10,7 @@ import jinja2
 import yaml
 from jinja2.loaders import split_template_path
 
-from subio_v2.adapters.catalog import get_representation
-from subio_v2.adapters.representation import FormatRepresentation
+from subio_v2.adapters.catalog import FormatRepresentation, get_representation
 from subio_v2.core.errors import TemplateRenderError
 from subio_v2.core.nodes import Node
 from subio_v2.core.parameters import MissingParameterError
