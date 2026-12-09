@@ -84,6 +84,7 @@ class ArtifactGenerationService:
         provider_node_names: Mapping[str, frozenset[str]] | None = None,
         selector_engine: SelectorEngine | None = None,
         compute_digests: bool = True,
+        emit_logs: bool = True,
     ):
         self.config = config
         self.providers = providers
@@ -101,6 +102,7 @@ class ArtifactGenerationService:
             else SelectorEngine(config.selectors)
         )
         self.compute_digests = compute_digests
+        self.emit_logs = emit_logs
 
     def generate(self) -> ArtifactGenerationResult:
         drafts: list[ArtifactDraft] = []
@@ -109,31 +111,29 @@ class ArtifactGenerationService:
         summaries: list[ArtifactSummary] = []
         filenames: set[str] = set()
         global_filter = self.config.filters
-        work_items: list[tuple[ArtifactConfig, str | None]] = []
-        for artifact_config in self.config.artifacts:
-            if artifact_config.users:
-                for username in artifact_config.users:
-                    work_items.append((artifact_config, username))
-            else:
-                work_items.append((artifact_config, artifact_config.user or None))
+        work_items = [
+            (artifact_config, output_name, username)
+            for artifact_config in self.config.artifacts
+            for output_name, username in artifact_config.output_names()
+        ]
 
-        if work_items:
-            output_names = [
-                cfg.name.replace("{user}", username) if username else cfg.name
-                for cfg, username in work_items
-            ]
+        if self.emit_logs and work_items:
             name_width = compute_column_width(
-                output_names, min_width=16, max_width=36
+                (output_name for _, output_name, _ in work_items),
+                min_width=16,
+                max_width=36,
             )
             type_width = compute_column_width(
-                (cfg.artifact_type for cfg, _ in work_items), min_width=6, max_width=12
+                (cfg.artifact_type for cfg, _, _ in work_items),
+                min_width=6,
+                max_width=12,
             )
             logger.section("Artifacts", len(work_items))
         else:
             name_width = 16
             type_width = 6
 
-        for artifact_config, username in work_items:
+        for artifact_config, _, username in work_items:
             result = self._generate_one(
                 artifact_config,
                 global_filter,
@@ -149,6 +149,23 @@ class ArtifactGenerationService:
             issues=tuple(issues),
             upload_requests=tuple(upload_requests),
             summaries=tuple(summaries),
+        )
+
+    def generate_one(
+        self,
+        artifact_config: ArtifactConfig,
+        username: str | None = None,
+    ) -> ArtifactGenerationResult:
+        draft, artifact_issues, upload_request, summary = self._generate_one(
+            artifact_config,
+            self.config.filters,
+            username,
+        )
+        return ArtifactGenerationResult(
+            drafts=(draft,),
+            issues=artifact_issues,
+            upload_requests=(upload_request,) if upload_request is not None else (),
+            summaries=(summary,),
         )
 
     @staticmethod
@@ -258,18 +275,19 @@ class ArtifactGenerationService:
             known_node_names=known_node_names,
         )
         if any(issue.severity == IssueSeverity.ERROR for issue in preflight_issues):
-            logger.item(
-                "✗",
-                "error",
-                actual_filename,
-                [
-                    (pad_display(artifact_type, type_width), "badge"),
-                    ("validation failed", "error"),
-                ],
-                label_width=name_width,
-                level="error",
-            )
-            BaseEmitter.log_issues(preflight_issues)
+            if self.emit_logs:
+                logger.item(
+                    "✗",
+                    "error",
+                    actual_filename,
+                    [
+                        (pad_display(artifact_type, type_width), "badge"),
+                        ("validation failed", "error"),
+                    ],
+                    label_width=name_width,
+                    level="error",
+                )
+                BaseEmitter.log_issues(preflight_issues)
             raise ArtifactGenerationError(
                 f"Node validation failed for '{display_name}'",
                 issues=preflight_issues,
@@ -335,54 +353,24 @@ class ArtifactGenerationService:
             else len((draft.content if draft is not None else rendered_content).encode("utf-8"))
         )
 
-        meta_parts = [format_bytes(byte_size)]
-        if username and "{user}" not in name:
-            meta_parts.append(f"user: {username}")
-
-        issue_parts: list[str] = []
-        if warnings:
-            issue_parts.append(format_count(len(warnings), "warning"))
-        if errors:
-            label = format_count(len(errors), "error")
-            issue_parts.append(f"{label} (ignored)" if allow_errors else label)
-
-        columns: list[tuple[str, str]] = [
-            (pad_display(artifact_type, type_width), "badge"),
-            (
-                pad_display(
-                    format_count(len(emission.supported_nodes), "node"),
-                    10,
-                    align="right",
-                ),
-                "warning" if not emission.supported_nodes else "none",
-            ),
-            (" · ".join(meta_parts), "dim"),
-        ]
-        if encrypted:
-            columns.append(("age", "tag"))
-        if issue_parts:
-            columns.append(
-                (" · ".join(issue_parts), "error" if blocking_error else "warning")
+        if self.emit_logs:
+            self._log_artifact_row(
+                actual_filename=actual_filename,
+                name=name,
+                artifact_type=artifact_type,
+                username=username,
+                supported_count=len(emission.supported_nodes),
+                byte_size=byte_size,
+                encrypted=encrypted,
+                warnings=warnings,
+                errors=errors,
+                allow_errors=allow_errors,
+                blocking_error=blocking_error,
+                empty_error=empty_error,
+                artifact_issues=artifact_issues,
+                name_width=name_width,
+                type_width=type_width,
             )
-        elif empty_error:
-            columns.append(("no nodes", "error"))
-
-        if blocking_error or empty_error:
-            icon, icon_style, row_level = "✗", "error", "error"
-        elif warnings or errors:
-            icon, icon_style, row_level = "!", "warning", "warning"
-        else:
-            icon, icon_style, row_level = "✓", "success", "info"
-
-        logger.item(
-            icon,
-            icon_style,
-            actual_filename,
-            columns,
-            label_width=name_width,
-            level=row_level,
-        )
-        BaseEmitter.log_issues(artifact_issues)
 
         if blocking_error:
             raise ArtifactGenerationError(
@@ -548,3 +536,67 @@ class ArtifactGenerationService:
                     f"Failed to encrypt artifact '{actual_filename}': {exc}"
                 ) from exc
         return ArtifactDraft(actual_filename, final_content)
+
+    @staticmethod
+    def _log_artifact_row(
+        *,
+        actual_filename: str,
+        name: str,
+        artifact_type: str,
+        username: str | None,
+        supported_count: int,
+        byte_size: int,
+        encrypted: bool,
+        warnings: list[ConversionIssue],
+        errors: list[ConversionIssue],
+        allow_errors: bool,
+        blocking_error: bool,
+        empty_error: bool,
+        artifact_issues: list[ConversionIssue],
+        name_width: int,
+        type_width: int,
+    ) -> None:
+        meta_parts = [format_bytes(byte_size)]
+        if username and "{user}" not in name:
+            meta_parts.append(f"user: {username}")
+
+        issue_parts: list[str] = []
+        if warnings:
+            issue_parts.append(format_count(len(warnings), "warning"))
+        if errors:
+            label = format_count(len(errors), "error")
+            issue_parts.append(f"{label} (ignored)" if allow_errors else label)
+
+        columns: list[tuple[str, str]] = [
+            (pad_display(artifact_type, type_width), "badge"),
+            (
+                pad_display(format_count(supported_count, "node"), 10, align="right"),
+                "warning" if not supported_count else "none",
+            ),
+            (" · ".join(meta_parts), "dim"),
+        ]
+        if encrypted:
+            columns.append(("age", "tag"))
+        if issue_parts:
+            columns.append(
+                (" · ".join(issue_parts), "error" if blocking_error else "warning")
+            )
+        elif empty_error:
+            columns.append(("no nodes", "error"))
+
+        if blocking_error or empty_error:
+            icon, icon_style, row_level = "✗", "error", "error"
+        elif warnings or errors:
+            icon, icon_style, row_level = "!", "warning", "warning"
+        else:
+            icon, icon_style, row_level = "✓", "success", "info"
+
+        logger.item(
+            icon,
+            icon_style,
+            actual_filename,
+            columns,
+            label_width=name_width,
+            level=row_level,
+        )
+        BaseEmitter.log_issues(artifact_issues)

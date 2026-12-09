@@ -93,6 +93,13 @@ class ProviderLoadResult:
     summaries: dict[str, ProviderSummary] = field(default_factory=dict)
     known_node_names: dict[str, frozenset[str]] = field(default_factory=dict)
 
+    def update(self, other: "ProviderLoadResult") -> None:
+        self.providers.update(other.providers)
+        self.issues.update(other.issues)
+        self.metadata.update(other.metadata)
+        self.summaries.update(other.summaries)
+        self.known_node_names.update(other.known_node_names)
+
 
 @dataclass(frozen=True)
 class PreparedProvider:
@@ -103,6 +110,9 @@ class PreparedProvider:
     _document: object = field(default=None, repr=False)
     content_bytes: int = field(default=0, repr=False)
     decrypted: bool = field(default=False, repr=False)
+
+    def take_static(self) -> ProviderLoadResult | None:
+        return self._static
 
     def bind(self, parameters: Mapping[str, ParameterValue]) -> ProviderLoadResult:
         if self._static is not None:
@@ -136,20 +146,6 @@ class ProviderLoaderService:
         self.config_path = config_path
         self.global_age_secret_key = global_age_secret_key
         self._prepared_content: dict[tuple[str | None, ...], bytes] = {}
-        self._show_section = True
-        self._name_width: int | None = None
-        self._type_width: int | None = None
-
-    def configure_layout(
-        self,
-        *,
-        show_section: bool = True,
-        name_width: int | None = None,
-        type_width: int | None = None,
-    ) -> None:
-        self._show_section = show_section
-        self._name_width = name_width
-        self._type_width = type_width
 
     def prepare(
         self, config: ProviderConfig, remote_loader: RunRemoteLoader
@@ -219,29 +215,6 @@ class ProviderLoaderService:
             decrypted=was_encrypted,
         )
 
-    @staticmethod
-    def log_prepared_provider(
-        config: ProviderConfig,
-        prepared: PreparedProvider,
-        *,
-        name_width: int,
-        type_width: int,
-    ) -> None:
-        source_label = config.file or "remote"
-        meta_parts = [
-            source_label,
-            format_bytes(prepared.content_bytes),
-            prepared.content_sha256[:8],
-        ]
-        columns: list[tuple[str, str]] = [
-            (pad_display(config.provider_type, type_width), "badge"),
-            (pad_display("template", 10, align="right"), "tag"),
-            (" · ".join(meta_parts), "dim"),
-        ]
-        if prepared.decrypted:
-            columns.append(("age", "tag"))
-        logger.item("·", "info", config.name, columns, label_width=name_width)
-
     def load(
         self,
         config: RunConfig,
@@ -249,38 +222,41 @@ class ProviderLoaderService:
         *,
         parameters: Mapping[str, ParameterValue] | None = None,
     ) -> ProviderLoadResult:
-        if parameters is None and any(item.parameterized for item in config.providers):
+        result, _ = self.load_batch(
+            config,
+            remote_loader,
+            parameters=parameters,
+            defer_parameterized=False,
+        )
+        return result
+
+    def load_batch(
+        self,
+        config: RunConfig,
+        remote_loader: RunRemoteLoader,
+        *,
+        parameters: Mapping[str, ParameterValue] | None = None,
+        defer_parameterized: bool = False,
+    ) -> tuple[ProviderLoadResult, dict[str, PreparedProvider]]:
+        if (
+            not defer_parameterized
+            and parameters is None
+            and any(item.parameterized for item in config.providers)
+        ):
             raise ProviderLoadError("Parameterized providers require runtime bindings")
-        providers: dict[str, list[Node]] = {}
-        provider_issues: dict[str, list[ConversionIssue]] = {}
-        provider_metadata: dict[str, RemoteMetadata] = {}
-        provider_summaries: dict[str, ProviderSummary] = {}
-        known_node_names: dict[str, frozenset[str]] = {}
+        loaded = ProviderLoadResult({}, {})
+        deferred: dict[str, PreparedProvider] = {}
         total = len(config.providers)
         if not total:
-            return ProviderLoadResult(
-                providers,
-                provider_issues,
-                provider_metadata,
-                provider_summaries,
-                known_node_names,
-            )
-        resolved_name_width = (
-            self._name_width
-            if self._name_width is not None
-            else compute_column_width(
-                (item.name for item in config.providers), min_width=14, max_width=32
-            )
+            return loaded, deferred
+
+        name_width = compute_column_width(
+            (item.name for item in config.providers), min_width=14, max_width=32
         )
-        resolved_type_width = (
-            self._type_width
-            if self._type_width is not None
-            else compute_column_width(
-                (item.provider_type for item in config.providers), min_width=6, max_width=12
-            )
+        type_width = compute_column_width(
+            (item.provider_type for item in config.providers), min_width=6, max_width=12
         )
-        if self._show_section:
-            logger.section("Providers", total)
+        logger.section("Providers", total)
         with logger.status("Loading providers...") as status:
             for index, provider_config in enumerate(config.providers, start=1):
                 name = provider_config.name
@@ -289,10 +265,21 @@ class ProviderLoaderService:
                     f"Loading provider {index}/{total}: {name} ({provider_type})"
                 )
                 started_at = time.monotonic()
+                if defer_parameterized and provider_config.parameterized:
+                    prepared = self.prepare(provider_config, remote_loader)
+                    deferred[name] = prepared
+                    self._log_prepared_row(
+                        provider_config,
+                        prepared,
+                        name_width=name_width,
+                        type_width=type_width,
+                    )
+                    continue
                 try:
-                    prepared = self._prepare(provider_config, remote_loader, snapshot=False)
-                    # A one-shot load owns this result; no reusable snapshot needs a copy.
-                    result = prepared._static
+                    prepared = self._prepare(
+                        provider_config, remote_loader, snapshot=False
+                    )
+                    result = prepared.take_static()
                     if result is None:
                         try:
                             result = prepared.bind(parameters or {})
@@ -306,62 +293,87 @@ class ProviderLoaderService:
                         "error",
                         name,
                         [
-                            (pad_display(provider_type, resolved_type_width), "badge"),
+                            (pad_display(provider_type, type_width), "badge"),
                             (friendly_error_reason(exc), "error"),
                         ],
-                        label_width=resolved_name_width,
+                        label_width=name_width,
                         level="error",
                     )
                     raise
                 elapsed = time.monotonic() - started_at
-                nodes = result.providers[name]
-                provider_issues.update(result.issues)
-                provider_metadata.update(result.metadata)
-                provider_summaries.update(result.summaries)
-                known_node_names.update(result.known_node_names)
-                meta_parts: list[str] = []
-                if provider_config.url:
-                    state = prepared.metadata.state if prepared.metadata else "network"
-                    state_label = {
-                        "memory": "reused",
-                        "cache": "cached",
-                        "not-modified": "cached (304)",
-                        "stale": "stale cache",
-                    }.get(state, "remote")
-                    meta_parts.append(state_label)
-                elif provider_config.file:
-                    meta_parts.append(provider_config.file)
-                meta_parts.append(format_bytes(prepared.content_bytes))
-                meta_parts.append(prepared.content_sha256[:8])
-                if provider_config.url and (
-                    prepared.metadata is None or prepared.metadata.state == "network"
-                ):
-                    meta_parts.append(format_duration(elapsed))
-                columns: list[tuple[str, str]] = [
-                    (pad_display(provider_type, resolved_type_width), "badge"),
-                    (
-                        pad_display(format_count(len(nodes), "node"), 10, align="right"),
-                        "warning" if not nodes else "none",
-                    ),
-                    (" · ".join(meta_parts), "dim"),
-                ]
-                if prepared.decrypted:
-                    columns.append(("age", "tag"))
-                logger.item(
-                    "✓",
-                    "success",
-                    name,
-                    columns,
-                    label_width=resolved_name_width,
+                loaded.update(result)
+                self._log_loaded_row(
+                    provider_config,
+                    prepared,
+                    len(result.providers[name]),
+                    elapsed,
+                    name_width=name_width,
+                    type_width=type_width,
                 )
-                providers[name] = nodes
-        return ProviderLoadResult(
-            providers,
-            provider_issues,
-            provider_metadata,
-            provider_summaries,
-            known_node_names,
-        )
+        return loaded, deferred
+
+    @staticmethod
+    def _log_prepared_row(
+        config: ProviderConfig,
+        prepared: PreparedProvider,
+        *,
+        name_width: int,
+        type_width: int,
+    ) -> None:
+        meta_parts = [
+            config.file or "remote",
+            format_bytes(prepared.content_bytes),
+            prepared.content_sha256[:8],
+        ]
+        columns: list[tuple[str, str]] = [
+            (pad_display(config.provider_type, type_width), "badge"),
+            (pad_display("template", 10, align="right"), "tag"),
+            (" · ".join(meta_parts), "dim"),
+        ]
+        if prepared.decrypted:
+            columns.append(("age", "tag"))
+        logger.item("·", "info", config.name, columns, label_width=name_width)
+
+    @staticmethod
+    def _log_loaded_row(
+        config: ProviderConfig,
+        prepared: PreparedProvider,
+        node_count: int,
+        elapsed: float,
+        *,
+        name_width: int,
+        type_width: int,
+    ) -> None:
+        meta_parts: list[str] = []
+        if config.url:
+            state = prepared.metadata.state if prepared.metadata else "network"
+            meta_parts.append(
+                {
+                    "memory": "reused",
+                    "cache": "cached",
+                    "not-modified": "cached (304)",
+                    "stale": "stale cache",
+                }.get(state, "remote")
+            )
+        elif config.file:
+            meta_parts.append(config.file)
+        meta_parts.append(format_bytes(prepared.content_bytes))
+        meta_parts.append(prepared.content_sha256[:8])
+        if config.url and (
+            prepared.metadata is None or prepared.metadata.state == "network"
+        ):
+            meta_parts.append(format_duration(elapsed))
+        columns: list[tuple[str, str]] = [
+            (pad_display(config.provider_type, type_width), "badge"),
+            (
+                pad_display(format_count(node_count, "node"), 10, align="right"),
+                "warning" if not node_count else "none",
+            ),
+            (" · ".join(meta_parts), "dim"),
+        ]
+        if prepared.decrypted:
+            columns.append(("age", "tag"))
+        logger.item("✓", "success", config.name, columns, label_width=name_width)
 
     @staticmethod
     def _finish_parse(

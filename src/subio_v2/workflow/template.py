@@ -1,5 +1,6 @@
 """Render artifact templates with data-only ruleset callables."""
 
+import os
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from types import CodeType, MappingProxyType
@@ -132,6 +133,15 @@ def _plain_data(value):
 
 def _template_name(name: str) -> str:
     return "/".join(split_template_path(name))
+
+
+def resolve_template_dir(config_path: str) -> tuple[str, bool]:
+    """Return (template_dir, is_fallback_root) for a config path."""
+    config_dir = os.path.dirname(os.path.abspath(config_path))
+    template_dir = os.path.join(config_dir, "template")
+    if os.path.isdir(template_dir):
+        return template_dir, False
+    return config_dir, True
 
 
 class _CapturedTemplateLoader(jinja2.BaseLoader):

@@ -1,6 +1,6 @@
 import os
 import time
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 
 from subio_v2.core.errors import ConfigError
@@ -9,7 +9,6 @@ from subio_v2.core.results import (
     WorkflowResult,
 )
 from subio_v2.infrastructure.logging import (
-    compute_column_width,
     format_count,
     format_duration,
     logger,
@@ -38,7 +37,7 @@ from subio_v2.workflow.publish import (
     managed_orphans,
     read_manifest,
 )
-from subio_v2.workflow.template import TemplateRenderer
+from subio_v2.workflow.template import TemplateRenderer, resolve_template_dir
 from subio_v2.workflow.uploader import GistBatchUploader, queue_upload_requests
 
 
@@ -87,12 +86,8 @@ class WorkflowEngine:
 
         # Template Renderer
         config_dir = os.path.dirname(os.path.abspath(self.config_path))
-        template_dir = os.path.join(config_dir, "template")
+        template_dir, _ = resolve_template_dir(self.config_path)
         snippet_dir = os.path.join(config_dir, "snippet")
-
-        if not os.path.isdir(template_dir):
-            # Fallback or just use config dir
-            template_dir = config_dir
         self.renderer = TemplateRenderer(template_dir)
 
         # Local snippets are static; remote rulesets are rebuilt for every run.
@@ -196,38 +191,9 @@ class WorkflowEngine:
             provider_service = ProviderLoaderService(
                 self.config_path, self.global_age_secret_key
             )
-            all_providers = self.config.providers
-            name_width = compute_column_width(
-                (item.name for item in all_providers), min_width=14, max_width=32
+            provider_result, prepared_providers = provider_service.load_batch(
+                self.config, remote_loader, defer_parameterized=True
             )
-            type_width = compute_column_width(
-                (item.provider_type for item in all_providers), min_width=6, max_width=12
-            )
-            if all_providers:
-                logger.section("Providers", len(all_providers))
-            prepared_providers = {}
-            for item in all_providers:
-                if item.parameterized:
-                    prepared = provider_service.prepare(item, remote_loader)
-                    provider_service.log_prepared_provider(
-                        item, prepared, name_width=name_width, type_width=type_width
-                    )
-                    prepared_providers[item.name] = prepared
-            ordinary_config = (
-                replace(
-                    self.config,
-                    providers=tuple(
-                        item for item in all_providers if not item.parameterized
-                    ),
-                )
-                if prepared_providers else self.config
-            )
-            provider_service.configure_layout(
-                show_section=False,
-                name_width=name_width,
-                type_width=type_width,
-            )
-            provider_result = provider_service.load(ordinary_config, remote_loader)
             artifact_result = ArtifactGenerationService(
                 self.config,
                 provider_result.providers,

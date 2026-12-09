@@ -28,7 +28,7 @@ from subio_v2.workflow.providers import (
     ProviderLoaderService,
     ProviderLoadResult,
 )
-from subio_v2.workflow.template import PreparedTemplates
+from subio_v2.workflow.template import PreparedTemplates, resolve_template_dir
 
 if TYPE_CHECKING:
     from subio_v2.workflow.selectors import SelectorEngine
@@ -81,28 +81,22 @@ class PreparedArtifact:
         if selected is None:
             raise ConfigError("Unknown subscription filename")
         parameters = MappingProxyType(dict(parameters))
+        request_artifact = replace(
+            artifact,
+            users=(),
+            user=selected[1],
+            upload=(),
+            options=MappingProxyType(copy.deepcopy(dict(artifact.options))),
+        )
         config = replace(
             self._config,
-            artifacts=(
-                replace(
-                    artifact,
-                    users=(),
-                    user=selected[1],
-                    upload=(),
-                    options=MappingProxyType(copy.deepcopy(dict(artifact.options))),
-                ),
-            ),
+            artifacts=(request_artifact,),
             uploaders=(),
             options=MappingProxyType(copy.deepcopy(dict(self._config.options))),
         )
         providers = ProviderLoadResult({}, {})
         for prepared in self._providers:
-            bound = prepared.bind(parameters)
-            providers.providers.update(bound.providers)
-            providers.issues.update(bound.issues)
-            providers.metadata.update(bound.metadata)
-            providers.summaries.update(bound.summaries)
-            providers.known_node_names.update(bound.known_node_names)
+            providers.update(prepared.bind(parameters))
         result = ArtifactGenerationService(
             config,
             providers.providers,
@@ -114,7 +108,8 @@ class PreparedArtifact:
             provider_node_names=providers.known_node_names,
             selector_engine=self._selector_engine,
             compute_digests=False,
-        ).generate()
+            emit_logs=False,
+        ).generate_one(request_artifact, selected[1])
         return PreparedRenderResult(providers, result)
 
 
@@ -252,11 +247,7 @@ def prepare_resources(
                 else:
                     if service_logger:
                         service_logger.debug(f"Provider {item.name!r} prepared ({time.monotonic() - started:.3f}s)")
-        template_dir = os.path.join(config_dir, "template")
-        fallback_root = False
-        if not os.path.isdir(template_dir):
-            template_dir = config_dir
-            fallback_root = True
+        template_dir, fallback_root = resolve_template_dir(config_path)
         roots = {item.template for item in config.artifacts if item.template}
         templates = PreparedTemplates(
             MappingProxyType({}), MappingProxyType({}), frozenset()
