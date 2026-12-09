@@ -1,6 +1,8 @@
 """Shared checks composed by concrete target contracts."""
 
-from subio_v2.core.dialect import extension_semantic_fields
+from collections.abc import Mapping
+from typing import Any
+
 from subio_v2.core.nodes import (
     Network,
     Node,
@@ -10,6 +12,26 @@ from subio_v2.core.nodes import (
     TUICNode,
 )
 from subio_v2.core.results import IssueDraft, IssueSeverity
+
+
+def extension_semantic_fields(extension: Mapping[str, Any]) -> tuple[str, ...]:
+    """Return source-only semantic fields without exposing attachment metadata."""
+    fields = {
+        str(field)
+        for field in extension.get("semantic_fields", [])
+        if isinstance(field, str) and field
+    }
+    parameters = extension.get("parameters", [])
+    if isinstance(parameters, list):
+        for item in parameters:
+            if (
+                isinstance(item, (list, tuple))
+                and item
+                and isinstance(item[0], str)
+                and item[0]
+            ):
+                fields.add(item[0])
+    return tuple(sorted(fields))
 
 
 def grpc_parameters(node: Node) -> list[IssueDraft]:

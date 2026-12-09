@@ -209,15 +209,6 @@ def test_offline_example_cli_end_to_end(tmp_path):
         "user-jp",
         "shared-trojan",
     ]
-    alias_project = tmp_path / "alias-example"
-    shutil.copytree(
-        EXAMPLE_DIR,
-        alias_project,
-        ignore=shutil.ignore_patterns("dist", "__pycache__"),
-    )
-    alias_run = run_subio(alias_project, executable_name="subio2")
-    assert alias_run.returncode == 0, alias_run.stdout + alias_run.stderr
-    assert {path.name for path in (alias_project / "dist").iterdir()} == expected
 
 
 def test_cli_failure_preserves_existing_dist(tmp_path):

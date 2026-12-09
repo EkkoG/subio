@@ -3,7 +3,7 @@ from subio_v2.adapters.catalog import (
     get_target,
     normalize_format,
 )
-from subio_v2.core.dialect import extension_semantic_fields
+from subio_v2.adapters.checks import extension_semantic_fields
 from subio_v2.core.nodes import Node, SourcePassthroughNode
 from subio_v2.core.results import (
     ConversionIssue,

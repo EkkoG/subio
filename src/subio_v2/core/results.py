@@ -52,12 +52,6 @@ class TargetCheckResult:
     def has_errors(self) -> bool:
         return any(issue.severity == IssueSeverity.ERROR for issue in self.warnings)
 
-    def has_warnings(self) -> bool:
-        return any(
-            issue.severity in {IssueSeverity.WARNING, IssueSeverity.INFO}
-            for issue in self.warnings
-        )
-
 
 @dataclass(frozen=True)
 class ConversionIssue:

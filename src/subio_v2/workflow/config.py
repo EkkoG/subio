@@ -74,7 +74,6 @@ class ProviderConfig:
     file: str | None = None
     user_agent: str | None = None
     age_secret_key: str | None = field(default=None, repr=False)
-    allow_unsafe_external: bool = False
     filters: FilterConfig | None = None
     rename: RenameConfig | None = None
     dialer_proxy: str | None = None
@@ -89,7 +88,6 @@ class ProviderConfig:
             file=value.get("file"),
             user_agent=value.get("user_agent"),
             age_secret_key=value.get("age_secret_key"),
-            allow_unsafe_external=value.get("allow_unsafe_external", False),
             filters=FilterConfig.from_mapping(value.get("filters")),
             rename=RenameConfig.from_mapping(value.get("rename")),
             dialer_proxy=value.get("dialer_proxy"),

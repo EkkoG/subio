@@ -11,7 +11,7 @@ from types import MappingProxyType
 from typing import TypeAlias
 
 from subio_v2.adapters.catalog import normalize_format
-from subio_v2.core.dialect import DialectContext, dialect_context_for_platform
+from subio_v2.core.dialect import DialectContext
 from subio_v2.core.results import ConversionIssue, IssueSeverity
 from subio_v2.core.rule_model import (
     BoundRule, LogicalExpression, ParameterizedRuleSet, Predicate,
@@ -41,7 +41,6 @@ class RuleOutputDialect:
     """Executable output contract for one rule target dialect."""
 
     name: str
-    context: DialectContext
     rule_types: frozenset[str]
     option_names: frozenset[str]
     lower_expression: LowerExpression
@@ -463,7 +462,6 @@ RULE_OUTPUT_DIALECTS: Mapping[str, RuleOutputDialect] = MappingProxyType(
     {
         "mihomo": RuleOutputDialect(
             name="mihomo",
-            context=dialect_context_for_platform("mihomo"),
             rule_types=MIHOMO_PREDICATES | {"MATCH", "AND", "OR", "NOT"},
             option_names=frozenset({"src", "no-resolve"}),
             line_prefix="- ",
@@ -472,7 +470,6 @@ RULE_OUTPUT_DIALECTS: Mapping[str, RuleOutputDialect] = MappingProxyType(
         ),
         "clash": RuleOutputDialect(
             name="clash",
-            context=dialect_context_for_platform("clash"),
             rule_types=_CLASH_RULE_TYPES,
             option_names=frozenset({"no-resolve"}),
             line_prefix="- ",
@@ -481,7 +478,6 @@ RULE_OUTPUT_DIALECTS: Mapping[str, RuleOutputDialect] = MappingProxyType(
         ),
         "stash": RuleOutputDialect(
             name="stash",
-            context=dialect_context_for_platform("stash"),
             rule_types=(STASH_PREDICATES - {"SCRIPT"}) | {"MATCH", "AND", "OR", "NOT"},
             option_names=frozenset({"no-resolve", "no-track"}),
             line_prefix="- ",
@@ -490,7 +486,6 @@ RULE_OUTPUT_DIALECTS: Mapping[str, RuleOutputDialect] = MappingProxyType(
         ),
         "surge": RuleOutputDialect(
             name="surge",
-            context=dialect_context_for_platform("surge"),
             rule_types=(SURGE_PREDICATES - {"SCRIPT"}) | {"FINAL", "AND", "OR", "NOT"},
             option_names=frozenset({"no-resolve", "extended-matching", "requires-resolve"}),
             option_prefixes=(
@@ -503,7 +498,6 @@ RULE_OUTPUT_DIALECTS: Mapping[str, RuleOutputDialect] = MappingProxyType(
         ),
         "dae": RuleOutputDialect(
             name="dae",
-            context=dialect_context_for_platform("dae"),
             rule_types=_DAE_RULE_TYPES,
             option_names=frozenset({"no-resolve"}),
             lower_expression=_lower_dae,
@@ -512,11 +506,6 @@ RULE_OUTPUT_DIALECTS: Mapping[str, RuleOutputDialect] = MappingProxyType(
         ),
     }
 )
-
-
-def get_rule_output_dialect(platform: str) -> RuleOutputDialect | None:
-    """Return the immutable output dialect for a public target name."""
-    return RULE_OUTPUT_DIALECTS.get(normalize_format(platform))
 
 
 RULE_OUTPUT_TARGETS = MappingProxyType({

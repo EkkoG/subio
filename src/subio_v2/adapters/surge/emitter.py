@@ -28,7 +28,6 @@ from subio_v2.core.nodes import (
     Node,
     ShadowsocksNode,
     Socks5Node,
-    SourcePassthroughNode,
     SSHNode,
     TailscaleNode,
     TrustTunnelNode,
@@ -276,8 +275,6 @@ class SurgeEmitter(BaseEmitter):
     ) -> str | None:
         if node_keystore_map is None:
             node_keystore_map = {}
-        if isinstance(node, SourcePassthroughNode):
-            return self._emit_source_passthrough_node(node)
         emitter = protocol_emitter
         if emitter is None:
             return None
@@ -303,137 +300,6 @@ class SurgeEmitter(BaseEmitter):
                 type=proxy_type,
                 positional=tuple(positional),
                 parameters=SurgeParameters(parameters),
-            )
-        )
-
-    def _emit_source_passthrough_node(self, node: SourcePassthroughNode) -> str:
-        record = node.raw
-        if not isinstance(record, SurgeProxyRecord):
-            raise ValueError("Source passthrough node does not contain a Surge record")
-
-        values = record.parameters.last_values
-
-        def bool_value(key: str, default: bool = False) -> bool:
-            value = values.get(key)
-            return value == "true" if value in {"true", "false"} else default
-
-        def optional_bool_value(key: str) -> bool | None:
-            value = values.get(key)
-            return value == "true" if value in {"true", "false"} else None
-
-        def optional_int_value(key: str) -> int | None:
-            value = values.get(key)
-            try:
-                return int(value) if value is not None else None
-            except ValueError:
-                return None
-
-        changed: dict[str, str | None] = {}
-
-        def record_change(
-            key: str, current: Any, original: Any, *, omit_false: bool = True
-        ) -> None:
-            if current == original:
-                return
-            if current is None or (current is False and omit_false):
-                changed[key] = None
-            elif isinstance(current, bool):
-                changed[key] = str(current).lower()
-            else:
-                changed[key] = str(current)
-
-        record_change("udp-relay", node.udp, bool_value("udp-relay"))
-        record_change("tfo", node.tfo, bool_value("tfo"))
-        if node.ip_version is not None or "ip-version" in values:
-            try:
-                emitted_ip_version = emit_surge_ip_version(node.ip_version)
-            except ValueError:
-                emitted_ip_version = node.ip_version
-            record_change("ip-version", emitted_ip_version, values.get("ip-version"))
-        record_change(
-            "underlying-proxy", node.dialer_proxy, values.get("underlying-proxy")
-        )
-        record_change("interface", node.interface_name, values.get("interface"))
-        options = node.surge_options
-        for key, current, original in (
-            (
-                "allow-other-interface",
-                options.allow_other_interface,
-                optional_bool_value("allow-other-interface"),
-            ),
-            (
-                "dns-follow-interface",
-                options.dns_follow_interface,
-                optional_bool_value("dns-follow-interface"),
-            ),
-            (
-                "no-error-alert",
-                options.no_error_alert,
-                optional_bool_value("no-error-alert"),
-            ),
-            ("hybrid", options.hybrid, values.get("hybrid")),
-            ("tos", options.tos, values.get("tos")),
-            ("ecn", options.ecn, values.get("ecn")),
-            ("block-quic", options.block_quic, values.get("block-quic")),
-            ("test-url", options.test_url, values.get("test-url")),
-            (
-                "test-timeout",
-                options.test_timeout,
-                optional_int_value("test-timeout"),
-            ),
-            ("test-udp", options.test_udp, values.get("test-udp")),
-        ):
-            record_change(
-                key,
-                current,
-                original,
-                omit_false=key
-                not in {
-                    "allow-other-interface",
-                    "dns-follow-interface",
-                    "no-error-alert",
-                },
-            )
-
-        replacements = {
-            key: SurgeParameter(key=key, value=value)
-            for key, value in changed.items()
-            if value is not None
-        }
-
-        parameters = list(record.parameters)
-        managed_keys = set(changed)
-        last_indexes = {
-            parameter.key: index
-            for index, parameter in enumerate(parameters)
-            if parameter.key in managed_keys
-        }
-        updated: list[SurgeParameter] = []
-        emitted_replacements: set[str] = set()
-        for index, parameter in enumerate(parameters):
-            if parameter.key not in managed_keys:
-                updated.append(parameter)
-                continue
-            replacement_value = changed[parameter.key]
-            if replacement_value is None:
-                continue
-            if index == last_indexes[parameter.key]:
-                updated.append(replacements[parameter.key])
-                emitted_replacements.add(parameter.key)
-            else:
-                updated.append(parameter)
-        updated.extend(
-            replacement
-            for key, replacement in replacements.items()
-            if key not in emitted_replacements
-        )
-
-        return serialize_proxy_line(
-            SurgeProxyRecord(
-                name=node.name,
-                type=record.type,
-                positional=record.positional,
-                parameters=SurgeParameters(updated),
             )
         )
 

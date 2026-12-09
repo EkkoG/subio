@@ -9,7 +9,6 @@ from subio_v2.core.nodes import (
     TailscaleNode,
     TrustTunnelNode,
 )
-from subio_v2.core.records import NodeRecord
 
 STAGE11_PROTOCOLS = {"tailscale", "masque", "trusttunnel"}
 
@@ -197,7 +196,7 @@ def test_tailscale_omitted_exit_node_semantics_are_not_guessed():
             mode=MasqueMode.H3_L4_PROXY,
             private_key="private",
             public_key="public",
-            record=NodeRecord(source_provider="mihomo-provider"),
+            source_provider="mihomo-provider",
         ),
         MasqueNode(
             name="surge-forward",
@@ -207,7 +206,7 @@ def test_tailscale_omitted_exit_node_semantics_are_not_guessed():
             mode=MasqueMode.FORWARD_PROXY,
             username="user",
             password="secret",
-            record=NodeRecord(source_provider="surge-provider"),
+            source_provider="surge-provider",
         ),
     ],
 )
@@ -233,7 +232,7 @@ def test_stash_trust_tunnel_diagnoses_platform_only_semantics():
         password="secret",
         websocket=True,
         headers="X-Test: value",
-        record=NodeRecord(source_provider="surge-provider"),
+        source_provider="surge-provider",
     )
 
     rejected = StashEmitter().emit_result([unsupported])
@@ -253,7 +252,7 @@ def test_stash_trust_tunnel_diagnoses_platform_only_semantics():
         username="user",
         password="secret",
         health_check=True,
-        record=NodeRecord(source_provider="mihomo-provider"),
+        source_provider="mihomo-provider",
     )
     warned = StashEmitter().emit_result([lossy])
 

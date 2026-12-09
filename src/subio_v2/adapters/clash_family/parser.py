@@ -13,7 +13,6 @@ from subio_v2.adapters.source_credentials import restrict_source_credentials
 from subio_v2.core.dialect import DialectContext
 from subio_v2.core.nodes import SourcePassthroughNode
 from subio_v2.core.parameters import ParameterValue, bind_document_parameters
-from subio_v2.core.records import NodeRecord
 from subio_v2.core.results import ConversionIssue, IssueSeverity, ParseResult
 
 
@@ -131,9 +130,8 @@ class ClashParser:
         if not desc:
             node = SourcePassthroughNode(
                 name=data.get("name", "Unknown"),
-                record=NodeRecord(
-                    opaque_type=str(node_type), opaque_raw=copy.deepcopy(data)
-                ),
+                original_type=str(node_type),
+                raw=copy.deepcopy(data),
                 server=data.get("server"),
                 port=data.get("port"),
                 udp=data.get("udp", True),

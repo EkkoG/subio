@@ -135,8 +135,7 @@ def test_user_override_cannot_add_local_key_reference(format_name, source_kind):
 def test_tailscale_interactive_state_needs_local_authority(source_kind, interactive):
     content = ("[Proxy]\nbad = tailscale, section-name=office\ngood = direct\n"
                "[Tailscale office]\n" + ("interactive-login=true" if interactive else "auth-key=synthetic"))
-    parsed = get_parser("surge", source_kind=source_kind,
-                        allow_unsafe_external=True).parse_result(content)
+    parsed = get_parser("surge", source_kind=source_kind).parse_result(content)
     allowed = not interactive or source_kind == "local"
     assert len(parsed.nodes) == (2 if allowed else 1)
     if allowed:

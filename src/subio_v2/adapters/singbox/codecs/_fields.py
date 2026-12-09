@@ -197,7 +197,11 @@ _ENDPOINT_COMMON_NODE_FIELDS = frozenset(
         "dialer_proxy",
         "interface_name",
         "routing_mark",
-        "record",
+        "original_name",
+        "extra",
+        "source_extensions",
+        "source_provider",
+        "source_context",
     }
 )
 

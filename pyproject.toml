@@ -31,7 +31,6 @@ server = [
 
 [project.scripts]
 subio = "subio_v2.main:main"
-subio2 = "subio_v2.main:main"
 
 [build-system]
 requires = ["hatchling"]

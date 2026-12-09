@@ -23,6 +23,15 @@ from subio_v2.core.nodes import (
 )
 from subio_v2.core.results import IssueDraft, IssueSeverity
 
+_LIFECYCLE_FIELDS = frozenset(
+    {
+        "original_name",
+        "extra",
+        "source_extensions",
+        "source_provider",
+        "source_context",
+    }
+)
 _ENDPOINT_KEYS = frozenset({"server", "server_port"})
 _COMMON_NODE_FIELDS = frozenset(
     {
@@ -36,10 +45,9 @@ _COMMON_NODE_FIELDS = frozenset(
         "dialer_proxy",
         "interface_name",
         "routing_mark",
-        "record",
     }
-)
-_MINIMAL_NODE_FIELDS = frozenset({"name", "type", "record"})
+) | _LIFECYCLE_FIELDS
+_MINIMAL_NODE_FIELDS = frozenset({"name", "type"}) | _LIFECYCLE_FIELDS
 _ADVANCED_TLS_ATTRS = (
     "client_fingerprint",
     "reality_opts",

@@ -184,18 +184,6 @@ def _validate_fingerprint(value: object, key: str) -> None:
         raise ValueError(f"{key} must contain exactly 64 hexadecimal characters")
 
 
-def _validate_external_parameters(values: Mapping[str, str]) -> None:
-    exec_value = values.get("exec")
-    if not isinstance(exec_value, str) or not exec_value.strip():
-        raise ValueError("External policy requires a non-empty exec parameter")
-    local_port = values.get("local-port")
-    if local_port is None:
-        raise ValueError("External policy requires a local-port parameter")
-    port = _strict_int(local_port, "local-port")
-    if not 1 <= port <= 65535:
-        raise ValueError("local-port must be between 1 and 65535")
-
-
 def validate_surge_parameters(values: Mapping[str, str], p_type: str) -> None:
     """Validate raw Surge key/value parameters before constructing a node."""
 
@@ -309,9 +297,6 @@ def validate_surge_parameters(values: Mapping[str, str], p_type: str) -> None:
             raise ValueError("underlying-proxy is only supported by proxy policies")
     if p_type in {"wireguard", "tailscale"} and "interface" in values:
         raise ValueError(f"interface is not supported by Surge {p_type}")
-
-    if p_type == "external":
-        _validate_external_parameters(values)
 
     if p_type == "vmess" and "encrypt-method" in values:
         if values["encrypt-method"] not in SURGE_VMESS_CIPHERS:

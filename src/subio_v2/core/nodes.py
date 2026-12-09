@@ -2,12 +2,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Optional, Union
 
-from subio_v2.core.records import NodeRecord
-
-if TYPE_CHECKING:
-    from subio_v2.core.dialect import DialectContext
+from subio_v2.core.dialect import DialectContext
 
 
 GENERIC_IP_VERSION_VALUES = frozenset(
@@ -193,47 +190,11 @@ class BaseNode:
     routing_mark: Optional[int] = None
     surge_options: SurgePolicyOptions = field(default_factory=SurgePolicyOptions)
     shadow_tls: ShadowTLSSettings = field(default_factory=ShadowTLSSettings)
-    record: NodeRecord = field(default_factory=NodeRecord, repr=False, compare=False)
-
-    @property
-    def original_name(self) -> str | None:
-        return self.record.original_name
-
-    @original_name.setter
-    def original_name(self, value: str | None) -> None:
-        self.record.original_name = value
-
-    @property
-    def extra(self) -> dict[str, Any]:
-        return self.record.extra
-
-    @extra.setter
-    def extra(self, value: dict[str, Any]) -> None:
-        self.record.extra = value
-
-    @property
-    def source_extensions(self) -> dict[str, Any]:
-        return self.record.source_extensions
-
-    @source_extensions.setter
-    def source_extensions(self, value: dict[str, Any]) -> None:
-        self.record.source_extensions = value
-
-    @property
-    def source_provider(self) -> str | None:
-        return self.record.source_provider
-
-    @source_provider.setter
-    def source_provider(self, value: str | None) -> None:
-        self.record.source_provider = value
-
-    @property
-    def source_context(self) -> DialectContext | None:
-        return self.record.source_context
-
-    @source_context.setter
-    def source_context(self, value: DialectContext | None) -> None:
-        self.record.source_context = value
+    original_name: str | None = field(default=None, repr=False, compare=False)
+    extra: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+    source_extensions: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+    source_provider: str | None = field(default=None, repr=False, compare=False)
+    source_context: DialectContext | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass
@@ -695,22 +656,8 @@ class SourcePassthroughNode(BaseNode):
     """Opaque source record that may only be emitted back to its source dialect."""
 
     type: Protocol = field(default=Protocol.SOURCE_PASSTHROUGH, init=False)
-
-    @property
-    def original_type(self) -> str:
-        return self.record.opaque_type or ""
-
-    @original_type.setter
-    def original_type(self, value: str) -> None:
-        self.record.opaque_type = value
-
-    @property
-    def raw(self) -> Any:
-        return self.record.opaque_raw
-
-    @raw.setter
-    def raw(self, value: Any) -> None:
-        self.record.opaque_raw = value
+    original_type: str = field(default="", repr=False, compare=False)
+    raw: Any = field(default=None, repr=False, compare=False)
 
 
 # ProtocolDefinition is the concrete model authority; general pipelines only

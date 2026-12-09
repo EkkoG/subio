@@ -84,15 +84,16 @@ def test_official_opaque_and_external_fixtures_follow_security_boundary():
     opaque = SurgeParser(source_kind="remote").parse_result(
         (FIXTURE_DIR / "opaque.conf").read_text()
     )
-    rejected = SurgeParser(source_kind="remote").parse_result(
+    remote_external = SurgeParser(source_kind="remote").parse_result(
         (FIXTURE_DIR / "external.conf").read_text()
     )
-    allowed = SurgeParser(source_kind="local").parse_result(
+    local_external = SurgeParser(source_kind="local").parse_result(
         (FIXTURE_DIR / "external.conf").read_text()
     )
 
     assert opaque.issues == []
     assert [node.type.value for node in opaque.nodes] == ["masque", "trusttunnel"]
-    assert rejected.issues[0].code == "security.remote-external-blocked"
-    assert rejected.issues[0].severity.value == "warning"
-    assert len(allowed.nodes) == 1
+    assert remote_external.nodes == []
+    assert remote_external.issues[0].code == "parse.unsupported-protocol"
+    assert local_external.nodes == []
+    assert local_external.issues[0].code == "parse.unsupported-protocol"

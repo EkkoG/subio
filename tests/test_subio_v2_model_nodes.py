@@ -6,7 +6,6 @@ from subio_v2.core.nodes import (
     SourcePassthroughNode,
     SSHNode,
 )
-from subio_v2.core.records import NodeRecord
 from subio_v2.protocols.user_overrides import (
     clone_node_for_user,
     get_nodes_for_user,
@@ -72,7 +71,8 @@ def test_clone_node_for_user_normalizes_hyphenated_credentials():
 def test_source_passthrough_user_override_keeps_common_endpoint_behavior():
     node = SourcePassthroughNode(
         name="opaque",
-        record=NodeRecord(opaque_type="future", opaque_raw={}),
+        original_type="future",
+        raw={},
         server="old.example",
         port=443,
         users={"alice": {"server": "new.example", "port": 8443}},
@@ -85,26 +85,22 @@ def test_source_passthrough_user_override_keeps_common_endpoint_behavior():
     assert cloned.port == 8443
 
 
-def test_lifecycle_metadata_is_owned_by_node_record_and_hidden_from_repr():
+def test_lifecycle_metadata_is_hidden_from_repr():
     node = make_node("record")
-    node.record = NodeRecord(
-        original_name="before",
-        source_provider="provider",
-        source_extensions={"surge": {"private-key": "secret"}},
-    )
+    node.original_name = "before"
+    node.source_provider = "provider"
+    node.source_extensions = {"surge": {"private-key": "secret"}}
 
     assert node.original_name == "before"
     assert node.source_provider == "provider"
     assert "secret" not in repr(node)
 
 
-def test_opaque_payload_is_owned_by_node_record_and_hidden_from_repr():
+def test_opaque_payload_is_hidden_from_repr():
     node = SourcePassthroughNode(
         name="opaque",
-        record=NodeRecord(
-            opaque_type="future",
-            opaque_raw={"private-key": "secret"},
-        ),
+        original_type="future",
+        raw={"private-key": "secret"},
     )
 
     assert node.original_type == "future"

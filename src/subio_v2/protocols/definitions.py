@@ -22,4 +22,12 @@ TERMINAL_NATIVE_COMMON_FIELDS = frozenset(
         "shadow_tls",
     }
 )
-TERMINAL_NATIVE_COMMON_EXCLUDED_FIELDS = frozenset({"record"})
+TERMINAL_NATIVE_COMMON_EXCLUDED_FIELDS = frozenset(
+    {
+        "original_name",
+        "extra",
+        "source_extensions",
+        "source_provider",
+        "source_context",
+    }
+)

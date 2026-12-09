@@ -215,7 +215,7 @@ def test_success_publishes_all_drafts_manifest_and_only_configured_uploads(
     monkeypatch.setattr(engine.batch_uploader, "add", capture_add)
     monkeypatch.setattr(
         engine.batch_uploader, "_upload_batch",
-        lambda gist, token, files, clean: uploaded.append(dict(files)),
+        lambda gist, token, files, clean, **_: uploaded.append(dict(files)),
     )
     result = engine.run()
     assert result.generated == ["first.yaml", "second.yaml"]

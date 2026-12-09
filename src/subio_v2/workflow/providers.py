@@ -115,7 +115,6 @@ class ProviderLoaderService:
             parser = get_parser(
                 config.provider_type,
                 source_kind="remote" if config.url else "local",
-                allow_unsafe_external=config.allow_unsafe_external,
                 parameterized=config.parameterized,
                 parameters={} if config.parameterized else None,
             )
@@ -241,12 +240,6 @@ class ProviderLoaderService:
                 status.update(
                     f"Loading provider {index}/{total}: {name} ({provider_type})"
                 )
-                if provider_config.allow_unsafe_external:
-                    logger.warning(
-                        f"Provider '{name}' enables remote Surge External passthrough; "
-                        "the generated Surge configuration may contain program entries "
-                        "supplied by that remote provider"
-                    )
                 started_at = time.monotonic()
                 try:
                     prepared = self._prepare(provider_config, remote_loader, snapshot=False)

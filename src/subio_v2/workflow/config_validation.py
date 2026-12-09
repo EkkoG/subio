@@ -198,20 +198,9 @@ class ConfigValidator:
             spec = get_format(provider_type)
             if not has_file or spec is None or not spec.parameterized_input:
                 raise ConfigError("Parameterized providers require a supported local file format")
-        allow_unsafe_external = entry.get("allow_unsafe_external", False)
-        if not isinstance(allow_unsafe_external, bool):
+        if "allow_unsafe_external" in entry:
             raise ConfigError(
-                f"Provider '{name}' allow_unsafe_external must be a boolean"
-            )
-        if allow_unsafe_external and entry.get("type") != "surge":
-            raise ConfigError(
-                f"Provider '{name}' can only enable allow_unsafe_external "
-                "when type is 'surge'"
-            )
-        if allow_unsafe_external and not has_url:
-            raise ConfigError(
-                f"Provider '{name}' can only enable allow_unsafe_external "
-                "for a remote URL source"
+                f"Provider '{name}' uses unsupported option 'allow_unsafe_external'"
             )
         cls._validate_filters(entry.get("filters"), f"Provider '{name}' filters")
         cls._validate_rename(entry.get("rename"), f"Provider '{name}' rename")

@@ -11,7 +11,6 @@ from subio_v2.adapters.surge.codecs._base import SurgeUdpBehavior
 from subio_v2.adapters.surge.validation import (
     SURGE_RESERVED_POLICY_NAMES,
     validate_surge_common,
-    validate_surge_parameters,
 )
 from subio_v2.core.dialect import DialectContext
 from subio_v2.core.nodes import Node, Protocol, TransportSettings
@@ -86,14 +85,6 @@ def make_target(policy) -> TargetAdapter:
         DialectContext("surge", "text"),
         {protocol: bind(codec) for protocol, codec in SURGE_PROTOCOL_CODECS.items()},
         "tests/fixtures/surge/official/README.md; docs/support_matrix.md#13-surge-vless",
-        NodeTargetCodec(
-            Protocol.SOURCE_PASSTHROUGH,
-            lambda node: [],
-            lambda node, context: context._encode_protocol(node),
-            precheck=lambda node: validate_surge_common(node)
-            + check_policy_name(node)
-            + check_source_passthrough(node),
-        ),
         precheck=lambda node: validate_surge_common(node) + check_policy_name(node),
     )
 
@@ -106,26 +97,6 @@ def check_policy_name(node: Node) -> list[IssueDraft]:
                 f"Surge built-in policy name '{node.name}' cannot be used for a node",
                 "name",
                 code="conversion.reserved-policy-name",
-            )
-        ]
-    return []
-
-
-def check_source_passthrough(node: Node) -> list[IssueDraft]:
-    from collections.abc import Mapping
-
-    parameters = getattr(getattr(node.raw, "parameters", None), "last_values", None)
-    if not isinstance(parameters, Mapping):
-        return []
-    try:
-        validate_surge_parameters(parameters, node.original_type or "external")
-    except (TypeError, ValueError) as exc:
-        return [
-            IssueDraft(
-                IssueSeverity.ERROR,
-                f"Invalid Surge policy parameter: {exc}",
-                "parameters",
-                code="conversion.invalid-value",
             )
         ]
     return []

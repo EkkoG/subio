@@ -9,7 +9,6 @@ CONTRACT_TEST_MODULES = {
     "test_example_e2e.py": "cli-artifact",
     "test_example_render_e2e.py": "http-render",
     "test_filters.py": "template-api",
-    "test_legacy_usage_extractor.py": "security",
     "test_mrs.py": "ruleset-input",
     "test_ruleset.py": "ruleset-semantics",
     "test_subio_v2_age_cli.py": "security",

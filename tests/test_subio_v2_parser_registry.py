@@ -62,8 +62,7 @@ shared = type = openssh-private-key, base64 = S0VZLUI=
 
 
 def test_surge_registry_owns_source_trust_options():
-    parser = get_parser("surge", source_kind="remote", allow_unsafe_external=True)
+    parser = get_parser("surge", source_kind="remote")
 
     assert isinstance(parser, SurgeParser)
     assert parser.source_kind == "remote"
-    assert parser.allow_unsafe_external is True

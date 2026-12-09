@@ -71,15 +71,10 @@ def _stash_parser(*, source_kind: str = "unknown", **_: Any) -> Any:
     return StashParser(source_kind=source_kind)
 
 
-def _surge_parser(
-    *, source_kind: str = "unknown", allow_unsafe_external: bool = False, **_: Any
-) -> Any:
+def _surge_parser(*, source_kind: str = "unknown", **_: Any) -> Any:
     from subio_v2.adapters.surge.parser import SurgeParser
 
-    return SurgeParser(
-        source_kind=source_kind,
-        allow_unsafe_external=allow_unsafe_external,
-    )
+    return SurgeParser(source_kind=source_kind)
 
 
 def _subio_parser(
@@ -331,7 +326,6 @@ def get_parser(
     format_name: str,
     *,
     source_kind: str = "unknown",
-    allow_unsafe_external: bool = False,
     parameterized: bool = False,
     parameters: Mapping[str, ParameterValue] | None = None,
 ) -> Any | None:
@@ -349,7 +343,6 @@ def get_parser(
         return None
     return spec.parser_factory(
         source_kind=source_kind,
-        allow_unsafe_external=allow_unsafe_external,
         parameters=parameters,
     )
 
