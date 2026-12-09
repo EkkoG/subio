@@ -4,15 +4,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from subio_v2.core.errors import ConfigError
-from subio_v2.core.results import (
-    IssueSeverity,
-    WorkflowResult,
-)
-from subio_v2.infrastructure.logging import (
-    format_count,
-    format_duration,
-    logger,
-)
+from subio_v2.core.results import WorkflowResult
+from subio_v2.infrastructure.logging import format_duration, logger
 from subio_v2.infrastructure.remote import RemoteMetadata, RunRemoteLoader
 from subio_v2.rules.runtime import (
     RuleSetStore,
@@ -98,11 +91,8 @@ class WorkflowEngine:
 
     def run(self) -> WorkflowResult:
         started_at = time.monotonic()
-        logger.header(
-            "subio convert",
-            self.config_path,
-            badge="(dry run)" if self.dry_run else None,
-        )
+        mode = " (dry run)" if self.dry_run else ""
+        logger.info(f"subio convert {self.config_path}{mode}")
         self.batch_uploader.reset()
         try:
             preparation = self.prepare()
@@ -139,33 +129,10 @@ class WorkflowEngine:
             self.batch_uploader.reset()
             raise
         elapsed = format_duration(time.monotonic() - started_at)
-        summary_parts: list[tuple[str, str]] = []
-        if self.config.rulesets:
-            summary_parts.append(
-                (format_count(len(self.config.rulesets), "ruleset"), "dim")
-            )
-        if self.config.providers:
-            summary_parts.append(
-                (format_count(len(self.config.providers), "provider"), "dim")
-            )
-        summary_parts.append((format_count(len(generated), "artifact"), "dim"))
-        if self.dry_run:
-            summary_parts.append(("dry run", "warning"))
-        elif queued_uploads:
-            summary_parts.append((f"{len(queued_uploads)} pushed", "dim"))
-        warning_count = sum(
-            1 for issue in artifact_result.issues if issue.severity == IssueSeverity.WARNING
+        logger.success(
+            f"Done in {elapsed} ({len(self.config.providers)} providers, "
+            f"{len(generated)} artifacts{', dry run' if self.dry_run else ''})"
         )
-        error_count = sum(
-            1 for issue in artifact_result.issues if issue.severity == IssueSeverity.ERROR
-        )
-        if warning_count:
-            summary_parts.append((format_count(warning_count, "warning"), "warning"))
-        if error_count:
-            summary_parts.append(
-                (format_count(error_count, "ignored error"), "warning")
-            )
-        logger.summary(True, f"Done in {elapsed}", summary_parts)
         return WorkflowResult(
             generated=generated,
             uploaded=[] if self.dry_run else queued_uploads,

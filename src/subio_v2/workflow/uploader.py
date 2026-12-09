@@ -10,18 +10,11 @@ from typing import Any
 
 from subio_v2.core.errors import UploadError
 from subio_v2.infrastructure.files import filename_aliases, validate_safe_filename
-from subio_v2.infrastructure.logging import (
-    compute_column_width,
-    format_count,
-    format_duration,
-    logger,
-    pad_display,
-)
+from subio_v2.infrastructure.logging import format_duration, logger
 from subio_v2.workflow.artifacts import ArtifactUploadRequest
 from subio_v2.workflow.config import ArtifactConfig, UploadConfig, UploaderConfig
 
 _GIST_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
-_HEX_CHARS = frozenset("0123456789abcdefABCDEF")
 _ASKPASS_SCRIPT = (
     "#!/bin/sh\n"
     'case "$1" in\n'
@@ -29,38 +22,6 @@ _ASKPASS_SCRIPT = (
     '  *) printf \'%s\\n\' "$SUBIO_GIST_TOKEN" ;;\n'
     "esac\n"
 )
-
-
-def _short_gist_id(gist_id: str) -> str:
-    return gist_id[:8] if len(gist_id) > 12 and all(ch in _HEX_CHARS for ch in gist_id) else gist_id
-
-
-def _parse_git_diff_changes(
-    numstat_output: str, name_status_output: str
-) -> list[tuple[str, str, int | None, int | None]]:
-    """Parse NUL-delimited git diff --numstat and --name-status output."""
-    statuses: dict[str, str] = {}
-    if name_status_output:
-        tokens = name_status_output.split("\0")
-        for idx in range(0, len(tokens) - 1, 2):
-            code = tokens[idx]
-            if not code:
-                break
-            statuses[tokens[idx + 1]] = code[0]
-
-    changes: list[tuple[str, str, int | None, int | None]] = []
-    for entry in numstat_output.split("\0") if numstat_output else ():
-        parts = entry.split("\t", 2)
-        if not entry or len(parts) != 3:
-            continue
-        raw_add, raw_del, path = parts
-        try:
-            added, deleted = (None, None) if "-" in (raw_add, raw_del) else (int(raw_add), int(raw_del))
-        except ValueError:
-            added, deleted = None, None
-        fallback = "A" if added and not deleted else "D" if deleted and not added else "M"
-        changes.append((statuses.get(path, fallback), path, added, deleted))
-    return changes
 
 
 def _redact(value: str, secret: str | None) -> str:
@@ -127,7 +88,7 @@ class GistBatchUploader:
         clean = self.clean_gist or uploader.clean
         pending = self._pending.setdefault(
             gist_id,
-            {"names": [uploader.name], "type": uploader.uploader_type, "token": token, "files": {}, "clean": clean},
+            {"names": [uploader.name], "token": token, "files": {}, "clean": clean},
         )
         if uploader.name not in pending["names"]:
             pending["names"].append(uploader.name)
@@ -142,45 +103,21 @@ class GistBatchUploader:
             self._validate_batch_filenames(gist_id, [*pending["files"], safe_filename])
 
         pending["files"][safe_filename] = content
-        logger.debug(f"Queued upload {safe_filename} -> {uploader.name} ({_short_gist_id(gist_id)})")
+        logger.debug(f"Queued upload {safe_filename} -> {uploader.name}")
 
     def flush(self) -> None:
         if not self._pending:
             return
-        labels = {
-            gid: ", ".join(data.get("names") or []) or _short_gist_id(gid)
-            for gid, data in self._pending.items()
-        }
-        types = {gid: data.get("type", "gist") for gid, data in self._pending.items()}
-        name_width = compute_column_width(labels.values(), min_width=14, max_width=32)
-        type_width = compute_column_width(types.values(), min_width=6, max_width=12)
-
-        logger.section("Uploads", len(self._pending))
         if self.dry_run:
             for gist_id, data in self._pending.items():
-                file_names = list(data["files"])
-                logger.item(
-                    "·", "info", labels[gist_id],
-                    [
-                        (pad_display(types[gist_id], type_width), "badge"),
-                        (pad_display(format_count(len(file_names), "file"), 11, align="right"), "dim"),
-                        (f"{_short_gist_id(gist_id)} · dry run", "dim"),
-                    ],
-                    label_width=name_width,
-                )
-                if logger.is_verbose:
-                    for idx, file_name in enumerate(file_names):
-                        branch = "╰─" if idx == len(file_names) - 1 else "├─"
-                        logger.tree_line(branch, None, "dim", file_name, message_style="dim")
+                label = ", ".join(data.get("names") or []) or gist_id[:8]
+                logger.info(f"Upload {label} (gist, {len(data['files'])} files, dry run)")
             self.reset()
             return
 
         for gist_id, data in self._pending.items():
-            self._upload_batch(
-                gist_id, data["token"], data["files"], data.get("clean", False),
-                name=labels[gist_id], uploader_type=types[gist_id],
-                name_width=name_width, type_width=type_width,
-            )
+            label = ", ".join(data.get("names") or []) or gist_id[:8]
+            self._upload_batch(gist_id, data["token"], data["files"], data.get("clean", False), label=label)
         self.reset()
 
     @staticmethod
@@ -209,35 +146,25 @@ class GistBatchUploader:
             aliases = filename_aliases(None, [".git", *file_names])
         except ValueError as exc:
             raise UploadError(f"Invalid upload filename: {exc}") from exc
-        seen_aliases = {aliases[".git"]: ".git"}
+        seen = {aliases[".git"]: ".git"}
         for filename in file_names:
             alias = aliases[filename]
-            existing_name = seen_aliases.get(alias)
-            if existing_name == ".git":
+            existing = seen.get(alias)
+            if existing == ".git":
                 raise UploadError("Upload filename conflicts with Git metadata")
-            if existing_name is not None:
-                raise UploadError(f"Upload filename '{filename}' conflicts with '{existing_name}' in Gist {gist_id}")
-            seen_aliases[alias] = filename
+            if existing is not None:
+                raise UploadError(f"Upload filename '{filename}' conflicts with '{existing}' in Gist {gist_id}")
+            seen[alias] = filename
 
     def _upload_batch(
-        self,
-        gist_id: str,
-        token: str,
-        files: dict[str, str],
-        clean: bool = False,
-        *,
-        name: str | None = None,
-        uploader_type: str = "gist",
-        name_width: int = 14,
-        type_width: int = 6,
+        self, gist_id: str, token: str, files: dict[str, str], clean: bool = False, *, label: str = ""
     ) -> None:
         if not files:
             raise UploadError(f"Refusing to upload an empty file set to Gist {gist_id}")
 
         file_names = list(files)
         self._validate_batch_filenames(gist_id, file_names)
-        short_id = _short_gist_id(gist_id)
-        label = name or short_id
+        label = label or gist_id[:8]
         started_at = time.monotonic()
 
         temp_base = tempfile.mkdtemp(prefix="subio-v2-gist-")
@@ -250,142 +177,60 @@ class GistBatchUploader:
             git_env = self._git_env(askpass_path, token)
             clone_url = f"https://gist.github.com/{gist_id}.git"
 
-            with logger.status(f"Uploading {format_count(len(files), 'file')} to {label}...") as status:
-                status.update(f"Cloning {label}...")
-                self._run_git(["git", "clone", clone_url, repo_dir], git_env, token)
+            self._run_git(["git", "clone", clone_url, repo_dir], git_env, token)
 
-                if clean:
-                    status.update(f"Cleaning {label}...")
-                    for item in Path(repo_dir).iterdir():
-                        if item.name == ".git":
-                            continue
-                        if item.is_dir() and not item.is_symlink():
-                            shutil.rmtree(item)
-                        else:
-                            item.unlink()
+            if clean:
+                for item in Path(repo_dir).iterdir():
+                    if item.name == ".git":
+                        continue
+                    if item.is_dir() and not item.is_symlink():
+                        shutil.rmtree(item)
+                    else:
+                        item.unlink()
 
-                for filename, content in files.items():
-                    target = Path(repo_dir) / filename
-                    if target.is_symlink():
-                        target.unlink()
-                    elif target.is_dir():
-                        raise UploadError("Upload target is a directory")
-                    target.write_bytes(content.encode("utf-8"))
+            for filename, content in files.items():
+                target = Path(repo_dir) / filename
+                if target.is_symlink():
+                    target.unlink()
+                elif target.is_dir():
+                    raise UploadError("Upload target is a directory")
+                target.write_bytes(content.encode("utf-8"))
 
-                if clean:
-                    self._run_git(["git", "-C", repo_dir, "add", "-u"], git_env, token)
-                self._run_git(
-                    ["git", "--literal-pathspecs", "-C", repo_dir, "add", "-f", "--", *file_names],
-                    git_env, token,
-                )
-                tracked = self._run_git(
-                    ["git", "--literal-pathspecs", "-C", repo_dir, "ls-files", "-z", "--", *file_names],
-                    git_env, token,
-                )
-                if set(tracked.stdout.split("\0")) - {""} != set(file_names):
-                    raise UploadError("Requested upload files were not staged")
-                diff = self._run_git(
-                    ["git", "-C", repo_dir, "diff", "--cached", "--quiet"],
-                    git_env, token, check=False,
-                )
-                if diff.returncode == 0:
-                    elapsed = format_duration(time.monotonic() - started_at)
-                    logger.item(
-                        "·", "dim", label,
-                        [
-                            (pad_display(uploader_type, type_width), "badge"),
-                            (pad_display(format_count(len(files), "file"), 11, align="right"), "dim"),
-                            (f"{short_id} · up to date · {elapsed}", "dim"),
-                        ],
-                        label_width=name_width,
-                    )
-                    return
-                if diff.returncode != 1:
-                    detail = _redact((diff.stderr or diff.stdout).strip(), token)
-                    raise UploadError(f"Unable to inspect Gist changes: {detail}")
-
-                numstat = self._run_git(
-                    ["git", "-C", repo_dir, "diff", "--cached", "--numstat", "--no-renames", "-z"],
-                    git_env, token,
-                )
-                name_status = self._run_git(
-                    ["git", "-C", repo_dir, "diff", "--cached", "--name-status", "--no-renames", "-z"],
-                    git_env, token,
-                )
-                changes = _parse_git_diff_changes(numstat.stdout, name_status.stdout)
-
-                status.update(f"Pushing to {label}...")
-                self._run_git(
-                    ["git", "-C", repo_dir, "commit", "-m", f"update {', '.join(file_names)}"],
-                    git_env, token,
-                )
-                self._run_git(["git", "-C", repo_dir, "push"], git_env, token)
-
-            self._log_upload_result(
-                label, uploader_type, short_id, len(files), clean,
-                format_duration(time.monotonic() - started_at), changes,
-                name_width=name_width, type_width=type_width,
+            if clean:
+                self._run_git(["git", "-C", repo_dir, "add", "-u"], git_env, token)
+            self._run_git(
+                ["git", "--literal-pathspecs", "-C", repo_dir, "add", "-f", "--", *file_names],
+                git_env, token,
             )
+            tracked = self._run_git(
+                ["git", "--literal-pathspecs", "-C", repo_dir, "ls-files", "-z", "--", *file_names],
+                git_env, token,
+            )
+            if set(tracked.stdout.split("\0")) - {""} != set(file_names):
+                raise UploadError("Requested upload files were not staged")
+            diff = self._run_git(
+                ["git", "-C", repo_dir, "diff", "--cached", "--quiet"],
+                git_env, token, check=False,
+            )
+            elapsed = format_duration(time.monotonic() - started_at)
+            if diff.returncode == 0:
+                logger.info(f"Upload {label}: up to date ({elapsed})")
+                return
+            if diff.returncode != 1:
+                detail = _redact((diff.stderr or diff.stdout).strip(), token)
+                raise UploadError(f"Unable to inspect Gist changes: {detail}")
+
+            self._run_git(
+                ["git", "-C", repo_dir, "commit", "-m", f"update {', '.join(file_names)}"],
+                git_env, token,
+            )
+            self._run_git(["git", "-C", repo_dir, "push"], git_env, token)
+            logger.success(f"Uploaded {len(files)} file(s) to {label} ({elapsed})")
         except Exception:
-            logger.item(
-                "✗", "error", label,
-                [(pad_display(uploader_type, type_width), "badge"), ("push failed", "error"), (short_id, "dim")],
-                label_width=name_width, level="error",
-            )
+            logger.error(f"Upload failed for {label}")
             raise
         finally:
             shutil.rmtree(temp_base, ignore_errors=True)
-
-    @staticmethod
-    def _log_upload_result(
-        label: str,
-        uploader_type: str,
-        short_id: str,
-        file_count: int,
-        clean: bool,
-        elapsed: str,
-        changes: list[tuple[str, str, int | None, int | None]],
-        *,
-        name_width: int,
-        type_width: int,
-    ) -> None:
-        changed = len(changes)
-        if 0 < changed < file_count:
-            count_text = f"{changed}/{file_count} files"
-        elif changed > file_count:
-            count_text = format_count(changed, "change")
-        else:
-            count_text = format_count(file_count, "file")
-
-        meta = [short_id, *(["cleaned"] if clean else []), elapsed]
-        total_add = sum(added for _, _, added, _ in changes if added)
-        total_del = sum(deleted for _, _, _, deleted in changes if deleted)
-        columns: list[tuple[str, str]] = [
-            (pad_display(uploader_type, type_width), "badge"),
-            (pad_display(count_text, 11, align="right"), "none"),
-            (" · ".join(meta), "dim"),
-        ]
-        if total_add:
-            columns.append((f"+{total_add:,}", "diff_add"))
-        if total_del:
-            columns.append((f"-{total_del:,}", "diff_del"))
-        logger.item("✓", "success", label, columns, label_width=name_width)
-
-        if not changes:
-            return
-        visible = changes[: len(changes) if logger.is_verbose else 8]
-        overflow = len(changes) - len(visible)
-        file_width = compute_column_width((p for _, p, _, _ in visible), min_width=16, max_width=38)
-        add_width = max((len(f"+{a:,}") for _, _, a, _ in visible if a), default=0)
-        del_width = max((len(f"-{d:,}") for _, _, _, d in visible if d), default=0)
-        for idx, (file_status, path, added, deleted) in enumerate(visible):
-            branch = "╰─" if idx == len(visible) - 1 and overflow == 0 else "├─"
-            logger.diff_file_line(
-                branch, file_status, path, added, deleted,
-                name_width=file_width, add_width=add_width, del_width=del_width,
-            )
-        if overflow > 0:
-            logger.tree_line("╰─", None, "dim", f"... and {format_count(overflow, 'more file')}", message_style="dim")
 
 
 def upload(

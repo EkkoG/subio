@@ -239,12 +239,10 @@ def test_structured_logger_methods_redact_secrets_and_keep_markup_literal():
     secret = "top-secret-token"
     literal = "[bold red]node[/bold red]"
     with log.redacting([secret]):
-        log.header(f"SubIO {literal}", f"path/{secret}.toml", badge="dry-run")
-        log.section(f"Providers {literal}", 2)
-        log.item("✓", "success", f"{literal}-{secret}", [("mihomo", "badge"), (secret, "dim")], label_width=24)
-        log.tree_line("├─", "warn", "warning", f"{literal} {secret}", extra=f"({secret})")
-        log.diff_file_line("╰─", "M", f"{literal}-{secret}.yml", 12, 3, name_width=24, add_width=3, del_width=2)
-        log.summary(True, f"Finished {literal}", [(secret, "dim")])
+        log.info(f"SubIO {literal} path/{secret}.toml")
+        log.success(f"Done {literal} {secret}")
+        log.warning(f"Warn {literal} {secret}")
+        log.error(f"Err {literal} {secret}")
 
     output = stream.getvalue()
     assert secret not in output
@@ -417,18 +415,14 @@ def test_real_source_and_nested_config_reprs_hide_secrets():
     assert secret not in repr(config.uploaders)
 
 
-def test_dynamic_rich_messages_are_literal_including_status():
+def test_dynamic_rich_messages_are_literal():
     stream = io.StringIO()
     log = Logger()
     log.console = Console(file=stream, force_terminal=False, width=200)
     message = "node [/not-a-tag] [bold]literal[/bold] secret"
     with log.redacting(["secret"]):
-        for method in ("info", "warning", "error", "step", "dim"):
+        for method in ("info", "warning", "error", "success"):
             getattr(log, method)(message)
-        status = log.status(message)
-        assert status._status.status.plain == message.replace("secret", "<redacted>")
-        status.update(message + " updated")
-        assert status._status.status.plain.endswith("updated")
     output = stream.getvalue()
     assert "[/not-a-tag]" in output and "[bold]literal[/bold]" in output
     assert "secret" not in output

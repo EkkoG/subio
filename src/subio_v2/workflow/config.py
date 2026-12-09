@@ -17,7 +17,7 @@ from subio_v2.core.errors import ConfigError, ConfigParseError
 from subio_v2.core.rule_model import RuleSetConfig
 from subio_v2.infrastructure import age
 from subio_v2.infrastructure.files import validate_safe_filename
-from subio_v2.infrastructure.logging import logger, summarize_names
+from subio_v2.infrastructure.logging import logger
 from subio_v2.workflow.parameters import ParameterSpec, parse_parameter_specs
 from subio_v2.workflow.selectors import SelectorSpec, validate_selector_graph
 
@@ -506,7 +506,7 @@ def warn_platform_replacements(config: RunConfig) -> None:
         if len(names) == 1:
             logger.warning(f"{section} {names[0]!r} uses {tail}")
         else:
-            preview = summarize_names(names, limit=0 if logger.is_verbose else 3)
+            preview = ", ".join(names[:3]) + (f", +{len(names) - 3} more" if len(names) > 3 else "")
             logger.warning(f"{len(names)} {section.lower()}s use {tail} ({preview})")
 
 

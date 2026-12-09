@@ -13,13 +13,10 @@ from subio_v2.core.parameters import ParameterValue
 from subio_v2.core.results import ConversionIssue, ParseResult
 from subio_v2.infrastructure import age
 from subio_v2.infrastructure.logging import (
-    compute_column_width,
     format_bytes,
-    format_count,
     format_duration,
     friendly_error_reason,
     logger,
-    pad_display,
 )
 from subio_v2.infrastructure.remote import RemoteLoadError, RemoteMetadata, RunRemoteLoader
 from subio_v2.workflow.config import FilterConfig, ProviderConfig, RenameConfig, RunConfig
@@ -187,66 +184,37 @@ class ProviderLoaderService:
             raise ProviderLoadError("Parameterized providers require runtime bindings")
         loaded = ProviderLoadResult({}, {})
         deferred: dict[str, PreparedProvider] = {}
-        total = len(config.providers)
-        if not total:
+        if not config.providers:
             return loaded, deferred
 
-        name_width = compute_column_width((item.name for item in config.providers), min_width=14, max_width=32)
-        type_width = compute_column_width((item.provider_type for item in config.providers), min_width=6, max_width=12)
-        logger.section("Providers", total)
-        with logger.status("Loading providers...") as status:
-            for index, provider_config in enumerate(config.providers, start=1):
-                name, provider_type = provider_config.name, provider_config.provider_type
-                status.update(f"Loading provider {index}/{total}: {name} ({provider_type})")
-                started_at = time.monotonic()
-                if defer_parameterized and provider_config.parameterized:
-                    prepared = self.prepare(provider_config, remote_loader)
-                    deferred[name] = prepared
-                    self._log_row(provider_config, prepared, None, 0.0, name_width=name_width, type_width=type_width)
-                    continue
-                try:
-                    prepared = self._prepare(provider_config, remote_loader, snapshot=False)
-                    result = prepared.take_static()
-                    if result is None:
-                        try:
-                            result = prepared.bind(parameters or {})
-                        except Exception as exc:
-                            raise ProviderLoadError(f"Failed to parse provider '{name}': {exc}") from exc
-                except Exception as exc:
-                    logger.item(
-                        "✗", "error", name,
-                        [(pad_display(provider_type, type_width), "badge"), (friendly_error_reason(exc), "error")],
-                        label_width=name_width, level="error",
-                    )
-                    raise
-                loaded.update(result)
-                self._log_row(
-                    provider_config, prepared, len(result.providers[name]), time.monotonic() - started_at,
-                    name_width=name_width, type_width=type_width,
-                )
-        return loaded, deferred
-
-    @staticmethod
-    def _log_row(
-        config: ProviderConfig, prepared: PreparedProvider, node_count: int | None, elapsed: float,
-        *, name_width: int, type_width: int,
-    ) -> None:
-        if node_count is None:
-            meta = [config.file or "remote", format_bytes(prepared.content_bytes), prepared.content_sha256[:8]]
-            count_col = (pad_display("template", 10, align="right"), "tag")
-            icon, icon_style = "·", "info"
-        else:
+        for provider_config in config.providers:
+            name, provider_type = provider_config.name, provider_config.provider_type
+            started_at = time.monotonic()
+            if defer_parameterized and provider_config.parameterized:
+                prepared = self.prepare(provider_config, remote_loader)
+                deferred[name] = prepared
+                logger.info(f"Provider {name} ({provider_type}, template, {format_bytes(prepared.content_bytes)})")
+                continue
+            try:
+                prepared = self._prepare(provider_config, remote_loader, snapshot=False)
+                result = prepared.take_static()
+                if result is None:
+                    try:
+                        result = prepared.bind(parameters or {})
+                    except Exception as exc:
+                        raise ProviderLoadError(f"Failed to parse provider '{name}': {exc}") from exc
+            except Exception as exc:
+                logger.error(f"Provider {name} ({provider_type}): {friendly_error_reason(exc)}")
+                raise
+            loaded.update(result)
             state = prepared.metadata.state if prepared.metadata else "network"
-            source = _REMOTE_STATE_LABELS.get(state, "remote") if config.url else config.file
-            meta = [*([] if not source else [source]), format_bytes(prepared.content_bytes), prepared.content_sha256[:8]]
-            if config.url and (prepared.metadata is None or prepared.metadata.state == "network"):
-                meta.append(format_duration(elapsed))
-            count_col = (pad_display(format_count(node_count, "node"), 10, align="right"), "warning" if not node_count else "none")
-            icon, icon_style = "✓", "success"
-        cols = [(pad_display(config.provider_type, type_width), "badge"), count_col, (" · ".join(meta), "dim")]
-        if prepared.decrypted:
-            cols.append(("age", "tag"))
-        logger.item(icon, icon_style, config.name, cols, label_width=name_width)
+            source = _REMOTE_STATE_LABELS.get(state, "remote") if provider_config.url else provider_config.file
+            elapsed = f", {format_duration(time.monotonic() - started_at)}" if provider_config.url and state == "network" else ""
+            logger.success(
+                f"Provider {name} ({provider_type}, {len(result.providers[name])} nodes, "
+                f"{source or 'inline'}, {format_bytes(prepared.content_bytes)}{elapsed})"
+            )
+        return loaded, deferred
 
     @staticmethod
     def _finish_parse(

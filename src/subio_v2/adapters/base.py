@@ -6,14 +6,7 @@ from subio_v2.adapters.catalog import normalize_format
 from subio_v2.adapters.target import TargetValidationService
 from subio_v2.core.nodes import Node
 from subio_v2.core.results import ConversionIssue, EmissionResult, IssueSeverity, TargetCheckResult
-from subio_v2.infrastructure.logging import compact_line_fields, format_count, logger, summarize_names
-
-_SEVERITY_ORDER = {IssueSeverity.ERROR: 0, IssueSeverity.WARNING: 1, IssueSeverity.INFO: 2}
-_SEVERITY_META = {
-    IssueSeverity.ERROR: ("err", "error", "error"),
-    IssueSeverity.WARNING: ("warn", "warning", "warning"),
-    IssueSeverity.INFO: ("info", "dim", "info"),
-}
+from subio_v2.infrastructure.logging import logger
 
 
 class BaseEmitter(ABC):
@@ -77,63 +70,20 @@ class BaseEmitter(ABC):
 
     @staticmethod
     def log_issues(issues: list[ConversionIssue]) -> None:
-        if not issues:
-            return
-
-        def _detail(issue: ConversionIssue) -> str:
-            return f"{issue.message} ({issue.suggestion})" if issue.suggestion else issue.message
-
-        def _ruleset_loc(source: str | None, field_text: str | None, target: str | None) -> str:
-            loc = f"Ruleset '{source}'" if source else "Ruleset"
-            ctx = [p for p in (field_text, f"target '{target}'" if target else None) if p]
-            return f"{loc} ({', '.join(ctx)})" if ctx else loc
-
-        def _location(issue: ConversionIssue) -> str:
+        for issue in issues:
             if issue.code.startswith("ruleset."):
-                return _ruleset_loc(issue.source, issue.field, issue.target)
-            if issue.node:
-                return f"Node '{issue.node}'"
-            return f"Source '{issue.source}'" if issue.source else "Conversion"
-
-        if not hasattr(logger, "tree_line"):
-            for issue in issues:
-                msg = f"{_location(issue)}: {_detail(issue)}"
-                (logger.error if issue.severity == IssueSeverity.ERROR
-                 else logger.warning if issue.severity == IssueSeverity.WARNING else logger.dim)(msg)
-            return
-
-        entries: list[tuple[IssueSeverity, str, str | None]] = []
-        if getattr(logger, "is_verbose", False):
-            for issue in sorted(issues, key=lambda i: _SEVERITY_ORDER[i.severity]):
-                entries.append((issue.severity, f"{_location(issue)}: {_detail(issue)}", None))
-        else:
-            grouped: dict[tuple[Any, ...], list[ConversionIssue]] = {}
-            for issue in issues:
-                detail = _detail(issue)
-                if issue.code.startswith("ruleset."):
-                    key: tuple[Any, ...] = ("ruleset", issue.severity, issue.source, issue.target, detail)
-                elif issue.node:
-                    key = ("node", issue.severity, detail)
-                else:
-                    key = ("other", issue.severity, _location(issue), detail)
-                grouped.setdefault(key, []).append(issue)
-
-            for key, group in sorted(grouped.items(), key=lambda p: _SEVERITY_ORDER[p[1][0].severity]):
-                first, detail, kind = group[0], _detail(group[0]), key[0]
-                if kind == "node":
-                    nodes = [i.node for i in group if i.node]
-                    if len(group) == 1:
-                        entries.append((first.severity, f"Node '{first.node}': {detail}", None))
-                    else:
-                        extra = f"({format_count(len(nodes), 'node')}: {summarize_names(nodes, limit=2)})"
-                        entries.append((first.severity, detail, extra))
-                elif kind == "ruleset":
-                    loc = _ruleset_loc(first.source, compact_line_fields([i.field for i in group]), first.target)
-                    entries.append((first.severity, f"{loc}: {detail}", f"(×{len(group)})" if len(group) > 1 else None))
-                else:
-                    entries.append((first.severity, f"{_location(first)}: {detail}", f"(×{len(group)})" if len(group) > 1 else None))
-
-        total = len(entries)
-        for idx, (severity, message, extra) in enumerate(entries):
-            tag, tag_style, level = _SEVERITY_META[severity]
-            logger.tree_line("╰─" if idx == total - 1 else "├─", tag, tag_style, message, extra=extra, level=level)
+                ctx = ", ".join(p for p in (issue.field, f"target '{issue.target}'" if issue.target else None) if p)
+                loc = f"Ruleset '{issue.source}'" if issue.source else "Ruleset"
+                location = f"{loc} ({ctx})" if ctx else loc
+            elif issue.node:
+                location = f"Node '{issue.node}'"
+            else:
+                location = f"Source '{issue.source}'" if issue.source else "Conversion"
+            detail = f"{issue.message} ({issue.suggestion})" if issue.suggestion else issue.message
+            msg = f"{location}: {detail}"
+            if issue.severity == IssueSeverity.ERROR:
+                logger.error(msg)
+            elif issue.severity == IssueSeverity.WARNING:
+                logger.warning(msg)
+            else:
+                logger.debug(msg)

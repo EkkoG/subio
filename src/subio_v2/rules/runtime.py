@@ -23,13 +23,10 @@ from subio_v2.core.rule_model import (
     RuleSetConfig,
 )
 from subio_v2.infrastructure.logging import (
-    compute_column_width,
     format_bytes,
-    format_count,
     format_duration,
     friendly_error_reason,
     logger,
-    pad_display,
 )
 from subio_v2.infrastructure.remote import RemoteLoadError, RemoteMetadata, RunRemoteLoader
 from subio_v2.rules.codecs import (
@@ -219,54 +216,37 @@ def load_rulesets(
     if not ruleset_configs:
         return store
 
-    raw_names = [
-        c.name if isinstance(c, RuleSetConfig) else c.get("name", "") if isinstance(c, dict) else ""
-        for c in ruleset_configs
-    ]
-    name_width = compute_column_width((n for n in raw_names if isinstance(n, str) and n), min_width=14, max_width=28)
-    total = len(ruleset_configs)
-    logger.section("Rulesets", total)
+    for config in ruleset_configs:
+        name, url, user_agent, selection = _normalize_ruleset_entry(config)
+        callable_name = f"remote_{name}"
+        try:
+            validate_identifier(callable_name, "name")
+        except ValueError as exc:
+            raise ConfigError(str(exc)) from exc
 
-    with logger.status("Loading rulesets...") as status:
-        for index, config in enumerate(ruleset_configs, start=1):
-            name, url, user_agent, selection = _normalize_ruleset_entry(config)
-            callable_name = f"remote_{name}"
-            try:
-                validate_identifier(callable_name, "name")
-            except ValueError as exc:
-                raise ConfigError(str(exc)) from exc
-
-            codec = registry.get(selection)
-            status.update(f"Loading ruleset {index}/{total}: {name}")
-            started_at = time.monotonic()
-            try:
-                content = load_remote_resource(
-                    url, user_agent, loader=loader, metadata_sink=metadata_sink, resource_name=name,
-                )
-                if not content:
-                    raise ConfigError(f"Ruleset {name!r} is empty")
-                parsed = codec.parse(
-                    name=callable_name, content=content,
-                    context=DialectContext(selection.dialect, selection.format),
-                )
-                model = _parameterize_headless(parsed.ruleset, parsed.issues)
-            except Exception as exc:
-                logger.item("✗", "error", name, [(friendly_error_reason(exc), "error")], label_width=name_width, level="error")
-                raise
-
-            elapsed = time.monotonic() - started_at
-            rule_count = sum(1 for entry in model.entries if isinstance(entry, BoundRule))
-            meta = metadata_sink.get(name) if metadata_sink is not None else None
-            state_label = _STATE_TAGS.get(meta.state if meta is not None else "network") or format_duration(elapsed)
-            logger.item(
-                "✓", "success", name,
-                [
-                    (pad_display(format_count(rule_count, "rule"), 11, align="right"), "dim"),
-                    (f"{format_bytes(len(content))} · {state_label}", "dim"),
-                ],
-                label_width=name_width,
+        codec = registry.get(selection)
+        started_at = time.monotonic()
+        try:
+            content = load_remote_resource(
+                url, user_agent, loader=loader, metadata_sink=metadata_sink, resource_name=name,
             )
-            store.register(callable_name, RuleSet(model))
+            if not content:
+                raise ConfigError(f"Ruleset {name!r} is empty")
+            parsed = codec.parse(
+                name=callable_name, content=content,
+                context=DialectContext(selection.dialect, selection.format),
+            )
+            model = _parameterize_headless(parsed.ruleset, parsed.issues)
+        except Exception as exc:
+            logger.error(f"Ruleset {name}: {friendly_error_reason(exc)}")
+            raise
+
+        elapsed = time.monotonic() - started_at
+        rule_count = sum(1 for entry in model.entries if isinstance(entry, BoundRule))
+        meta = metadata_sink.get(name) if metadata_sink is not None else None
+        state_label = _STATE_TAGS.get(meta.state if meta is not None else "network") or format_duration(elapsed)
+        logger.success(f"Ruleset {name}: {rule_count} rules ({format_bytes(len(content))}, {state_label})")
+        store.register(callable_name, RuleSet(model))
     return store
 
 

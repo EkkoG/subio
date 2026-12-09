@@ -16,13 +16,7 @@ from subio_v2.core.parameters import ParameterValue
 from subio_v2.core.results import ConversionIssue, EmissionFragments, IssueSeverity
 from subio_v2.infrastructure import age
 from subio_v2.infrastructure.files import validate_safe_filename
-from subio_v2.infrastructure.logging import (
-    compute_column_width,
-    format_bytes,
-    format_count,
-    logger,
-    pad_display,
-)
+from subio_v2.infrastructure.logging import format_bytes, logger
 from subio_v2.protocols.user_overrides import get_nodes_for_user
 from subio_v2.rules.runtime import RuleSetStore
 from subio_v2.workflow.config import ArtifactConfig, RunConfig
@@ -110,16 +104,8 @@ class ArtifactGenerationService:
             for cfg in self.config.artifacts
             for output_name, username in cfg.output_names()
         ]
-        name_width, type_width = 16, 6
-        if self.emit_logs and work_items:
-            name_width = compute_column_width((name for _, name, _ in work_items), min_width=16, max_width=36)
-            type_width = compute_column_width((cfg.artifact_type for cfg, _, _ in work_items), min_width=6, max_width=12)
-            logger.section("Artifacts", len(work_items))
-
         for cfg, _, username in work_items:
-            draft, artifact_issues, upload_request, summary = self._generate_one(
-                cfg, username, name_width=name_width, type_width=type_width
-            )
+            draft, artifact_issues, upload_request, summary = self._generate_one(cfg, username)
             if draft.filename in filenames:
                 raise ArtifactGenerationError(f"Multiple artifacts would overwrite 'dist/{draft.filename}'")
             filenames.add(draft.filename)
@@ -137,7 +123,7 @@ class ArtifactGenerationService:
         )
 
     def _generate_one(
-        self, artifact_config: ArtifactConfig, username: str | None, *, name_width: int = 0, type_width: int = 0,
+        self, artifact_config: ArtifactConfig, username: str | None,
     ) -> tuple[ArtifactDraft, tuple[ConversionIssue, ...], ArtifactUploadRequest | None, ArtifactSummary]:
         name, artifact_type = artifact_config.name, artifact_config.artifact_type
         parameters = (
@@ -169,7 +155,7 @@ class ArtifactGenerationService:
         )
         if any(issue.severity == IssueSeverity.ERROR for issue in preflight_issues):
             if self.emit_logs:
-                logger.item("✗", "error", actual_filename, [(pad_display(artifact_type, type_width), "badge"), ("validation failed", "error")], label_width=name_width, level="error")
+                logger.error(f"Artifact {actual_filename} ({artifact_type}): validation failed")
                 BaseEmitter.log_issues(preflight_issues)
             raise ArtifactGenerationError(f"Node validation failed for '{display_name}'", issues=preflight_issues)
 
@@ -200,32 +186,17 @@ class ArtifactGenerationService:
         byte_size = len(encoded) if encoded else len((draft.content if draft is not None else rendered_content).encode("utf-8"))
 
         if self.emit_logs:
-            meta = [format_bytes(byte_size), *([f"user: {username}"] if username and "{user}" not in name else [])]
-            issue_parts = (
-                ([format_count(len(warnings), "warning")] if warnings else [])
-                + ([f"{format_count(len(errors), 'error')}{' (ignored)' if allow_errors else ''}"] if errors else [])
-            )
-            cols = [
-                (pad_display(artifact_type, type_width), "badge"),
-                (pad_display(format_count(len(emission.supported_nodes), "node"), 10, align="right"), "warning" if not emission.supported_nodes else "none"),
-                (" · ".join(meta), "dim"),
-            ]
-            if artifact_config.age_public_key or self.global_age_public_key:
-                cols.append(("age", "tag"))
-            if issue_parts:
-                cols.append((" · ".join(issue_parts), "error" if blocking_error else "warning"))
-            elif empty_error:
-                cols.append(("no nodes", "error"))
-            icon, icon_style, row_level = (
-                ("✗", "error", "error") if (blocking_error or empty_error)
-                else ("!", "warning", "warning") if (warnings or errors)
-                else ("✓", "success", "info")
-            )
-            logger.item(icon, icon_style, actual_filename, cols, label_width=name_width, level=row_level)
+            summary_line = f"Artifact {actual_filename} ({artifact_type}, {len(emission.supported_nodes)} nodes, {format_bytes(byte_size)})"
+            if blocking_error or empty_error:
+                logger.error(summary_line)
+            elif warnings or errors:
+                logger.warning(f"{summary_line} [{len(warnings)} warnings, {len(errors)} errors]")
+            else:
+                logger.success(summary_line)
             BaseEmitter.log_issues(artifact_issues)
 
         if blocking_error:
-            raise ArtifactGenerationError(f"'{display_name}' failed with {format_count(len(errors), 'conversion error')}", issues=errors)
+            raise ArtifactGenerationError(f"'{display_name}' failed with {len(errors)} conversion error(s)", issues=errors)
         if empty_error:
             raise ArtifactGenerationError(
                 f"No usable nodes for '{display_name}' (set allow_empty = true to allow an empty output)",

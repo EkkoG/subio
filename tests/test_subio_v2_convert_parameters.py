@@ -228,7 +228,7 @@ def test_undeclared_strings_and_empty_values_work_for_both_source_modes(
         assert output["proxies"][0]["name"] == CANARY
     captured = capsys.readouterr()
     assert CANARY not in captured.out + captured.err
-    assert "out.yaml" in captured.out and "Artifacts (1)" in captured.out
+    assert "Artifact out.yaml" in captured.out
 
 
 @pytest.mark.parametrize("arguments,reason", [
@@ -453,7 +453,7 @@ def test_parameterized_parse_issues_print_details_and_preserve_existing_policy(
     assert CANARY not in output.out + output.err
     assert "port must be an integer or integer text" in " ".join(output.out.split())
     if allow_errors:
-        assert "1 error (ignored)" in output.out
+        assert "1 errors" in output.out
         assert yaml.safe_load((tmp_path / "dist" / "out.yaml").read_text())["proxies"] == []
     else:
         assert not (tmp_path / "dist").exists()
