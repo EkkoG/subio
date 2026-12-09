@@ -4,7 +4,7 @@ import pytest
 
 from subio_v2.core.errors import ConfigError
 from subio_v2.workflow.config import ArtifactConfig, ConfigLoader
-from subio_v2.workflow.config_validation import ConfigValidator
+from subio_v2.workflow.config import RunConfig
 from subio_v2.workflow.parameters import (
     ParameterError,
     ParameterLimitError,
@@ -75,20 +75,20 @@ def test_invalid_parameter_declarations_fail_without_values(declaration):
 ])
 def test_parameter_declaration_shape_and_names_are_validated(params):
     with pytest.raises(ConfigError):
-        ConfigValidator.validate({"artifact": [{"name": "a", "type": "mihomo", "params": params}]})
+        RunConfig.from_mapping({"artifact": [{"name": "a", "type": "mihomo", "params": params}]})
 
 
 @pytest.mark.parametrize("field", ["render", "route", "unknown"])
 def test_artifact_rejects_unsupported_fields(field):
     with pytest.raises(ConfigError, match="unsupported fields"):
-        ConfigValidator.validate({"artifact": [{"name": "a", "type": "mihomo", field: {}}]})
+        RunConfig.from_mapping({"artifact": [{"name": "a", "type": "mihomo", field: {}}]})
 
 
 def test_parameters_share_existing_output_filename_collision_validation():
     artifact = {"name": "{user}.yaml", "type": "mihomo", "users": ["alice", "bob"], "params": {}}
-    ConfigValidator.validate({"artifact": [artifact]})
+    RunConfig.from_mapping({"artifact": [artifact]})
     with pytest.raises(ConfigError, match="Duplicate artifact output name"):
-        ConfigValidator.validate({"artifact": [artifact, {"name": "alice.yaml", "type": "mihomo"}]})
+        RunConfig.from_mapping({"artifact": [artifact, {"name": "alice.yaml", "type": "mihomo"}]})
 
 
 @pytest.mark.parametrize("provider", [
@@ -99,7 +99,7 @@ def test_parameters_share_existing_output_filename_collision_validation():
 ])
 def test_parameterized_provider_requires_supported_local_opt_in(provider):
     with pytest.raises(ConfigError):
-        ConfigValidator.validate({"provider": [{"name": "p", **provider}]})
+        RunConfig.from_mapping({"provider": [{"name": "p", **provider}]})
 
 
 def test_normalization_preserves_types_unicode_spaces_and_defaults():

@@ -399,7 +399,7 @@ id = "gist-id"
     )
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(
-        "subio_v2.workflow.config_validation.age.verify_public_key", lambda _key: None
+        "subio_v2.workflow.config.age.verify_public_key", lambda _key: None
     )
     plaintext: list[str] = []
 

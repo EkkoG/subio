@@ -40,30 +40,60 @@ class SelectorSpec:
     match_original_name: bool = False
 
     @classmethod
-    def from_mapping(cls, value: Mapping[str, Any]) -> SelectorSpec:
-        sort_by = _string_tuple(value.get("sort_by"), "Selector sort_by")
+    def from_mapping(
+        cls, value: Mapping[str, Any], *, name: str | None = None
+    ) -> SelectorSpec:
+        label_prefix = f"Selector '{name}'" if name is not None else "Selector"
+        if not isinstance(value, Mapping):
+            raise ConfigError(f"{label_prefix} must be an object")
+        for key in (
+            "name_regex",
+            "exclude_name_regex",
+            "protocols",
+            "providers",
+            "all_of",
+            "any_of",
+            "not",
+            "sort_by",
+        ):
+            if key in value and value[key] is None:
+                raise ConfigError(f"{label_prefix} {key} must not be null")
+        sort_by = _string_tuple(value.get("sort_by"), f"{label_prefix} sort_by")
         unknown_sort = set(sort_by) - _SORT_FIELDS
         if unknown_sort:
             raise ConfigError(
-                "Selector sort_by contains unsupported fields: "
+                f"{label_prefix} sort_by contains unsupported fields: "
                 + ", ".join(sorted(unknown_sort))
             )
         limit = value.get("limit")
         if limit is not None and (not isinstance(limit, int) or isinstance(limit, bool) or limit <= 0):
-            raise ConfigError("Selector limit must be a positive integer")
+            raise ConfigError(f"{label_prefix} limit must be a positive integer")
         match_original_name = value.get("match_original_name", False)
         if not isinstance(match_original_name, bool):
-            raise ConfigError("Selector match_original_name must be a boolean")
+            raise ConfigError(f"{label_prefix} match_original_name must be a boolean")
+        name_regex = _string_tuple(value.get("name_regex"), f"{label_prefix} name_regex")
+        exclude_name_regex = _string_tuple(
+            value.get("exclude_name_regex"), f"{label_prefix} exclude_name_regex"
+        )
+        for key, patterns in (
+            ("name_regex", name_regex),
+            ("exclude_name_regex", exclude_name_regex),
+        ):
+            for pattern in patterns:
+                try:
+                    re.compile(pattern)
+                except (re.error, OverflowError, RecursionError) as exc:
+                    raise ConfigError(
+                        f"{label_prefix} {key} contains an invalid regex"
+                    ) from exc
         return cls(
-            name_regex=_string_tuple(value.get("name_regex"), "Selector name_regex"),
-            exclude_name_regex=_string_tuple(
-                value.get("exclude_name_regex"), "Selector exclude_name_regex"
-            ),
-            protocols=_string_tuple(value.get("protocols"), "Selector protocols"),
-            providers=_string_tuple(value.get("providers"), "Selector providers"),
-            all_of=_string_tuple(value.get("all_of"), "Selector all_of"),
-            any_of=_string_tuple(value.get("any_of"), "Selector any_of"),
-            not_of=_string_tuple(value.get("not"), "Selector not"),
+            name_regex=name_regex,
+            exclude_name_regex=exclude_name_regex,
+            protocols=_string_tuple(value.get("protocols"), f"{label_prefix} protocols"),
+            providers=_string_tuple(value.get("providers"), f"{label_prefix} providers"),
+            all_of=_string_tuple(value.get("all_of"), f"{label_prefix} all_of"),
+            any_of=_string_tuple(value.get("any_of"), f"{label_prefix} any_of"),
+            not_of=_string_tuple(value.get("not"), f"{label_prefix} not"),
             sort_by=sort_by,
             limit=limit,
             match_original_name=match_original_name,

@@ -645,7 +645,7 @@ def test_real_warm_http_has_no_source_io_decode_static_parse_or_workflow(tmp_pat
 
     for target in (
         "subio_v2.workflow.engine.WorkflowEngine.__init__", "subio_v2.workflow.engine.WorkflowEngine.prepare",
-        "subio_v2.workflow.publication.ArtifactPublisher.__init__",
+        "subio_v2.workflow.publish.ArtifactPublisher.__init__",
         "subio_v2.workflow.uploader.GistBatchUploader.__init__",
     ):
         monkeypatch.setattr(target, denied)

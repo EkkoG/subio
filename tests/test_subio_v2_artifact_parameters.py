@@ -11,7 +11,7 @@ from subio_v2.core.parameters import MissingParameterError
 from subio_v2.infrastructure import age
 from subio_v2.workflow.artifacts import ArtifactGenerationService
 from subio_v2.workflow.engine import WorkflowEngine
-from subio_v2.workflow.manifest import MANIFEST_NAME, build_manifest
+from subio_v2.workflow.publish import MANIFEST_NAME, build_manifest
 from subio_v2.workflow.providers import PreparedProvider, ProviderLoaderService
 from subio_v2.workflow.template import TemplateRenderer
 
@@ -168,7 +168,7 @@ def test_late_missing_binding_prevents_all_publication_and_cleanup(tmp_path, mon
     monkeypatch.setattr(ArtifactGenerationService, "_stage", capture_stage)
     for target in ("queue_upload_requests", "apply_manifest"):
         monkeypatch.setattr("subio_v2.workflow.engine." + target, denied)
-    monkeypatch.setattr("subio_v2.workflow.publication.ArtifactPublisher.commit", denied)
+    monkeypatch.setattr("subio_v2.workflow.publish.ArtifactPublisher.commit", denied)
     monkeypatch.setattr("subio_v2.workflow.uploader.GistBatchUploader.flush", denied)
     engine = WorkflowEngine(str(path), clean_dist=True, parameter_pairs=())
     with pytest.raises(MissingParameterError, match="Missing rendering parameter"):

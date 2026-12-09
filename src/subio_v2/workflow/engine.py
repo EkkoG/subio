@@ -26,11 +26,18 @@ from subio_v2.workflow.artifacts import (
     ArtifactGenerationResult,
     ArtifactGenerationService,
 )
-from subio_v2.workflow.config import ConfigLoader, RunConfig
-from subio_v2.workflow.config_validation import ConfigValidator
-from subio_v2.workflow.manifest import apply_manifest
+from subio_v2.workflow.config import (
+    ConfigLoader,
+    RunConfig,
+    warn_platform_replacements,
+)
 from subio_v2.workflow.providers import ProviderLoaderService, ProviderLoadResult
-from subio_v2.workflow.publication import ArtifactPublisher
+from subio_v2.workflow.publish import (
+    ArtifactPublisher,
+    apply_manifest,
+    managed_orphans,
+    read_manifest,
+)
 from subio_v2.workflow.template import TemplateRenderer
 from subio_v2.workflow.uploader import GistBatchUploader, queue_upload_requests
 
@@ -74,7 +81,7 @@ class WorkflowEngine:
         self.global_age_secret_key = self.config.age_secret_key
         self.global_age_public_key = self.config.age_public_key
 
-        ConfigValidator.warn_platform_replacements(self.config)
+        warn_platform_replacements(self.config)
 
         # Parsers and emitters are constructed by their registries.
 
@@ -113,14 +120,15 @@ class WorkflowEngine:
             generated = [draft.filename for draft in artifact_result.drafts]
             queued_uploads = self.batch_uploader.pending_uploads()
             dist_dir = Path("dist")
-            if self.write_manifest and self.clean_dist:
-                from subio_v2.workflow.manifest import managed_orphans, read_manifest
-
+            orphaned = (
                 managed_orphans(
                     dist_dir,
                     read_manifest(dist_dir),
                     {summary.filename for summary in artifact_result.summaries},
                 )
+                if self.write_manifest and self.clean_dist
+                else None
+            )
             self._commit_artifacts(artifact_result.drafts)
             if self.write_manifest:
                 apply_manifest(
@@ -129,6 +137,7 @@ class WorkflowEngine:
                     preparation.provider_result.summaries,
                     dist_dir=dist_dir,
                     clean=self.clean_dist,
+                    orphaned=orphaned,
                 )
             self.batch_uploader.flush()
         except BaseException:

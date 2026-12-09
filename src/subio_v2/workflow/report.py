@@ -10,12 +10,11 @@ from typing import Any
 
 from subio_v2.core.results import ConversionIssue, IssueSeverity
 from subio_v2.core.errors import ArtifactGenerationError
-from subio_v2.infrastructure.files import filename_aliases
 from subio_v2.infrastructure.remote import RemoteMetadata
 from subio_v2.infrastructure.logging import logger
 from subio_v2.workflow.artifacts import ArtifactGenerationResult
-from subio_v2.workflow.manifest import MANIFEST_NAME, read_manifest
 from subio_v2.workflow.providers import ProviderLoadResult
+from subio_v2.workflow.publish import MANIFEST_NAME, find_orphan_filenames, read_manifest
 
 
 def _issue_dict(issue: ConversionIssue) -> dict[str, Any]:
@@ -169,18 +168,13 @@ def build_report(
     if dist_dir is not None:
         previous = read_manifest(dist_dir)
         if previous is not None:
-            managed = set(previous.get("artifacts", {}))
             current = {artifact["filename"] for artifact in artifacts}
-            if dist_dir.is_dir() and managed:
-                try:
-                    aliases = filename_aliases(dist_dir, [MANIFEST_NAME, *managed, *current])
-                    active = {aliases[name] for name in (MANIFEST_NAME, *current)}
-                    report["orphan_files"] = sorted(
-                        name for name in managed if aliases[name] not in active
-                    )
-                except (OSError, ValueError):
-                    report["orphan_files"] = sorted(managed - current - {MANIFEST_NAME})
-            else:
+            try:
+                report["orphan_files"] = list(
+                    find_orphan_filenames(dist_dir, previous, current)
+                )
+            except (OSError, ValueError):
+                managed = set(previous.get("artifacts", {}))
                 report["orphan_files"] = sorted(managed - current - {MANIFEST_NAME})
         else:
             report["orphan_files"] = []

@@ -7,7 +7,7 @@ import pytest
 from subio_v2.core.errors import ConfigError
 from subio_v2.infrastructure.remote import RemoteLoadError, RunRemoteLoader
 from subio_v2.rules.runtime import load_remote_resource
-from subio_v2.workflow.config_validation import ConfigValidator
+from subio_v2.workflow.config import RunConfig
 from subio_v2.workflow.providers import ProviderLoadResult
 from subio_v2.workflow.report import build_report, render_report
 
@@ -152,9 +152,9 @@ def test_remote_loader_can_explicitly_use_stale_cache_on_error(tmp_path, monkeyp
 
 def test_remote_config_validates_limits_and_cache_flags():
     with pytest.raises(ConfigError, match="max_bytes"):
-        ConfigValidator.validate({"remote": {"max_bytes": 0}})
+        RunConfig.from_mapping({"remote": {"max_bytes": 0}})
     with pytest.raises(ConfigError, match="stale_if_error"):
-        ConfigValidator.validate(
+        RunConfig.from_mapping(
             {"remote": {"cache": {"stale_if_error": "yes"}}}
         )
 

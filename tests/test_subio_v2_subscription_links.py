@@ -51,8 +51,13 @@ def test_links_encode_output_names_and_values_once():
     ("mihomo", "client.yaml", True, None), ("sing-box", "client.json", False, None),
 ])
 def test_install_links_require_a_template_and_unencrypted_supported_target(target, template, encrypted, scheme):
-    config = _config(type=target, template=template,
-                     age_public_key="configured-key" if encrypted else None)
+    from subio_v2.infrastructure import age
+
+    _, pub_key = age.generate_x25519_keypair()
+    kwargs = {"type": target, "template": template}
+    if encrypted:
+        kwargs["age_public_key"] = pub_key
+    config = _config(**kwargs)
     link = _build(config, "http://[::1]:8000", TOKEN)[0]
     if scheme:
         assert link.install_url.startswith(scheme)
@@ -60,7 +65,7 @@ def test_install_links_require_a_template_and_unencrypted_supported_target(targe
     else:
         assert link.install_url is None
     global_age = RunConfig.from_mapping({
-        "age_public_key": "global-key", "artifact": [{
+        "age_public_key": pub_key, "artifact": [{
             "name": "out.conf", "type": "surge", "template": "client.conf",
         }],
     })

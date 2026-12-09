@@ -8,7 +8,7 @@ from subio_v2.core.errors import ConfigError
 from subio_v2.core.nodes import DirectNode, Node, Protocol, ShadowsocksNode
 from subio_v2.core.results import EmissionResult
 from subio_v2.workflow.artifacts import ArtifactGenerationService
-from subio_v2.workflow.config_validation import ConfigValidator
+from subio_v2.workflow.config import RunConfig
 from subio_v2.workflow.engine import WorkflowEngine
 from subio_v2.workflow.selectors import (
     SelectorEngine,
@@ -180,7 +180,7 @@ def test_selector_rejects_unknown_and_cyclic_references():
         )
 
     with pytest.raises(ConfigError, match="missing selector"):
-        ConfigValidator.validate(
+        RunConfig.from_mapping(
             {
                 "artifact": [
                     {

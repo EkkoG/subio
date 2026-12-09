@@ -10,7 +10,7 @@ from subio_v2.workflow.artifacts import ArtifactGenerationService
 from subio_v2.workflow.engine import WorkflowEngine
 from subio_v2.workflow.selectors import SelectorEngine
 from subio_v2.workflow.template import TemplateRenderer
-from subio_v2.workflow.template_context import build_template_context
+from subio_v2.workflow.template import build_template_context
 
 
 def context(platform, rendered="rendered"):

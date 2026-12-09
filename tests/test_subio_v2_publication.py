@@ -4,7 +4,7 @@ import pytest
 
 from subio_v2.core.errors import ArtifactGenerationError
 from subio_v2.workflow.artifacts import ArtifactDraft
-from subio_v2.workflow.publication import ArtifactPublisher
+from subio_v2.workflow.publish import ArtifactPublisher
 
 
 @pytest.mark.parametrize("failure", ["write", "flush", "fsync"])
@@ -16,7 +16,7 @@ def test_failed_preparation_cleans_current_and_previous_temporary_files(
     dist.mkdir()
     (dist / "first.yaml").write_text("old-first")
     (dist / "second.yaml").write_text("old-second")
-    import subio_v2.workflow.publication as publication
+    import subio_v2.workflow.publish as publication
 
     original_fdopen = publication.os.fdopen
     original_fsync = publication.os.fsync

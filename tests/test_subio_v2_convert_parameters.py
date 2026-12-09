@@ -13,9 +13,8 @@ from subio_v2.adapters.catalog import get_emitter
 from subio_v2.core.errors import UploadError
 from subio_v2.infrastructure.logging import Logger, logger
 from subio_v2.workflow.config import ConfigLoader
-from subio_v2.workflow.config_validation import ConfigValidator
 from subio_v2.workflow.engine import WorkflowEngine
-from subio_v2.workflow.manifest import MANIFEST_NAME
+from subio_v2.workflow.publish import MANIFEST_NAME
 from subio_v2.workflow.template import TemplateRenderer
 
 
@@ -120,7 +119,7 @@ def test_defaults_only_convert_loads_config_once_and_redacts_live_diagnostics(
         return commit(engine, drafts)
 
     monkeypatch.setattr(ConfigLoader, "load", counted_load)
-    monkeypatch.setattr(ConfigValidator, "warn_platform_replacements", constructor_diagnostic)
+    monkeypatch.setattr("subio_v2.workflow.engine.warn_platform_replacements", constructor_diagnostic)
     monkeypatch.setattr(WorkflowEngine, "_commit_artifacts", run_diagnostic)
     assert _main(monkeypatch, path) == 0
     assert len(calls) == 1
@@ -139,7 +138,8 @@ def test_ordinary_convert_keeps_constructor_and_workflow_diagnostics(tmp_path, m
     (tmp_path / "nodes.yaml").write_text("proxies: [{name: ordinary, type: direct}]")
     _save(path, data)
     monkeypatch.setattr(
-        ConfigValidator, "warn_platform_replacements", lambda _: logger.warning("ordinary constructor")
+        "subio_v2.workflow.engine.warn_platform_replacements",
+        lambda _: logger.warning("ordinary constructor"),
     )
     assert _main(monkeypatch, path) == 0
     output = capsys.readouterr().out
@@ -440,7 +440,7 @@ def test_downstream_failures_hide_values_and_restore_logger(
         monkeypatch.setattr(TemplateRenderer, "_register_base_filters", add_filter)
         (tmp_path / "client.j2").write_text("{{ params.credential | fail }}")
     elif stage == "publisher":
-        monkeypatch.setattr("subio_v2.workflow.publication.ArtifactPublisher.commit", fail)
+        monkeypatch.setattr("subio_v2.workflow.publish.ArtifactPublisher.commit", fail)
     else:
         data["uploader"] = [{"name": "gist", "type": "gist", "id": "synthetic", "token": "synthetic"}]
         data["artifact"][0]["upload"] = [{"to": "gist"}]

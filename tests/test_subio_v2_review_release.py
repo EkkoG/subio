@@ -15,8 +15,8 @@ from subio_v2.core.errors import ConfigError, UploadError
 from subio_v2.core.nodes import TLSSettings, ShadowsocksRNode, HttpNode
 from subio_v2.infrastructure.logging import Logger
 from subio_v2.workflow.config import ArtifactConfig, UploadConfig, UploaderConfig, RunConfig
-from subio_v2.workflow.config_validation import ConfigValidator
-from subio_v2.workflow import manifest
+from subio_v2.workflow.config import RunConfig
+from subio_v2.workflow import publish as manifest
 from subio_v2.workflow.uploader import GistBatchUploader
 from tests.test_subio_v2_manifest import summary
 
@@ -111,13 +111,15 @@ def test_real_source_and_nested_config_reprs_hide_secrets():
         f'node = trust-tunnel, example.test, 443, username=u, password=p, headers=Authorization:{secret}'
     )
     assert not result.issues and secret not in repr(result.nodes)
+    from subio_v2.infrastructure import age
+    age_secret, _ = age.generate_x25519_keypair()
     config = RunConfig.from_mapping({
-        'age_secret_key': secret,
-        'provider': [{'name': 'source', 'type': 'mihomo', 'url': f'https://synthetic.test/{secret}', 'age_secret_key': secret}],
+        'age_secret_key': age_secret,
+        'provider': [{'name': 'source', 'type': 'mihomo', 'url': f'https://synthetic.test/{secret}', 'age_secret_key': age_secret}],
         'uploader': [{'name': 'gist', 'type': 'gist', 'id': 'synthetic', 'token': secret}],
     })
-    assert secret not in repr(config)
-    assert secret not in repr(config.providers)
+    assert secret not in repr(config) and age_secret not in repr(config)
+    assert secret not in repr(config.providers) and age_secret not in repr(config.providers)
     assert secret not in repr(config.uploaders)
 
 
@@ -141,20 +143,20 @@ def test_dynamic_rich_messages_are_literal_including_status(monkeypatch):
 @pytest.mark.parametrize('section', ['selectors', 'options', 'filters', 'remote', 'provider', 'artifact', 'uploader', 'ruleset'])
 def test_null_root_collections_are_config_errors(section):
     with pytest.raises(ConfigError):
-        ConfigValidator.validate({section: None})
+        RunConfig.from_mapping({section: None})
 
 
 @pytest.mark.parametrize('field', ['options', 'params', 'providers', 'users', 'upload', 'on_duplicate_name'])
 def test_invalid_artifact_collection_and_enum_types_are_config_errors(field):
     for value in (None, [] if field == 'on_duplicate_name' else None):
         with pytest.raises(ConfigError):
-            ConfigValidator.validate({'artifact': [{'name': 'out', 'type': 'mihomo', field: value}]})
+            RunConfig.from_mapping({'artifact': [{'name': 'out', 'type': 'mihomo', field: value}]})
 
 
 @pytest.mark.parametrize('key', ['name_regex', 'all_of', 'not', 'protocols', 'sort_by'])
 def test_null_selector_collections_are_config_errors(key):
     with pytest.raises(ConfigError):
-        ConfigValidator.validate({'selectors': {'test': {key: None}}})
+        RunConfig.from_mapping({'selectors': {'test': {key: None}}})
 
 
 @pytest.mark.parametrize('code', ['hk', 'tw', 'sg', 'jp', 'kr', 'us'])

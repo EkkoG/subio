@@ -18,7 +18,13 @@ from subio_v2.infrastructure.logging import (
     summarize_names,
 )
 from subio_v2.workflow.config import ArtifactConfig, UploadConfig, UploaderConfig
-from subio_v2.workflow.config_validation import ConfigValidator
+from subio_v2.workflow.config import (
+    ArtifactConfig,
+    ProviderConfig,
+    RemoteConfig,
+    RunConfig,
+    warn_platform_replacements,
+)
 from subio_v2.workflow.uploader import GistBatchUploader, upload
 
 
@@ -80,22 +86,33 @@ def test_structured_logger_methods_redact_secrets_and_keep_markup_literal():
 
 def test_config_validator_groups_repeated_platform_alias_warnings(monkeypatch):
     warnings: list[str] = []
-    monkeypatch.setattr("subio_v2.workflow.config_validation.logger.warning", warnings.append)
+    monkeypatch.setattr("subio_v2.workflow.config.logger.warning", warnings.append)
 
-    ConfigValidator.warn_platform_replacements(
-        {
-            "provider": [
-                {"name": "备用", "type": "clash-meta"},
-                {"name": "主力机场2", "type": "clash-meta"},
-            ],
-            "artifact": [
-                {"name": "clash-for-{user}.yml", "type": "clash-meta"},
-                {"name": "clash-for-{user}.yml", "type": "clash-meta"},
-                {"name": "clash-for-a.yml", "type": "clash-meta"},
-                {"name": "clash-for-b.yml", "type": "clash-meta"},
-                {"name": "clash-for-c.yml", "type": "clash-meta"},
-            ],
-        }
+    warn_platform_replacements(
+        RunConfig(
+            providers=(
+                ProviderConfig(name="备用", provider_type="clash-meta", file="a.yaml"),
+                ProviderConfig(name="主力机场2", provider_type="clash-meta", file="b.yaml"),
+            ),
+            artifacts=(
+                ArtifactConfig(name="clash-for-{user}.yml", artifact_type="clash-meta"),
+                ArtifactConfig(name="clash-for-{user}.yml", artifact_type="clash-meta"),
+                ArtifactConfig(name="clash-for-a.yml", artifact_type="clash-meta"),
+                ArtifactConfig(name="clash-for-b.yml", artifact_type="clash-meta"),
+                ArtifactConfig(name="clash-for-c.yml", artifact_type="clash-meta"),
+            ),
+            uploaders=(),
+            rulesets=(),
+            selectors={},
+            remote=RemoteConfig(),
+            options={},
+            filters=None,
+            allow_conversion_errors=False,
+            age_secret_key="",
+            age_public_key="",
+            log_level=None,
+            extra={},
+        )
     )
 
     assert warnings == [

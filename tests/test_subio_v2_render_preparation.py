@@ -153,7 +153,7 @@ def test_static_template_defaults_work_and_missing_values_block_publication(
     _snapshot(path, data)
     (tmp_path / "client.j2").write_text('credential: {{ params.credential | tojson }}')
     monkeypatch.setattr(
-        "subio_v2.workflow.publication.ArtifactPublisher.commit",
+        "subio_v2.workflow.publish.ArtifactPublisher.commit",
         lambda *_: pytest.fail("Published"),
     )
     monkeypatch.setattr(

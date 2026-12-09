@@ -10,7 +10,7 @@ from subio_v2.workflow.config import (
     RenameConfig,
     RenameRule,
 )
-from subio_v2.workflow.transforms import filter_nodes, rename_nodes
+from subio_v2.workflow.providers import filter_nodes, rename_nodes
 
 
 def make_node(name, users=None):

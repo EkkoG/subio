@@ -136,7 +136,7 @@ def test_decoded_once_then_real_warm_render_has_no_source_or_publication_work(
         warm.setattr(RunRemoteLoader, "__init__", _denied)
         warm.setattr("subio_v2.workflow.engine.WorkflowEngine.__init__", _denied)
         warm.setattr(
-            "subio_v2.workflow.publication.ArtifactPublisher.__init__", _denied
+            "subio_v2.workflow.publish.ArtifactPublisher.__init__", _denied
         )
         warm.setattr("subio_v2.workflow.uploader.GistBatchUploader.__init__", _denied)
         warm.setattr("subio_v2.workflow.rendering.load_snippets", _denied)

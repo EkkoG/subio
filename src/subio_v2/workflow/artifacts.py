@@ -16,6 +16,7 @@ from subio_v2.core.nodes import Node
 from subio_v2.core.parameters import ParameterValue
 from subio_v2.core.results import ConversionIssue, EmissionFragments, IssueSeverity
 from subio_v2.infrastructure import age
+from subio_v2.infrastructure.files import validate_safe_filename
 from subio_v2.infrastructure.logging import (
     compute_column_width,
     format_bytes,
@@ -27,11 +28,9 @@ from subio_v2.protocols.user_overrides import get_nodes_for_user
 from subio_v2.rules.runtime import RuleSetStore
 from subio_v2.workflow.config import ArtifactConfig, RunConfig
 from subio_v2.workflow.parameters import normalize_parameters
-from subio_v2.workflow.providers import PreparedProvider, ProviderSummary
+from subio_v2.workflow.providers import PreparedProvider, ProviderSummary, filter_nodes
 from subio_v2.workflow.selectors import SelectorEngine, resolve_duplicate_names
-from subio_v2.workflow.template import TemplateRenderer
-from subio_v2.workflow.template_context import build_template_context
-from subio_v2.workflow.transforms import filter_nodes
+from subio_v2.workflow.template import TemplateRenderer, build_template_context
 
 
 @dataclass(frozen=True)
@@ -532,16 +531,12 @@ class ArtifactGenerationService:
     ) -> ArtifactDraft:
         final_content = content
         actual_filename = filename.replace("{user}", username) if username else filename
-        if (
-            not actual_filename
-            or actual_filename != os.path.basename(actual_filename)
-            or "/" in actual_filename
-            or "\\" in actual_filename
-            or actual_filename in {".", ".."}
-        ):
+        try:
+            validate_safe_filename(actual_filename)
+        except ValueError as exc:
             raise ArtifactGenerationError(
                 f"Invalid artifact filename: {actual_filename!r}"
-            )
+            ) from exc
         public_key = artifact_config.age_public_key or self.global_age_public_key
         if public_key:
             try:

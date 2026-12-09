@@ -146,8 +146,10 @@ def test_actual_candidates_own_membership_dedup_and_request_independent_summary(
         _response("upload=5;download=6;total=30;expire=100"),
     ])
     monkeypatch.setattr("subio_v2.infrastructure.remote.requests.Session", lambda: session)
+    from dataclasses import replace
+
     providers = [
-        _remote("first"), _remote("alias", url="https://example.test/first", user_agent=""),
+        _remote("first"), _remote("alias", url="https://example.test/first"),
         _remote("ua", url="https://example.test/first", user_agent="other-client"),
         _remote("different-url"), {"name": "local", "type": "mihomo", "file": local.name},
         _remote("unused"),
@@ -157,6 +159,13 @@ def test_actual_candidates_own_membership_dedup_and_request_independent_summary(
         {"name": "first.yaml", "type": "mihomo", "providers": ["first"]},
         {"name": "local.yaml", "type": "mihomo", "providers": ["local"]},
     ])
+    config = replace(
+        config,
+        providers=tuple(
+            replace(item, user_agent="") if item.name == "alias" else item
+            for item in config.providers
+        ),
+    )
     prepared = prepare_resources(str(tmp_path / "config.toml"), config)
     assert not prepared.failures
     candidate = prepared.candidates["all-alice.yaml"]

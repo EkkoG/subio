@@ -5,7 +5,7 @@ import pytest
 from subio_v2.core.errors import ArtifactGenerationError
 from subio_v2.workflow.artifacts import ArtifactSummary
 from subio_v2.workflow.engine import WorkflowEngine
-from subio_v2.workflow.manifest import (
+from subio_v2.workflow.publish import (
     MANIFEST_NAME,
     apply_manifest,
     build_manifest,
@@ -130,7 +130,7 @@ def test_clean_dist_keeps_files_in_place_when_manifest_write_fails(tmp_path, mon
         assert old.read_text() == "old"
         raise OSError("manifest unavailable")
 
-    monkeypatch.setattr("subio_v2.workflow.manifest.write_manifest", fail_write)
+    monkeypatch.setattr("subio_v2.workflow.publish.write_manifest", fail_write)
     with pytest.raises(OSError, match="manifest unavailable"):
         apply_manifest(str(config), (summary("new.yaml"),), dist_dir=dist, clean=True)
 
