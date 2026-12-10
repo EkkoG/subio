@@ -35,10 +35,12 @@ from subio_v2.adapters.surge.validation import (
     SURGE_POLICY_BOOL_OPTIONS,
     SURGE_POLICY_SCALAR_OPTIONS,
     SURGE_RESERVED_POLICY_NAMES,
+    SURGE_SHADOW_TLS_PROTOCOLS,
     SURGE_TS_SECTION_KEYS,
     SURGE_WG_PEER_KEYS,
     SURGE_WG_SECTION_KEYS,
     parse_surge_ip_version,
+    validate_surge_common,
     validate_surge_parameters,
 )
 from subio_v2.core.dialect import DialectContext
@@ -138,6 +140,11 @@ class SurgeParser:
                 add_issue(msg, "parse.protocol-parameter", node_name=name, proto=protocol)
                 continue
 
+            if record.parameters.get("shadow-tls-password") and (codec is None or codec.protocol not in SURGE_SHADOW_TLS_PROTOCOLS):
+                add_issue(f"Invalid Surge policy parameter: Shadow TLS is not supported for Surge {protocol}",
+                          "parse.protocol-parameter", node_name=name, proto=protocol)
+                continue
+
             try:
                 validate_surge_parameters(record.parameters.last_values, protocol)
             except (TypeError, ValueError) as exc:
@@ -147,22 +154,21 @@ class SurgeParser:
 
             try:
                 if protocol == "wireguard":
-                    retain_node(self._parse_wireguard(record, named_sections), index)
+                    node: Node | None = self._parse_wireguard(record, named_sections)
                 elif protocol == "tailscale":
-                    retain_node(self._parse_tailscale(record, named_sections), index)
+                    node = self._parse_tailscale(record, named_sections)
                 elif protocol in {"masque", "trust-tunnel"}:
-                    retain_node(self._apply_common_options(codec.parser(record), record, protocol), index)
+                    node = self._apply_common_options(codec.parser(record), record, protocol)
                 elif protocol in SURGE_BUILTIN_ALIAS_TYPES:
-                    retain_node(self._parse_builtin_alias(record), index)
+                    node = self._parse_builtin_alias(record)
                 else:
                     node = self._parse_record(record)
                     if not node:
                         add_issue("Failed to parse Surge proxy line", "parse.line", node_name=name, proto=protocol)
                         continue
-                    if isinstance(node, VlessNode):
-                        if not self._check_vless_node(node, record, name, protocol, add_issue):
-                            continue
-                    retain_node(node, index)
+                if not self._validate_parsed_node(node, codec, record, name, protocol, add_issue):
+                    continue
+                retain_node(node, index)
             except (TypeError, ValueError) as exc:
                 code = {
                     "masque": "parse.protocol", "trust-tunnel": "parse.protocol",
@@ -178,20 +184,32 @@ class SurgeParser:
         return restrict_source_credentials(ParseResult(nodes=nodes, issues=issues), self.source_kind)
 
     @staticmethod
-    def _check_vless_node(node: VlessNode, record: SurgeProxyRecord, name: str, protocol: str, add_issue) -> bool:
-        node_issues = validate_surge_node(node)
-        if node.tls.reality_opts is not None:
-            for key, field in _REALITY_IGNORED_CERT_KEYS:
-                if record.parameters.get(key) is not None:
-                    add_issue(
-                        "Surge ignores this certificate setting with REALITY; it was omitted",
-                        "parse.normalized-inapplicable-field",
-                        node_name=name, proto=protocol, severity=IssueSeverity.WARNING, field=field,
-                    )
-        for issue in node_issues:
-            add_issue(issue.message, "parse.protocol-parameter",
-                      node_name=name, proto=protocol, severity=issue.severity, field=issue.field)
-        return not any(issue.severity == IssueSeverity.ERROR for issue in node_issues)
+    def _validate_parsed_node(node: Node, codec, record: SurgeProxyRecord, name: str, protocol: str, add_issue) -> bool:
+        if isinstance(node, VlessNode):
+            node_issues = validate_surge_node(node)
+            if node.tls.reality_opts is not None:
+                for key, field in _REALITY_IGNORED_CERT_KEYS:
+                    if record.parameters.get(key) is not None:
+                        add_issue(
+                            "Surge ignores this certificate setting with REALITY; it was omitted",
+                            "parse.normalized-inapplicable-field",
+                            node_name=name, proto=protocol, severity=IssueSeverity.WARNING, field=field,
+                        )
+            for issue in node_issues:
+                add_issue(issue.message, "parse.protocol-parameter",
+                          node_name=name, proto=protocol, severity=issue.severity, field=issue.field)
+            return not any(issue.severity == IssueSeverity.ERROR for issue in node_issues)
+
+        node_issues = validate_surge_common(node)
+        if codec is not None:
+            node_issues.extend(codec.precheck(node))
+            if protocol == "snell":
+                node_issues.extend(codec.check(node, codec.target_constraints))
+        if errors := [issue for issue in node_issues if issue.severity == IssueSeverity.ERROR]:
+            add_issue(f"Invalid Surge policy parameter: {errors[0].message}", "parse.protocol-parameter",
+                      node_name=name, proto=protocol)
+            return False
+        return True
 
     @staticmethod
     def _scan_sections(
@@ -477,7 +495,7 @@ class SurgeParser:
         st_ver = kv.get("shadow-tls-version")
         node.shadow_tls = ShadowTLSSettings(
             password=kv.get("shadow-tls-password"), server_name=kv.get("shadow-tls-sni"),
-            version=(int(st_ver) if st_ver is not None else None) or 2,
+            version=int(st_ver) if st_ver is not None else 2,
         )
 
         consumed = SURGE_COMMON_PARAMETERS | SURGE_PROTOCOL_PARAMETERS.get(p_type, frozenset())

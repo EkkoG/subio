@@ -61,16 +61,11 @@ SURGE_SHADOW_TLS_PROTOCOLS = frozenset({
     Protocol.SHADOWSOCKS, Protocol.VMESS, Protocol.VLESS, Protocol.TROJAN, Protocol.SOCKS5,
     Protocol.HTTP, Protocol.ANYTLS, Protocol.SNELL, Protocol.SSH, Protocol.TRUSTTUNNEL,
 })
-_SHADOW_TLS_PROTOCOL_NAMES = frozenset(p.value for p in SURGE_SHADOW_TLS_PROTOCOLS)
 SURGE_RESERVED_POLICY_NAMES = frozenset({
     "DIRECT", "REJECT", "REJECT-DROP", "REJECT-NO-DROP", "REJECT-TINYGIF",
     "CELLULAR", "CELLULAR-ONLY", "HYBRID", "NO-HYBRID",
 })
 SURGE_BUILTIN_POLICY_TYPES = frozenset({"direct", "reject", "reject-drop", "reject-no-drop", "reject-tinygif"})
-_COMMON_PROTOCOL_ALIASES = {
-    "ss": Protocol.SHADOWSOCKS.value, "https": "http", "h2-connect": "http",
-    "socks5-tls": "socks5", "tuic-v5": "tuic", "trust-tunnel": Protocol.TRUSTTUNNEL.value,
-}
 _SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 _TOS_RE = re.compile(r"^(?:0[xX][0-9a-fA-F]+|[0-9]+)$")
 _UUID_RE = re.compile(r"[0-9a-fA-F]{8}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{12}")
@@ -162,9 +157,8 @@ def _validate_fingerprint(value: object, key: str) -> None:
 
 
 def validate_surge_parameters(values: Mapping[str, str], p_type: str) -> None:
-    """Validate raw Surge key/value parameters before constructing a node."""
+    """Validate raw Surge parameter syntax and raw-only rules before node construction."""
     p_type = p_type.lower()
-    protocol_for_common = _COMMON_PROTOCOL_ALIASES.get(p_type, p_type)
     vless_bool_fields = {"grpc": "transport.network", "ws": "transport.network", "tls": "tls.enabled"}
     for key in SURGE_BOOLEAN_PARAMETERS:
         if key in values:
@@ -194,62 +188,17 @@ def validate_surge_parameters(values: Mapping[str, str], p_type: str) -> None:
         raise ValueError("always-use-connect is only supported by Surge http/https")
     if "ip-version" in values:
         parse_surge_ip_version(values["ip-version"])
-    for key, allowed in SURGE_ENUM_PARAMETERS.items():
-        if key in values and values[key] not in allowed:
-            raise ValueError(f"{key} must be one of {', '.join(sorted(allowed))}")
-    if "tos" in values:
-        _validate_tos(values["tos"])
-    if "test-timeout" in values:
-        _strict_int(values["test-timeout"], "test-timeout", minimum=1)
-    if "test-udp" in values:
-        _validate_test_udp(values["test-udp"])
-    if "server-cert-fingerprint-sha256" in values:
-        _validate_fingerprint(values["server-cert-fingerprint-sha256"], "server-cert-fingerprint-sha256")
-
-    if {"shadow-tls-password", "shadow-tls-sni", "shadow-tls-version"} & values.keys():
-        if not values.get("shadow-tls-password"):
-            raise ValueError("shadow-tls-password is required for Shadow TLS")
-        version = _strict_int(values.get("shadow-tls-version", "2"), "shadow-tls-version")
-        if version not in {2, 3}:
-            raise ValueError("shadow-tls-version must be 2 or 3")
-        if version == 3 and not values.get("shadow-tls-sni"):
-            raise ValueError("shadow-tls-version 3 requires shadow-tls-sni")
-        if protocol_for_common not in _SHADOW_TLS_PROTOCOL_NAMES or (p_type == "trust-tunnel" and values.get("h3") == "true"):
-            suffix = " with h3=true" if p_type == "trust-tunnel" else ""
-            raise ValueError(f"Shadow TLS is not supported for Surge {p_type}{suffix}")
-
-    if p_type in SURGE_BUILTIN_POLICY_TYPES:
-        for key in ("no-error-alert", "ecn", "underlying-proxy"):
-            if key in values:
-                raise ValueError(f"{key} is only supported by proxy policies")
-    if p_type in {"wireguard", "tailscale"} and "interface" in values:
-        raise ValueError(f"interface is not supported by Surge {p_type}")
+    for key in ("test-timeout", "shadow-tls-version"):
+        if key in values:
+            _strict_int(values[key], key)
+    if {"shadow-tls-password", "shadow-tls-sni", "shadow-tls-version"} & values.keys() and not values.get("shadow-tls-password"):
+        raise ValueError("shadow-tls-password is required for Shadow TLS")
     if p_type == "vmess" and "encrypt-method" in values and values["encrypt-method"] not in SURGE_VMESS_CIPHERS:
         raise ValueError("Surge VMess encrypt-method must be aes-128-gcm or chacha20-ietf-poly1305")
-
-    if p_type == "snell":
-        version = _strict_int(values["version"], "version") if "version" in values else 1
-        if version not in SURGE_SNELL_VERSIONS:
-            raise ValueError("Snell version must be between 1 and 6")
-        if "reuse" in values and version not in {4, 5, 6}:
-            raise ValueError(f"Snell version {version} does not support reuse")
-        if "udp-port" in values:
-            _strict_int(values["udp-port"], "udp-port", minimum=1, maximum=65535)
-            if version < 3:
-                raise ValueError(f"Snell version {version} does not support udp-port")
-        if "mode" in values:
-            if version != 6:
-                raise ValueError("Snell mode is only supported by version 6")
-            if values["mode"] not in SURGE_SNELL_MODES:
-                raise ValueError("Snell mode must be one of " + ", ".join(sorted(SURGE_SNELL_MODES)))
-        if "obfs-uri" in values:
-            _validate_obfs_uri(values["obfs-uri"], "obfs-uri", values.get("obfs"))
-
-    if p_type == "ss":
-        if "udp-port" in values:
-            _strict_int(values["udp-port"], "udp-port", minimum=1, maximum=65535)
-        if "obfs-uri" in values:
-            _validate_obfs_uri(values["obfs-uri"], "obfs-uri", values.get("obfs"))
+    if p_type in {"snell", "ss"} and "udp-port" in values:
+        _strict_int(values["udp-port"], "udp-port", minimum=1, maximum=65535)
+    if p_type == "snell" and "version" in values:
+        _strict_int(values["version"], "version")
 
 
 def _error(message: str, field: str) -> IssueDraft:
