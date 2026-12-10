@@ -1,6 +1,7 @@
 import base64
 from pathlib import Path
 
+from pydantic import ValidationError
 import pytest
 
 from subio_v2.adapters.clash_family.emitter import ClashEmitter
@@ -513,12 +514,9 @@ def test_external_is_rejected_for_all_sources_without_leaking_command_details():
 
 def test_capability_rejects_mutated_invalid_reject_mode():
     node = RejectNode(name="bad", type=Protocol.REJECT)
-    node.mode = "invalid"
-
-    emission = SurgeEmitter().emit_result([node])
-
-    assert emission.supported_nodes == []
-    assert emission.errors[0].field == "mode"
+    with pytest.raises(ValidationError) as exc:
+        node.mode = "invalid"
+    assert exc.value.errors()[0]["loc"] == ("mode",)
 
 
 def test_surge_emitter_rejects_duplicate_node_policy_names():

@@ -11,7 +11,7 @@ from subio_v2.adapters.surge.codecs._fields import (
     tls_param,
 )
 from subio_v2.adapters.surge.syntax import SurgeParameter
-from subio_v2.adapters.surge.validation import _check_bool, _error
+from subio_v2.adapters.surge.validation import _error
 from subio_v2.core.nodes import HttpNode, HttpVariant, Node, Protocol
 from subio_v2.core.results import IssueDraft
 
@@ -46,11 +46,9 @@ def check_http(node: Node, proto_caps: dict) -> list[IssueDraft]:
 
 def validate_http_fields(node: Node) -> list[IssueDraft]:
     assert isinstance(node, HttpNode)
-    errors: list[IssueDraft] = []
-    _check_bool(node.always_use_connect, "always_use_connect", errors)
     if node.variant == HttpVariant.H2_CONNECT and node.always_use_connect is not None:
-        errors.append(_error("always_use_connect is only supported by Surge http/https", "always_use_connect"))
-    return errors
+        return [_error("always_use_connect is only supported by Surge http/https", "always_use_connect")]
+    return []
 
 
 CODECS = (

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, fields, is_dataclass
+from dataclasses import dataclass
 from enum import StrEnum
 from types import MappingProxyType
 from typing import Any, Literal
@@ -31,11 +31,7 @@ _LIFECYCLE_AND_SPECIAL_FIELDS = frozenset({
 
 def _field_names(obj: Any) -> tuple[str, ...]:
     cls = obj if isinstance(obj, type) else type(obj)
-    if hasattr(cls, "model_fields"):
-        return tuple(cls.model_fields)
-    if is_dataclass(cls):
-        return tuple(f.name for f in fields(cls))
-    return ()
+    return tuple(getattr(cls, "model_fields", ()))
 
 
 class UdpMode(StrEnum):
@@ -115,9 +111,7 @@ def project_node_fields(node: Node, proj: FieldProjection, target: str) -> list[
                 name, code=proj.error_codes.get(name, "conversion.unsupported-platform-field"),
             ))
 
-    if type(node.udp) is not bool:
-        issues.append(IssueDraft(IssueSeverity.ERROR, f"Node field cannot be represented by {target}: udp", "udp", code=proj.udp_error_code))
-    elif proj.udp_mode == UdpMode.TRUE_ONLY and not node.udp:
+    if proj.udp_mode == UdpMode.TRUE_ONLY and not node.udp:
         issues.append(IssueDraft(IssueSeverity.ERROR, f"Node field cannot be represented by {target}: udp", "udp", code=proj.udp_error_code))
     elif proj.udp_mode == UdpMode.FALSE_ONLY and node.udp:
         issues.append(IssueDraft(IssueSeverity.ERROR, f"Node field cannot be represented by {target}: udp", "udp", code=proj.udp_error_code))
@@ -129,8 +123,8 @@ def project_node_fields(node: Node, proj: FieldProjection, target: str) -> list[
         ))
 
     if isinstance(default_tls := getattr(default, "tls", None), TLSSettings):
-        tls = getattr(node, "tls", None)
-        if not isinstance(tls, TLSSettings) or (proj.tls_mode == TlsMode.NONE and tls != default_tls):
+        tls = node.tls
+        if proj.tls_mode == TlsMode.NONE and tls != default_tls:
             issues.append(IssueDraft(
                 IssueSeverity.ERROR, f"Node field cannot be represented by {target}: tls",
                 "tls", code="conversion.unsupported-platform-field",
@@ -159,29 +153,23 @@ def project_node_fields(node: Node, proj: FieldProjection, target: str) -> list[
                     ))
 
     if isinstance(getattr(default, "transport", None), TransportSettings):
-        transport = getattr(node, "transport", None)
-        if not isinstance(transport, TransportSettings):
-            issues.append(IssueDraft(
-                IssueSeverity.ERROR, f"Node field cannot be represented by {target}: transport",
-                "transport", code="conversion.unsupported-platform-field",
-            ))
+        transport = node.transport
+        active_tr = transport.non_default_attrs(exclude=("grpc_mode", "grpc_authority"))
+        if not proj.supports_transport:
+            if transport.network_value != "tcp" or active_tr:
+                issues.append(IssueDraft(
+                    IssueSeverity.ERROR, f"Node field cannot be represented by {target}: transport",
+                    "transport", code="conversion.unsupported-platform-field",
+                ))
         else:
-            active_tr = transport.non_default_attrs(exclude=("grpc_mode", "grpc_authority"))
-            if not proj.supports_transport:
-                if transport.network_value != "tcp" or active_tr:
-                    issues.append(IssueDraft(
-                        IssueSeverity.ERROR, f"Node field cannot be represented by {target}: transport",
-                        "transport", code="conversion.unsupported-platform-field",
-                    ))
-            else:
-                issues.extend(
-                    IssueDraft(
-                        IssueSeverity.ERROR, f"Transport field cannot be represented by {target}: transport.{attr}",
-                        f"transport.{attr}", code="conversion.unsupported-platform-field",
-                    )
-                    for attr in active_tr
-                    if attr not in proj.supported_transport_fields
+            issues.extend(
+                IssueDraft(
+                    IssueSeverity.ERROR, f"Transport field cannot be represented by {target}: transport.{attr}",
+                    f"transport.{attr}", code="conversion.unsupported-platform-field",
                 )
+                for attr in active_tr
+                if attr not in proj.supported_transport_fields
+            )
 
     if isinstance(smux := getattr(node, "smux", None), SmuxSettings) and smux.enabled:
         if proj.smux_mode == "error":
@@ -221,7 +209,7 @@ def grpc_parameters(node: Node, *, unsupported_target: str | None = None) -> lis
         field = f"transport.{attr}"
         if transport.network_value != "grpc":
             issues.append(IssueDraft(IssueSeverity.ERROR, "gRPC parameters require the gRPC transport", field))
-        elif not isinstance(value, str) or (attr == "grpc_mode" and value not in GRPC_MODES):
+        elif attr == "grpc_mode" and value not in GRPC_MODES:
             issues.append(IssueDraft(IssueSeverity.ERROR, "Invalid gRPC parameter", field))
         elif unsupported_target is not None:
             issues.append(IssueDraft(

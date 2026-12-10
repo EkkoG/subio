@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 
+from pydantic import ValidationError
 import pytest
 
 from subio_v2.adapters.catalog import get_emitter, get_parser
@@ -794,9 +795,9 @@ def test_hysteria_parser_rejects_bad_bandwidth(fields):
 )
 def test_outbound_common_types_match_parser(field, value):
     node = Socks5Node(name="socks", server="example.test", port=1080)
-    setattr(node, field, value)
-    result = get_emitter("sing-box").emit_result([node])
-    assert not result.supported_nodes and any(issue.field == field for issue in result.errors)
+    with pytest.raises(ValidationError) as exc:
+        setattr(node, field, value)
+    assert exc.value.errors()[0]["loc"] == (field,)
 
 
 def test_vless_explicit_empty_packet_encoding_roundtrip():

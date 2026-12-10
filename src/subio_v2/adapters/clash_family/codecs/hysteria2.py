@@ -32,6 +32,12 @@ class Hysteria2Codec(StructuredClashProtocolCodec):
         smux_group(),
     )
 
+    def normalize_stash(self, data: dict[str, object]) -> dict[str, object]:
+        for key in ("up", "down"):
+            if type(data.get(key)) is int:
+                data[key] = str(data[key])
+        return data
+
     def post_stash_emit(
         self, data: dict[str, object], node: Node
     ) -> tuple[dict[str, object], tuple[str, ...]]:

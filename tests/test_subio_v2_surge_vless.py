@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 from uuid import UUID, uuid5
 
+from pydantic import ValidationError
 import pytest
 
 from subio_v2.adapters.catalog import get_emitter
@@ -30,6 +31,11 @@ BASE = f"node = vless, example.com, 443, username={USER_ID}"
     (Network.TCP, "grpc_authority", "edge.example.com"),
 ])
 def test_surge_vless_invalid_grpc_parameter_emits_one_error(network, field, value):
+    if not isinstance(value, str):
+        with pytest.raises(ValidationError) as exc:
+            TransportSettings(network=network, **{field: value})
+        assert exc.value.errors()[0]["loc"] == (field,)
+        return
     node = VlessNode(
         name="node", type=Protocol.VLESS, server="example.com", port=443,
         uuid=USER_ID, tls=TLSSettings(enabled=True),

@@ -1,4 +1,3 @@
-from dataclasses import fields
 from typing import get_type_hints
 
 import pytest
@@ -58,7 +57,7 @@ def test_user_override_policy_preserves_previous_runtime_behavior():
 
 
 def test_terminal_native_field_policy_classifies_every_model_field():
-    base_fields = {field.name for field in fields(BaseNode)}
+    base_fields = set(BaseNode.model_fields)
     assert TERMINAL_NATIVE_COMMON_FIELDS.isdisjoint(
         TERMINAL_NATIVE_COMMON_EXCLUDED_FIELDS
     )
@@ -67,9 +66,7 @@ def test_terminal_native_field_policy_classifies_every_model_field():
     ) == base_fields
 
     for definition in registry.all_definitions():
-        protocol_fields = {
-            field.name for field in fields(definition.node_class)
-        } - base_fields
+        protocol_fields = set(definition.node_class.model_fields) - base_fields
         assert definition.terminal_native_fields.isdisjoint(
             definition.terminal_native_excluded_fields
         )

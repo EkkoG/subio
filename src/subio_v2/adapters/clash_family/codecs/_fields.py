@@ -63,7 +63,8 @@ def scalar_field(
         value = default
         for candidate in keys:
             if candidate in data:
-                value = data[candidate]
+                if data[candidate] is not None or default is None:
+                    value = data[candidate]
                 break
         if decode is not None:
             value = decode(value)

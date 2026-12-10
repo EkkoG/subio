@@ -370,8 +370,12 @@ def test_mihomo_openvpn_rejects_invalid_schema_combinations(overrides, expected_
         "username": "user",
         **overrides,
     }
-    node = _parse_proxy(proxy, source_kind="local")
-    emission = _emit_mihomo([node])
+    parsed = ClashParser(source_kind="local").parse_result({"proxies": [proxy]})
+    if parsed.issues:
+        assert parsed.nodes == []
+        assert expected_fields <= {i.field for i in parsed.issues}
+        return
+    emission = _emit_mihomo(parsed.nodes)
     assert emission.content["proxies"] == []
     assert expected_fields <= {i.field for i in emission.errors}
 

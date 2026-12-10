@@ -7,8 +7,6 @@ from subio_v2.adapters.singbox.codecs._fields import (
     _COMMON_KEYS,
     _ENDPOINT_COMMON_NODE_FIELDS,
     SingBoxCodecError,
-    _check_bools,
-    _check_opt_strings,
     _common_kwargs,
     _optional_bool,
     _optional_string,
@@ -57,12 +55,10 @@ class SingBoxTailscaleEndpointCodec(SingBoxEndpointCodec):
     def _check_protocol(self, node: Node) -> list[str]:
         assert isinstance(node, TailscaleNode)
         unsupported = []
-        if not isinstance(node.auth_key, str) or not node.auth_key:
+        if not node.auth_key:
             unsupported.append("auth_key")
-        unsupported.extend(_check_opt_strings(node, ("control_url", "hostname", "exit_node")))
-        if isinstance(node.exit_node, str) and node.exit_node in TAILSCALE_NONPORTABLE_EXIT_NODES:
+        if node.exit_node in TAILSCALE_NONPORTABLE_EXIT_NODES:
             unsupported.append("exit_node")
-        unsupported.extend(_check_bools(node, ("ephemeral", "accept_routes", "exit_node_allow_lan_access")))
         return unsupported
 
     def _emit_protocol(self, out: dict[str, Any], node: Node) -> None:

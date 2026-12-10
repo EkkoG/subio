@@ -402,6 +402,9 @@ def test_hysteria_mbps_and_http_variants_convert_to_singbox():
 
 
 def test_bool_versions_and_surge_wireguard_list_ip_do_not_bypass_or_crash():
+    from pydantic import ValidationError
+    import pytest
+
     from subio_v2.core.nodes import (
         HttpNode,
         ShadowTLSNode,
@@ -410,14 +413,18 @@ def test_bool_versions_and_surge_wireguard_list_ip_do_not_bypass_or_crash():
         WireguardNode,
     )
 
-    assert not SurgeEmitter().check_node(
+    with pytest.raises(ValidationError):
         SnellNode(name="s", server="example.test", port=443, psk="p", version=True)
+    with pytest.raises(ValidationError):
+        ShadowTLSNode(name="st", server="example.test", port=443, udp=False, version=True)
+    assert not SurgeEmitter().check_node(
+        SnellNode(name="s", server="example.test", port=443, psk="p", version=99)
     ).supported
     assert not ClashEmitter().check_node(
-        SnellNode(name="s", server="example.test", port=443, psk="p", version=True)
+        SnellNode(name="s", server="example.test", port=443, psk="p", version=99)
     ).supported
     assert not get_emitter("sing-box").check_node(
-        ShadowTLSNode(name="st", server="example.test", port=443, udp=False, version=True)
+        ShadowTLSNode(name="st", server="example.test", port=443, udp=False, version=99)
     ).supported
 
     wg_list = WireguardNode(

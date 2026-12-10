@@ -3,7 +3,6 @@ from __future__ import annotations
 import base64
 import binascii
 import re
-from collections.abc import Mapping
 from typing import Any
 
 from subio_v2.adapters.checks import TlsMode, UdpMode, grpc_parameters
@@ -129,8 +128,6 @@ def validate_vless(node: Node) -> list[IssueDraft]:
     for attr in transport.inapplicable_set_attrs(allowed_attrs=("path", "headers", "host", "xhttp_mode", "grpc_service_name")):
         msg = "gRPC parameters require the gRPC transport" if attr == "grpc_service_name" else "Surge VLESS cannot preserve this transport field"
         issues.append(_error(msg, f"transport.{attr}"))
-    if transport.path is not None and not isinstance(transport.path, str):
-        issues.append(_error("VLESS WebSocket path must be a string", "transport.path"))
     issues.extend(grpc_parameters(node))
     if not tls.enabled:
         for attr in ("alpn", "skip_cert_verify", "client_fingerprint", "verify_name", "certificate_sha256", "client_cert_ref"):
@@ -138,9 +135,6 @@ def validate_vless(node: Node) -> list[IssueDraft]:
                 issues.append(_error("This VLESS TLS field requires TLS to be enabled", f"tls.{attr}"))
 
     if (reality := tls.reality_opts) is not None:
-        if not isinstance(reality, Mapping):
-            issues.append(_error("REALITY options must be a mapping", "tls.reality_opts"))
-            return issues
         pk = reality.get("public-key")
         try:
             if not isinstance(pk, str) or not pk:

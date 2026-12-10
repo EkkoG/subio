@@ -22,13 +22,11 @@ from subio_v2.core.nodes import (
     ShadowQUICNode,
     SnellNode,
     SSHNode,
-    SudokuHTTPMaskSettings,
     SudokuNode,
     TLSSettings,
     TrustTunnelNode,
     TUICNode,
     WireguardNode,
-    WireguardPeer,
 )
 from subio_v2.core.validation import NodeValidationError, is_valid_port
 
@@ -64,7 +62,7 @@ _SUDOKU_LEGACY_STRATEGIES = {"random", "post", "websocket"}
 def _check_enum(
     errors: list[NodeValidationError],
     field: str,
-    value: object,
+    value: str | None,
     supported: Collection[str],
     prefix: str,
     *,
@@ -73,7 +71,7 @@ def _check_enum(
 ) -> None:
     if optional and value is None:
         return
-    if not isinstance(value, str) or value not in supported:
+    if value not in supported:
         display = label or field.replace("_", "-")
         errors.append(NodeValidationError(field, f"Unsupported {prefix} {display}: {value}"))
 
@@ -94,9 +92,6 @@ def validate_snell(node: Node) -> list[NodeValidationError]:
     if node.tls != TLSSettings():
         errors.append(NodeValidationError("tls", "Snell cannot preserve an additional TLS layer"))
     version = node.version if node.version is not None else 1
-    if type(version) is not int:
-        errors.append(NodeValidationError("version", f"Invalid Snell version: {version!r}"))
-        return errors
     if node.udp_port is not None and version < 3:
         errors.append(NodeValidationError("udp_port", f"Snell version {version} does not support udp-port"))
     if node.mode and version != 6:
@@ -131,16 +126,11 @@ def validate_masque(node: Node) -> list[NodeValidationError]:
     return errors
 
 
-def _valid_port_range(value: str | None) -> bool:
-    if not isinstance(value, str):
-        return False
+def _valid_port_range(value: str) -> bool:
     parts = value.split("-", 1)
-    if not all(part.isascii() and part.isdigit() for part in parts):
+    if not all(len(part) <= 5 and part.isascii() and part.isdigit() for part in parts):
         return False
-    try:
-        return 1 <= int(parts[0]) <= int(parts[-1]) <= 65535
-    except ValueError:
-        return False
+    return 1 <= int(parts[0]) <= int(parts[-1]) <= 65535
 
 
 def validate_mieru(node: Node) -> list[NodeValidationError]:
@@ -149,13 +139,13 @@ def validate_mieru(node: Node) -> list[NodeValidationError]:
     if not isinstance(node.server, str) or not node.server:
         errors.append(NodeValidationError("server", "Server is required"))
     has_port = node.port is not None
-    has_range = node.port_range is not None and node.port_range != ""
+    has_range = bool(node.port_range)
     if has_port == has_range:
         errors.append(NodeValidationError("port_range", "Mieru requires exactly one of port or port-range"))
         return errors
     if has_port and not is_valid_port(node.port):
         errors.append(NodeValidationError("port", f"Port must be between 1 and 65535, got {node.port!r}"))
-    if has_range and not _valid_port_range(node.port_range):
+    if node.port_range and not _valid_port_range(node.port_range):
         errors.append(NodeValidationError("port_range", f"Invalid Mieru port range: {node.port_range!r}"))
     return errors
 
@@ -188,12 +178,9 @@ def validate_openconnect(node: Node) -> list[NodeValidationError]:
         ))
     if node.port is not None:
         errors.append(NodeValidationError("port", "OpenConnect server includes its endpoint in 'server'"))
-    if node.flavor is not None and (not isinstance(node.flavor, str) or node.flavor not in OPENCONNECT_FLAVORS):
+    if node.flavor is not None and node.flavor not in OPENCONNECT_FLAVORS:
         errors.append(NodeValidationError("flavor", "Unsupported OpenConnect flavor"))
-    for field in ("username", "password", "auth_group", "cookie"):
-        if (val := getattr(node, field)) is not None and not isinstance(val, str):
-            errors.append(NodeValidationError(field, f"OpenConnect {field.replace('_', '-')} must be a string"))
-    if node.mtu is not None and (type(node.mtu) is not int or not 0 <= node.mtu <= UINT32_MAX):
+    if node.mtu is not None and not 0 <= node.mtu <= UINT32_MAX:
         errors.append(NodeValidationError("mtu", f"OpenConnect mtu must be between 0 and {UINT32_MAX}"))
     return errors
 
@@ -211,14 +198,6 @@ def validate_openvpn(node: Node) -> list[NodeValidationError]:
     ):
         _check_enum(errors, field, val, allowed, "OpenVPN", optional=optional)
 
-    if node.data_ciphers is not None:
-        if not isinstance(node.data_ciphers, list):
-            errors.append(NodeValidationError("data_ciphers", "OpenVPN data-ciphers must be a list"))
-        elif any(not isinstance(c, str) for c in node.data_ciphers):
-            errors.append(NodeValidationError("data_ciphers", "OpenVPN data-ciphers must contain strings"))
-    if node.data_ciphers_fallback is not None and not isinstance(node.data_ciphers_fallback, str):
-        errors.append(NodeValidationError("data_ciphers_fallback", "OpenVPN data-ciphers fallback must be a string"))
-
     has_cert = bool(node.certificate)
     has_key = bool(node.private_key)
     if has_cert != has_key:
@@ -228,10 +207,6 @@ def validate_openvpn(node: Node) -> list[NodeValidationError]:
 
     if sum(bool(v) for v in (node.tls_auth, node.tls_crypt, node.tls_crypt_v2)) > 1:
         errors.append(NodeValidationError("tls_auth", "OpenVPN tls-auth, tls-crypt, and tls-crypt-v2 are mutually exclusive"))
-    if node.peer_info is not None and not isinstance(node.peer_info, dict):
-        errors.append(NodeValidationError("peer_info", "OpenVPN peer-info must be a mapping"))
-    if node.dns_servers is not None and not isinstance(node.dns_servers, list):
-        errors.append(NodeValidationError("dns_servers", "OpenVPN dns must be a list"))
     return errors
 
 
@@ -264,8 +239,8 @@ def validate_ssh(node: Node) -> list[NodeValidationError]:
     return []
 
 
-def _valid_sudoku_table(value: object) -> bool:
-    return isinstance(value, str) and len(value) == 8 and value.count("x") == 2 and value.count("p") == 2 and value.count("v") == 4
+def _valid_sudoku_table(value: str) -> bool:
+    return len(value) == 8 and value.count("x") == 2 and value.count("p") == 2 and value.count("v") == 4
 
 
 def validate_sudoku(node: Node) -> list[NodeValidationError]:
@@ -282,27 +257,21 @@ def validate_sudoku(node: Node) -> list[NodeValidationError]:
         _check_enum(errors, field, val, allowed, "Sudoku", optional=optional)
 
     for field, val in (("padding_min", node.padding_min), ("padding_max", node.padding_max)):
-        if type(val) is not int or not 0 <= val <= 100:
+        if not 0 <= val <= 100:
             errors.append(NodeValidationError(field, f"Sudoku {field} must be between 0 and 100"))
-    if type(node.padding_min) is int and type(node.padding_max) is int and node.padding_max < node.padding_min:
+    if node.padding_max < node.padding_min:
         errors.append(NodeValidationError("padding_max", "Sudoku padding-max must not be less than padding-min"))
     if node.enable_pure_downlink is False and node.aead_method == "none":
         errors.append(NodeValidationError("aead_method", "Sudoku aead-method cannot be none when pure downlink is disabled"))
 
     if node.httpmask is not None:
-        if not isinstance(node.httpmask, SudokuHTTPMaskSettings):
-            errors.append(NodeValidationError("httpmask", "Sudoku httpmask must be a mapping"))
-        else:
-            _check_enum(errors, "httpmask.mode", node.httpmask.mode, _SUDOKU_HTTP_MASK_MODES, "Sudoku", optional=True)
-            _check_enum(errors, "httpmask.multiplex", node.httpmask.multiplex, _SUDOKU_MULTIPLEX_MODES, "Sudoku", optional=True)
+        _check_enum(errors, "httpmask.mode", node.httpmask.mode, _SUDOKU_HTTP_MASK_MODES, "Sudoku", optional=True)
+        _check_enum(errors, "httpmask.multiplex", node.httpmask.multiplex, _SUDOKU_MULTIPLEX_MODES, "Sudoku", optional=True)
 
     if node.custom_table is not None and not _valid_sudoku_table(node.custom_table):
         errors.append(NodeValidationError("custom_table", "Sudoku custom-table must contain exactly 2 x, 2 p, and 4 v characters"))
-    if node.custom_tables is not None:
-        if not isinstance(node.custom_tables, list):
-            errors.append(NodeValidationError("custom_tables", "Sudoku custom-tables must be a list"))
-        elif any(not _valid_sudoku_table(v) for v in node.custom_tables):
-            errors.append(NodeValidationError("custom_tables", "Every Sudoku custom table must contain exactly 2 x, 2 p, and 4 v characters"))
+    if node.custom_tables is not None and any(not _valid_sudoku_table(v) for v in node.custom_tables):
+        errors.append(NodeValidationError("custom_tables", "Every Sudoku custom table must contain exactly 2 x, 2 p, and 4 v characters"))
     return errors
 
 
@@ -318,7 +287,7 @@ def validate_trusttunnel(node: Node) -> list[NodeValidationError]:
 
 def validate_tuic(node: Node) -> list[NodeValidationError]:
     assert isinstance(node, TUICNode)
-    if node.version is not None and (type(node.version) is not int or node.version not in {4, 5}):
+    if node.version is not None and node.version not in {4, 5}:
         return [NodeValidationError("version", "TUIC version must be 4 or 5")]
     has_v5_creds = bool(node.uuid or node.password)
     if node.version is None and node.token and has_v5_creds:
@@ -345,14 +314,9 @@ def validate_tuic(node: Node) -> list[NodeValidationError]:
 def validate_wireguard(node: Node) -> list[NodeValidationError]:
     assert isinstance(node, WireguardNode)
     errors: list[NodeValidationError] = []
-    if not isinstance(node.private_key, str) or not node.private_key:
+    if not node.private_key:
         errors.append(NodeValidationError("private_key", "Required field 'private_key' is missing"))
-    if node.peers is not None and not isinstance(node.peers, list):
-        return [*errors, NodeValidationError("peers", "WireGuard peers must be a list")]
     for prefix, peer in node.peer_entries():
-        if not isinstance(peer, WireguardPeer):
-            errors.append(NodeValidationError(prefix.rstrip("."), "WireGuard peer must be an object"))
-            continue
         if not peer.server:
             errors.append(NodeValidationError(f"{prefix}server", "WireGuard peer requires 'server'" if prefix else "Required field 'server' is missing"))
         if not is_valid_port(peer.port):

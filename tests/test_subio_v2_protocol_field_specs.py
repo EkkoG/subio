@@ -1,12 +1,9 @@
-from dataclasses import dataclass, fields
-
 import subio_v2.adapters.clash_family.codecs as clash_registry
 from subio_v2.adapters.clash_family.codecs._base import StructuredClashProtocolCodec
 from subio_v2.adapters.clash_family.codecs._fields import EmitPolicy, scalar_field
 from subio_v2.core.nodes import BaseNode, Protocol
 
 
-@dataclass
 class SpecNode(BaseNode):
     canonical: str = ""
     always: str = ""
@@ -58,7 +55,7 @@ def test_structured_codec_specs_reference_real_unique_node_fields():
     for codec in clash_registry.all():
         if not isinstance(codec, StructuredClashProtocolCodec):
             continue
-        node_fields = {item.name for item in fields(codec.node_class)}
+        node_fields = set(codec.node_class.model_fields)
         consumed: set[str] = set()
         for field_spec in codec.fields:
             assert field_spec.node_attrs <= node_fields

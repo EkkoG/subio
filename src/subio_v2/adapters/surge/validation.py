@@ -68,11 +68,10 @@ class SurgeVlessParameterError(ValueError):
 
 
 def normalize_vless_uuid(value: str) -> str:
-    if isinstance(value, str):
-        if _UUID_RE.fullmatch(value):
-            return str(UUID(value))
-        if 1 <= len(value.encode("utf-8")) <= 30:
-            return str(uuid5(UUID(int=0), value))
+    if _UUID_RE.fullmatch(value):
+        return str(UUID(value))
+    if 1 <= len(value.encode("utf-8")) <= 30:
+        return str(uuid5(UUID(int=0), value))
     raise SurgeVlessParameterError("VLESS username must be a UUID or a string of 1 to 30 UTF-8 bytes", "uuid")
 
 
@@ -113,7 +112,7 @@ def _strict_int(value: str, key: str, *, minimum: int | None = None, maximum: in
 
 
 def _validate_tos(value: str) -> None:
-    if not isinstance(value, str) or not _TOS_RE.fullmatch(value):
+    if not _TOS_RE.fullmatch(value):
         raise ValueError("tos must be a decimal or hexadecimal value from 0 to 255")
     parsed = int(value, 0) if value.lower().startswith("0x") else int(value)
     if not 0 <= parsed <= 255:
@@ -121,7 +120,7 @@ def _validate_tos(value: str) -> None:
 
 
 def _validate_test_udp(value: str) -> None:
-    match = _TEST_UDP_RE.fullmatch(value) if isinstance(value, str) else None
+    match = _TEST_UDP_RE.fullmatch(value)
     if not match:
         raise ValueError("test-udp must use hostname@IPv4 syntax")
     if any(int(octet) > 255 for octet in match.group("address").split(".")):
@@ -130,8 +129,7 @@ def _validate_test_udp(value: str) -> None:
 
 def _validate_obfs_uri(value: str, key: str, obfs: str | None) -> None:
     if (
-        not isinstance(value, str)
-        or not value
+        not value
         or value != value.strip()
         or any(ord(c) < 0x20 or ord(c) == 0x7F for c in value)
     ):
@@ -140,8 +138,8 @@ def _validate_obfs_uri(value: str, key: str, obfs: str | None) -> None:
         raise ValueError(f"{key} is only supported when obfs=http")
 
 
-def _validate_fingerprint(value: object, key: str) -> None:
-    if not isinstance(value, str) or not _SHA256_RE.fullmatch(value):
+def _validate_fingerprint(value: str, key: str) -> None:
+    if not _SHA256_RE.fullmatch(value):
         raise ValueError(f"{key} must contain exactly 64 hexadecimal characters")
 
 
@@ -156,11 +154,6 @@ def _error(message: str, field: str) -> IssueDraft:
     return IssueDraft(severity=IssueSeverity.ERROR, message=message, field=field, code="conversion.invalid-value")
 
 
-def _check_bool(value: object, field: str, errors: list[IssueDraft]) -> None:
-    if value is not None and not isinstance(value, bool):
-        errors.append(_error(f"{field} must be a boolean", field))
-
-
 def _check_with(validator, value, field: str, errors: list[IssueDraft]) -> None:
     if value is None:
         return
@@ -173,36 +166,27 @@ def _check_with(validator, value, field: str, errors: list[IssueDraft]) -> None:
 def validate_surge_common(node: Node) -> list[IssueDraft]:
     """Validate typed node fields that are specific to the Surge target."""
     errors: list[IssueDraft] = []
-    if isinstance(node.name, str):
-        _check_with(validate_proxy_name, node.name, "name", errors)
+    _check_with(validate_proxy_name, node.name, "name", errors)
     if node.ip_version not in {None, *GENERIC_IP_VERSION_VALUES}:
         errors.append(_error("ip_version is not a supported generic value", "ip_version"))
-    _check_bool(node.udp, "udp", errors)
-    _check_bool(node.tfo, "tfo", errors)
 
     options = node.surge_options
-    for _, attr in SURGE_POLICY_BOOL_OPTIONS:
-        _check_bool(getattr(options, attr), f"surge_options.{attr}", errors)
     for key, allowed in SURGE_ENUM_PARAMETERS.items():
         attr = key.replace("-", "_")
         value = getattr(options, attr)
         if value is not None and value not in allowed:
             errors.append(_error(f"surge_options.{attr} must be one of {', '.join(sorted(allowed))}", f"surge_options.{attr}"))
     _check_with(_validate_tos, options.tos, "surge_options.tos", errors)
-    if options.test_timeout is not None and (type(options.test_timeout) is not int or options.test_timeout < 1):
+    if options.test_timeout is not None and options.test_timeout < 1:
         errors.append(_error("test_timeout must be a positive integer", "surge_options.test_timeout"))
     _check_with(_validate_test_udp, options.test_udp, "surge_options.test_udp", errors)
 
     if (tls := getattr(node, "tls", None)) is not None:
-        for attr in ("enabled", "skip_cert_verify", "sni_disabled"):
-            _check_bool(getattr(tls, attr), f"tls.{attr}", errors)
         _check_with(
             lambda v: _validate_fingerprint(v, "server-cert-fingerprint-sha256"),
             tls.certificate_sha256, "tls.certificate_sha256", errors,
         )
 
-    if node.interface_name is not None and not isinstance(node.interface_name, str):
-        errors.append(_error("interface_name must be a string", "interface_name"))
     if node.type in {Protocol.WIREGUARD, Protocol.TAILSCALE} and node.interface_name:
         errors.append(_error(f"interface is not supported by Surge {node.type.value}", "interface_name"))
     if node.type in {Protocol.DIRECT, Protocol.REJECT}:
@@ -225,9 +209,4 @@ def validate_surge_common(node: Node) -> list[IssueDraft]:
 
 
 def _validate_node_obfs_uri(value: str | None, obfs: str | None, errors: list[IssueDraft]) -> None:
-    if value is None:
-        return
-    if not isinstance(value, str):
-        errors.append(_error("obfs_uri must be a string", "obfs_uri"))
-        return
     _check_with(lambda v: _validate_obfs_uri(v, "obfs-uri", obfs), value, "obfs_uri", errors)

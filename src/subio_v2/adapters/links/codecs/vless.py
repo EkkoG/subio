@@ -74,7 +74,7 @@ def parse(line: str) -> Node | None:
             type=Protocol.VLESS,
             server=url.hostname,
             port=url.port,
-            uuid=urllib.parse.unquote(url.username) if url.username else url.username,
+            uuid=urllib.parse.unquote(url.username) if url.username else "",
             flow=query.get("flow") or None,
             transport=parse_query_transport(network, query, include_http=True, include_xhttp=True),
             tls=tls,

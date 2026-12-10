@@ -45,12 +45,12 @@ class BaseEmitter(ABC):
         issues: list[ConversionIssue] = []
         if not self._conversion.common_policy.dialer_proxy:
             return retained, issues
-        counts = Counter(n.name for n in candidates if isinstance(n.name, str))
+        counts = Counter(n.name for n in candidates)
         dependents: dict[str, list[int]] = defaultdict(list)
         for idx, node in enumerate(candidates):
-            if isinstance(node.dialer_proxy, str) and node.dialer_proxy:
+            if node.dialer_proxy:
                 dependents[node.dialer_proxy].append(idx)
-        source_names = {n.name for n in source if isinstance(n.name, str)}
+        source_names = {n.name for n in source}
         missing = deque(sorted(source_names - counts.keys()))
         while missing:
             for idx in dependents.get(missing.popleft(), ()):
@@ -62,10 +62,9 @@ class BaseEmitter(ABC):
                     node, IssueSeverity.ERROR, f"Dialer proxy '{node.dialer_proxy}' was not emitted",
                     field="dialer_proxy", code="conversion.missing-dialer-proxy",
                 ))
-                if isinstance(node.name, str):
-                    counts[node.name] -= 1
-                    if counts[node.name] == 0:
-                        missing.append(node.name)
+                counts[node.name] -= 1
+                if counts[node.name] == 0:
+                    missing.append(node.name)
         return retained, issues
 
     @staticmethod

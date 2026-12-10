@@ -51,8 +51,6 @@ def _node_addresses(node: WireguardNode) -> list[tuple[str, int]] | None:
         values = [value] if isinstance(value, str) else value
         if values is None:
             continue
-        if not isinstance(values, list) or not all(isinstance(item, str) for item in values):
-            return None
         for item in values:
             try:
                 version = ip_interface(item).version
@@ -137,23 +135,11 @@ class SingBoxWireguardEndpointCodec(SingBoxEndpointCodec):
             unsupported.append("peers")
         if node.mtu is not None and not _is_uint32(node.mtu):
             unsupported.append("mtu")
-        if node.workers is not None and type(node.workers) is not int:
-            unsupported.append("workers")
         if _node_addresses(node) is None:
             unsupported.append("address")
         for idx, peer in enumerate(node.peers or ()):
-            if not isinstance(peer.server, str):
-                unsupported.append(f"peers[{idx}].address")
-            if not isinstance(peer.public_key, str):
-                unsupported.append(f"peers[{idx}].public_key")
-            if (
-                not isinstance(peer.allowed_ips, list)
-                or not all(isinstance(v, str) for v in peer.allowed_ips)
-                or not _valid_prefixes(peer.allowed_ips)
-            ):
+            if not _valid_prefixes(peer.allowed_ips):
                 unsupported.append(f"peers[{idx}].allowed_ips")
-            if peer.preshared_key is not None and not isinstance(peer.preshared_key, str):
-                unsupported.append(f"peers[{idx}].preshared_key")
             if peer.reserved is not None and not _valid_reserved(peer.reserved):
                 unsupported.append(f"peers[{idx}].reserved")
         return unsupported

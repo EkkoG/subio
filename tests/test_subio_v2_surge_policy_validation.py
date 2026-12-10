@@ -1,3 +1,4 @@
+from pydantic import ValidationError
 import pytest
 
 from subio_v2.adapters.catalog import get_emitter, get_parser
@@ -276,6 +277,18 @@ def test_surge_positional_server_neighbors_and_named_option_equals_round_trip(ke
 
 @pytest.mark.parametrize("udp_port", [0, -1, 65536, True])
 def test_surge_typed_shadowsocks_udp_port_is_bounded(udp_port):
+    if udp_port is True:
+        with pytest.raises(ValidationError) as exc:
+            ShadowsocksNode(
+                name="ss",
+                type=Protocol.SHADOWSOCKS,
+                server="example.com",
+                port=8388,
+                password="p",
+                udp_port=udp_port,
+            )
+        assert exc.value.errors()[0]["loc"] == ("udp_port",)
+        return
     node = ShadowsocksNode(
         name="ss",
         type=Protocol.SHADOWSOCKS,
@@ -753,6 +766,11 @@ def test_numeric_output_contract_matches_input(factory, field, value):
         node.auth_key = "synthetic"
     if isinstance(node, TrustTunnelNode):
         node.username, node.password, node.udp = "user", "secret", False
+    if value is True:
+        with pytest.raises(ValidationError) as exc:
+            setattr(node, field, value)
+        assert exc.value.errors()[0]["loc"] == (field,)
+        return
     setattr(node, field, value)
     result = _emit(node)
     assert not result.supported_nodes and any(i.field == field for i in result.errors)

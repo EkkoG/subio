@@ -6,8 +6,6 @@ from typing import Protocol as TypingProtocol
 from subio_v2.core.nodes import (
     GENERIC_IP_VERSION_VALUES,
     Node,
-    RejectMode,
-    RejectNode,
 )
 
 
@@ -35,13 +33,9 @@ def validate_node(
 ) -> list[NodeValidationError]:
     """Validate generic node structure plus explicitly supplied protocol semantics."""
     errors: list[NodeValidationError] = []
-    if not isinstance(node.name, str) or not node.name.strip():
+    if not node.name.strip():
         errors.append(NodeValidationError("name", "Node name is required"))
-    if isinstance(node, RejectNode) and not isinstance(node.mode, RejectMode):
-        errors.append(NodeValidationError("mode", "Reject mode is invalid"))
-    if node.ip_version is not None and (
-        not isinstance(node.ip_version, str) or node.ip_version not in GENERIC_IP_VERSION_VALUES
-    ):
+    if node.ip_version is not None and node.ip_version not in GENERIC_IP_VERSION_VALUES:
         errors.append(NodeValidationError(
             "ip_version",
             "IP version must be one of dual, ipv4, ipv6, ipv4-prefer, ipv6-prefer",

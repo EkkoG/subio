@@ -16,7 +16,7 @@ def _validate_raw_masque(values: dict[str, str], _keyword: str) -> None:
 
 def check_masque(node: Node, _constraints) -> list[IssueDraft]:
     issues: list[IssueDraft] = []
-    if node.hop_interval is not None and (type(node.hop_interval) is not int or node.hop_interval <= 0):
+    if node.hop_interval is not None and node.hop_interval <= 0:
         issues.append(IssueDraft(
             IssueSeverity.ERROR, "MASQUE hop_interval must be a positive integer",
             "hop_interval", code="conversion.invalid-value",

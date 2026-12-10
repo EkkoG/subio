@@ -2,6 +2,7 @@ import copy
 from collections.abc import Mapping
 from typing import Any, Dict
 
+from pydantic import ValidationError
 import yaml
 
 import subio_v2.adapters.clash_family.codecs as clash_registry
@@ -80,6 +81,23 @@ class ClashParser:
                 continue
             try:
                 node = self._parse_node(proxy)
+            except ValidationError as exc:
+                first = exc.errors()[0]
+                loc = ".".join(str(part) for part in first.get("loc", ()))
+                issues.append(
+                    ConversionIssue(
+                        severity=IssueSeverity.ERROR,
+                        node=proxy.get("name") if isinstance(proxy.get("name"), str) else None,
+                        protocol=proxy.get("type") if isinstance(proxy.get("type"), str) else None,
+                        source=None,
+                        target=None,
+                        field=loc or f"proxies[{index}]",
+                        message=first["msg"],
+                        stage="parse",
+                        code="parse.node",
+                    )
+                )
+                continue
             except Exception as exc:
                 issues.append(
                     ConversionIssue(

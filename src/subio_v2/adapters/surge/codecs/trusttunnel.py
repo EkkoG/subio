@@ -16,7 +16,7 @@ def _validate_raw_trusttunnel(values: dict[str, str], _keyword: str) -> None:
 
 def check_trusttunnel(node: Node, _proto_caps: dict) -> list[IssueDraft]:
     assert isinstance(node, TrustTunnelNode)
-    if node.max_streams is not None and (type(node.max_streams) is not int or node.max_streams <= 0):
+    if node.max_streams is not None and node.max_streams <= 0:
         return [IssueDraft(
             IssueSeverity.ERROR, "Trust Tunnel max_streams must be a positive integer",
             "max_streams", code="conversion.invalid-value",

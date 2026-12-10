@@ -45,7 +45,7 @@ def parse(line: str) -> Node | None:
             return None
         return VmessNode(
             name=data.get("ps", "VMess"), type=Protocol.VMESS,
-            server=data.get("add"), port=int(raw_port), uuid=data.get("id"),
+            server=data.get("add"), port=int(raw_port), uuid=data.get("id") or "",
             alter_id=int(raw_aid), cipher=data.get("scy", "auto"), transport=transport,
             tls=TLSSettings(
                 enabled=data.get("tls") == "tls",

@@ -1,18 +1,42 @@
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
-from dataclasses import dataclass, field
+from collections.abc import Callable, Collection, Mapping
 from enum import StrEnum
 from types import MappingProxyType
-from typing import Any, ClassVar, Dict, List, Optional, Union
+from typing import Annotated, Any, ClassVar, Dict, List, Optional, Union
+
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StrictInt,
+    StrictStr,
+)
 
 from subio_v2.core.dialect import DialectContext
-
 
 GENERIC_IP_VERSION_ORDER = ("dual", "ipv4", "ipv6", "ipv4-prefer", "ipv6-prefer")
 GENERIC_IP_VERSION_VALUES = frozenset(GENERIC_IP_VERSION_ORDER)
 GRPC_MODES = ("gun", "multi")
 TUIC_VERSIONS = (4, 5)
+TRANSPORT_OPTION_ATTRS = (
+    "path", "headers", "host", "method", "grpc_service_name",
+    "grpc_mode", "grpc_authority", "xhttp_mode",
+    "max_early_data", "early_data_header_name",
+)
+
+
+def _enum_coercer(enum_cls: type[StrEnum]) -> Callable[[Any], Any]:
+    def _coerce(value: Any) -> Any:
+        if isinstance(value, enum_cls):
+            return value
+        if isinstance(value, str):
+            return enum_cls(value)
+        return value
+
+    return _coerce
 
 
 class Protocol(StrEnum):
@@ -47,48 +71,6 @@ class Protocol(StrEnum):
     REJECT = "reject"
     DNS = "dns"
     SOURCE_PASSTHROUGH = "source-passthrough"
-
-
-@dataclass
-class TLSSettings:
-    enabled: bool = False
-    server_name: Optional[str] = None  # sni
-    alpn: Optional[List[str]] = None
-    skip_cert_verify: bool = False
-    client_fingerprint: Optional[str] = None  # utls fingerprint
-    reality_opts: Optional[Dict[str, str]] = None  # public-key, short-id
-    ech_opts: Optional[Dict[str, Any]] = None  # Hysteria2 ECH
-    certificate: Optional[str] = None  # mTLS
-    private_key: Optional[str] = field(default=None, repr=False)  # mTLS
-    sni_disabled: bool = False
-    verify_name: Optional[str] = None
-    certificate_sha256: Optional[str] = None
-    client_cert_ref: Optional[str] = None
-
-
-@dataclass
-class ShadowTLSSettings:
-    password: Optional[str] = field(default=None, repr=False)
-    server_name: Optional[str] = None
-    version: int = 2
-
-    @property
-    def enabled(self) -> bool:
-        return bool(self.password)
-
-
-@dataclass
-class SurgePolicyOptions:
-    allow_other_interface: Optional[bool] = None
-    dns_follow_interface: Optional[bool] = None
-    no_error_alert: Optional[bool] = None
-    hybrid: Optional[str] = None
-    tos: Optional[str] = None
-    ecn: Optional[str] = None
-    block_quic: Optional[str] = None
-    test_url: Optional[str] = None
-    test_timeout: Optional[int] = None
-    test_udp: Optional[str] = None
 
 
 class Network(StrEnum):
@@ -139,15 +121,80 @@ class RejectMode(StrEnum):
     TINYGIF = "reject-tinygif"
 
 
-TRANSPORT_OPTION_ATTRS = (
-    "path", "headers", "host", "method", "grpc_service_name",
-    "grpc_mode", "grpc_authority", "xhttp_mode",
-    "max_early_data", "early_data_header_name",
-)
+def _coerce_network(value: Any) -> Any:
+    if isinstance(value, str) and not isinstance(value, Network):
+        try:
+            return Network(value)
+        except ValueError:
+            return value
+    return value
 
 
-@dataclass
-class TransportSettings:
+def _coerce_port_range(value: Any) -> Any:
+    return str(value) if type(value) is int else value
+
+
+_ProtocolField = Annotated[Protocol, BeforeValidator(_enum_coercer(Protocol))]
+_NetworkField = Annotated[Union[Network, StrictStr], BeforeValidator(_coerce_network)]
+_HttpVariantField = Annotated[HttpVariant, BeforeValidator(_enum_coercer(HttpVariant))]
+_MasqueModeField = Annotated[MasqueMode, BeforeValidator(_enum_coercer(MasqueMode))]
+_MieruTransportField = Annotated[MieruTransport, BeforeValidator(_enum_coercer(MieruTransport))]
+_MieruMultiplexingField = Annotated[MieruMultiplexing, BeforeValidator(_enum_coercer(MieruMultiplexing))]
+_MieruHandshakeField = Annotated[MieruHandshakeMode, BeforeValidator(_enum_coercer(MieruHandshakeMode))]
+_RejectModeField = Annotated[RejectMode, BeforeValidator(_enum_coercer(RejectMode))]
+_PortRangeField = Annotated[StrictStr, BeforeValidator(_coerce_port_range)]
+
+
+class _IRModel(BaseModel):
+    model_config = ConfigDict(
+        strict=True,
+        validate_assignment=True,
+        arbitrary_types_allowed=True,
+        extra="forbid",
+        hide_input_in_errors=True,
+    )
+
+
+class TLSSettings(_IRModel):
+    enabled: StrictBool = False
+    server_name: Optional[StrictStr] = None
+    alpn: Optional[List[StrictStr]] = None
+    skip_cert_verify: StrictBool = False
+    client_fingerprint: Optional[StrictStr] = None
+    reality_opts: Optional[Dict[StrictStr, StrictStr]] = None
+    ech_opts: Optional[Dict[StrictStr, Any]] = None
+    certificate: Optional[StrictStr] = None
+    private_key: Optional[StrictStr] = Field(default=None, repr=False)
+    sni_disabled: StrictBool = False
+    verify_name: Optional[StrictStr] = None
+    certificate_sha256: Optional[StrictStr] = None
+    client_cert_ref: Optional[StrictStr] = None
+
+
+class ShadowTLSSettings(_IRModel):
+    password: Optional[StrictStr] = Field(default=None, repr=False)
+    server_name: Optional[StrictStr] = None
+    version: StrictInt = 2
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self.password)
+
+
+class SurgePolicyOptions(_IRModel):
+    allow_other_interface: Optional[StrictBool] = None
+    dns_follow_interface: Optional[StrictBool] = None
+    no_error_alert: Optional[StrictBool] = None
+    hybrid: Optional[StrictStr] = None
+    tos: Optional[StrictStr] = None
+    ecn: Optional[StrictStr] = None
+    block_quic: Optional[StrictStr] = None
+    test_url: Optional[StrictStr] = None
+    test_timeout: Optional[StrictInt] = None
+    test_udp: Optional[StrictStr] = None
+
+
+class TransportSettings(_IRModel):
     ACTIVE_FIELDS_BY_NETWORK: ClassVar[Mapping[str, frozenset[str]]] = MappingProxyType({
         "tcp": frozenset(),
         "ws": frozenset({"path", "headers", "max_early_data", "early_data_header_name"}),
@@ -157,19 +204,18 @@ class TransportSettings:
         "xhttp": frozenset({"xhttp_mode", "path", "host", "headers"}),
     })
 
-    network: Union[Network, str] = Network.TCP
-    path: Optional[Union[str, List[str]]] = None  # ws/h2/http path
-    headers: Optional[Dict[str, Any]] = field(default=None, repr=False)  # ws/http headers
-    host: Optional[Union[str, List[str]]] = None  # h2/xhttp host
-    method: Optional[str] = "GET"  # http method
-    grpc_service_name: Optional[str] = None
-    grpc_mode: Optional[str] = None
-    grpc_authority: Optional[str] = None
-    xhttp_mode: Optional[str] = None
-    max_early_data: Optional[int] = None
-    early_data_header_name: Optional[str] = None
-    # Unmapped nested transport fields, keyed by Clash option block (e.g. ws-opts).
-    extra: Dict[str, Dict[str, Any]] = field(default_factory=dict, repr=False)
+    network: _NetworkField = Network.TCP
+    path: Optional[Union[StrictStr, List[StrictStr]]] = None
+    headers: Optional[Dict[StrictStr, Any]] = Field(default=None, repr=False)
+    host: Optional[Union[StrictStr, List[StrictStr]]] = None
+    method: Optional[StrictStr] = "GET"
+    grpc_service_name: Optional[StrictStr] = None
+    grpc_mode: Optional[StrictStr] = None
+    grpc_authority: Optional[StrictStr] = None
+    xhttp_mode: Optional[StrictStr] = None
+    max_early_data: Optional[StrictInt] = None
+    early_data_header_name: Optional[StrictStr] = None
+    extra: Dict[StrictStr, Dict[StrictStr, Any]] = Field(default_factory=dict, repr=False)
 
     @property
     def network_value(self) -> str:
@@ -202,157 +248,162 @@ class TransportSettings:
         )
 
 
-@dataclass
-class SmuxSettings:
-    enabled: bool = False
-    protocol: str = "smux"  # smux, yamux, h2mux
-    max_connections: int = 4
-    min_streams: int = 4
-    max_streams: int = 0
-    padding: bool = False
-    brutal_opts: Optional[Dict[str, Any]] = None
-    extra: Dict[str, Any] = field(default_factory=dict, repr=False)
+class SmuxSettings(_IRModel):
+    enabled: StrictBool = False
+    protocol: StrictStr = "smux"
+    max_connections: StrictInt = 4
+    min_streams: StrictInt = 4
+    max_streams: StrictInt = 0
+    padding: StrictBool = False
+    brutal_opts: Optional[Dict[StrictStr, Any]] = None
+    extra: Dict[StrictStr, Any] = Field(default_factory=dict, repr=False)
 
 
-@dataclass
-class BaseNode:
-    name: str
-    type: Protocol
-    # Some native proxy policies (for example Surge Tailscale and DIRECT aliases)
-    # have no remote endpoint. Concrete protocol validation decides whether these
-    # fields are required.
-    server: Optional[Union[str, List[str]]] = field(default=None, repr=False)
-    port: Optional[int] = None
-    udp: bool = True  # Default true for most modern proxies
-    ip_version: Optional[str] = None  # ipv4, ipv6, dual
-    tfo: bool = False
-    mptcp: bool = False
-    dialer_proxy: Optional[str] = None
-    # Multi-user support: maps username to credential overrides
-    # e.g., {"lisa": {"password": "xxx"}, "vita": {"password": "yyy"}}
-    users: Optional[Dict[str, Dict[str, Any]]] = field(default=None, repr=False)
-    interface_name: Optional[str] = None
-    routing_mark: Optional[int] = None
-    surge_options: SurgePolicyOptions = field(default_factory=SurgePolicyOptions)
-    shadow_tls: ShadowTLSSettings = field(default_factory=ShadowTLSSettings)
-    original_name: str | None = field(default=None, repr=False, compare=False)
-    extra: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
-    source_extensions: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
-    source_provider: str | None = field(default=None, repr=False, compare=False)
-    source_context: DialectContext | None = field(default=None, repr=False, compare=False)
+class BaseNode(_IRModel):
+    _EXCLUDED_COMPARE_FIELDS: ClassVar[frozenset[str]] = frozenset({
+        "original_name", "extra", "source_extensions", "source_provider", "source_context",
+    })
+
+    name: StrictStr
+    type: _ProtocolField
+    server: Optional[Union[StrictStr, List[StrictStr]]] = Field(default=None, repr=False)
+    port: Optional[StrictInt] = None
+    udp: StrictBool = True
+    ip_version: Optional[StrictStr] = None
+    tfo: StrictBool = False
+    mptcp: StrictBool = False
+    dialer_proxy: Optional[StrictStr] = None
+    users: Optional[Dict[StrictStr, Dict[StrictStr, Any]]] = Field(default=None, repr=False)
+    interface_name: Optional[StrictStr] = None
+    routing_mark: Optional[StrictInt] = None
+    surge_options: SurgePolicyOptions = Field(default_factory=SurgePolicyOptions)
+    shadow_tls: ShadowTLSSettings = Field(default_factory=ShadowTLSSettings)
+    original_name: Optional[StrictStr] = Field(default=None, repr=False)
+    extra: Dict[Any, Any] = Field(default_factory=dict, repr=False)
+    source_extensions: Dict[StrictStr, Any] = Field(default_factory=dict, repr=False)
+    source_provider: Optional[StrictStr] = Field(default=None, repr=False)
+    source_context: Optional[DialectContext] = Field(default=None, repr=False)
 
     @property
     def protocol(self) -> str:
         return self.type.value
 
+    def __eq__(self, other: object) -> bool:
+        if type(self) is not type(other):
+            return False
+        assert isinstance(other, BaseNode)
+        excluded = self._EXCLUDED_COMPARE_FIELDS
+        return all(
+            getattr(self, name) == getattr(other, name)
+            for name in type(self).model_fields
+            if name not in excluded
+        )
 
-@dataclass
+
 class ShadowsocksNode(BaseNode):
-    type: Protocol = field(default=Protocol.SHADOWSOCKS)
-    cipher: str = "chacha20-ietf-poly1305"
-    password: str = field(default="", repr=False)
-    udp_port: Optional[int] = None
-    plugin: Optional[str] = None
-    plugin_opts: Optional[Dict[str, Any]] = field(default=None, repr=False)
-    obfs_uri: Optional[str] = None
-    smux: SmuxSettings = field(default_factory=SmuxSettings)
+    type: _ProtocolField = Protocol.SHADOWSOCKS
+    cipher: StrictStr = "chacha20-ietf-poly1305"
+    password: StrictStr = Field(default="", repr=False)
+    udp_port: Optional[StrictInt] = None
+    plugin: Optional[StrictStr] = None
+    plugin_opts: Optional[Dict[StrictStr, Any]] = Field(default=None, repr=False)
+    obfs_uri: Optional[StrictStr] = None
+    smux: SmuxSettings = Field(default_factory=SmuxSettings)
 
 
-@dataclass
 class ShadowsocksRNode(BaseNode):
-    type: Protocol = field(default=Protocol.SHADOWSOCKSR)
-    cipher: str = ""
-    password: str = field(default="", repr=False)
-    obfs: str = ""
-    ssr_protocol: str = ""
-    obfs_param: Optional[str] = None
-    protocol_param: Optional[str] = None
-    smux: SmuxSettings = field(default_factory=SmuxSettings)
+    type: _ProtocolField = Protocol.SHADOWSOCKSR
+    cipher: StrictStr = ""
+    password: StrictStr = Field(default="", repr=False)
+    obfs: StrictStr = ""
+    ssr_protocol: StrictStr = ""
+    obfs_param: Optional[StrictStr] = None
+    protocol_param: Optional[StrictStr] = None
+    smux: SmuxSettings = Field(default_factory=SmuxSettings)
 
 
-@dataclass
 class VmessNode(BaseNode):
-    type: Protocol = field(default=Protocol.VMESS)
-    uuid: str = field(default="", repr=False)
-    alter_id: int = 0
-    cipher: str = "auto"
-    global_padding: bool = False
-    vmess_aead: bool = False  # Surge-specific: vmess-aead parameter
-    tls: TLSSettings = field(default_factory=TLSSettings)
-    transport: TransportSettings = field(default_factory=TransportSettings)
-    smux: SmuxSettings = field(default_factory=SmuxSettings)
-    packet_encoding: Optional[str] = None
+    type: _ProtocolField = Protocol.VMESS
+    uuid: StrictStr = Field(default="", repr=False)
+    alter_id: StrictInt = 0
+    cipher: StrictStr = "auto"
+    global_padding: StrictBool = False
+    vmess_aead: StrictBool = False
+    tls: TLSSettings = Field(default_factory=TLSSettings)
+    transport: TransportSettings = Field(default_factory=TransportSettings)
+    smux: SmuxSettings = Field(default_factory=SmuxSettings)
+    packet_encoding: Optional[StrictStr] = None
 
 
-@dataclass
 class VlessNode(BaseNode):
-    type: Protocol = field(default=Protocol.VLESS)
-    uuid: str = field(default="", repr=False)
-    flow: Optional[str] = None  # xtls-rprx-vision
-    tls: TLSSettings = field(default_factory=TLSSettings)
-    transport: TransportSettings = field(default_factory=TransportSettings)
-    smux: SmuxSettings = field(default_factory=SmuxSettings)
-    packet_encoding: Optional[str] = None
+    type: _ProtocolField = Protocol.VLESS
+    uuid: StrictStr = Field(default="", repr=False)
+    flow: Optional[StrictStr] = None
+    tls: TLSSettings = Field(default_factory=TLSSettings)
+    transport: TransportSettings = Field(default_factory=TransportSettings)
+    smux: SmuxSettings = Field(default_factory=SmuxSettings)
+    packet_encoding: Optional[StrictStr] = None
 
 
-@dataclass
 class TrojanNode(BaseNode):
-    type: Protocol = field(default=Protocol.TROJAN)
-    password: str = field(default="", repr=False)
-    tls: TLSSettings = field(default_factory=TLSSettings)
-    transport: TransportSettings = field(default_factory=TransportSettings)
-    smux: SmuxSettings = field(default_factory=SmuxSettings)
+    type: _ProtocolField = Protocol.TROJAN
+    password: StrictStr = Field(default="", repr=False)
+    tls: TLSSettings = Field(default_factory=TLSSettings)
+    transport: TransportSettings = Field(default_factory=TransportSettings)
+    smux: SmuxSettings = Field(default_factory=SmuxSettings)
 
 
-@dataclass
 class Socks5Node(BaseNode):
-    type: Protocol = field(default=Protocol.SOCKS5)
-    username: Optional[str] = None
-    password: Optional[str] = field(default=None, repr=False)
-    tls: TLSSettings = field(default_factory=TLSSettings)
+    type: _ProtocolField = Protocol.SOCKS5
+    username: Optional[StrictStr] = None
+    password: Optional[StrictStr] = Field(default=None, repr=False)
+    tls: TLSSettings = Field(default_factory=TLSSettings)
 
 
-@dataclass
 class HttpNode(BaseNode):
-    type: Protocol = field(default=Protocol.HTTP)
-    username: Optional[str] = None
-    password: Optional[str] = field(default=None, repr=False)
-    headers: Optional[Dict[str, str]] = field(default=None, repr=False)
-    variant: HttpVariant = HttpVariant.AUTO
-    always_use_connect: Optional[bool] = None
-    max_streams: Optional[int] = None
-    tls: TLSSettings = field(default_factory=TLSSettings)
+    type: _ProtocolField = Protocol.HTTP
+    username: Optional[StrictStr] = None
+    password: Optional[StrictStr] = Field(default=None, repr=False)
+    headers: Optional[Dict[StrictStr, StrictStr]] = Field(default=None, repr=False)
+    variant: _HttpVariantField = HttpVariant.AUTO
+    always_use_connect: Optional[StrictBool] = None
+    max_streams: Optional[StrictInt] = None
+    tls: TLSSettings = Field(default_factory=TLSSettings)
 
 
-@dataclass
-class WireguardPeer:
-    server: str = field(repr=False)
-    port: int
-    public_key: str
-    allowed_ips: List[str]
-    preshared_key: Optional[str] = field(default=None, repr=False)
-    reserved: Optional[List[int]] = None
+class WireguardPeer(_IRModel):
+    server: StrictStr = Field(repr=False)
+    port: StrictInt
+    public_key: StrictStr
+    allowed_ips: List[StrictStr]
+    preshared_key: Optional[StrictStr] = Field(default=None, repr=False)
+    reserved: Optional[Union[List[Union[StrictInt, StrictStr]], StrictStr]] = None
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        if args:
+            names = ("server", "port", "public_key", "allowed_ips", "preshared_key", "reserved")
+            kwargs = {**dict(zip(names, args, strict=False)), **kwargs}
+        super().__init__(**kwargs)
 
 
-@dataclass
 class WireguardNode(BaseNode):
-    type: Protocol = field(default=Protocol.WIREGUARD)
-    private_key: str = field(default="", repr=False)
-    public_key: str = ""
-    preshared_key: Optional[str] = field(default=None, repr=False)
-    interface_ip: Optional[Union[str, List[str]]] = None
-    interface_ipv6: Optional[Union[str, List[str]]] = None
-    allowed_ips: Optional[List[str]] = None
-    reserved: Optional[List[int]] = None
-    mtu: Optional[int] = None
-    workers: Optional[int] = None
-    persistent_keepalive: Optional[int] = None
-    amnezia_wg_option: Optional[Dict[str, Any]] = None
+    type: _ProtocolField = Protocol.WIREGUARD
+    private_key: StrictStr = Field(default="", repr=False)
+    public_key: StrictStr = ""
+    preshared_key: Optional[StrictStr] = Field(default=None, repr=False)
+    interface_ip: Optional[Union[StrictStr, List[StrictStr]]] = None
+    interface_ipv6: Optional[Union[StrictStr, List[StrictStr]]] = None
+    allowed_ips: Optional[List[StrictStr]] = None
+    reserved: Optional[Union[List[Union[StrictInt, StrictStr]], StrictStr]] = None
+    mtu: Optional[StrictInt] = None
+    workers: Optional[StrictInt] = None
+    persistent_keepalive: Optional[StrictInt] = None
+    amnezia_wg_option: Optional[Dict[StrictStr, Any]] = None
     peers: Optional[List[WireguardPeer]] = None
-    remote_dns_resolve: Optional[bool] = None
-    dns_servers: Optional[List[str]] = None
-    refresh_server_ip_interval: Optional[int] = None
-    smux: SmuxSettings = field(default_factory=SmuxSettings)
+    remote_dns_resolve: Optional[StrictBool] = None
+    dns_servers: Optional[List[StrictStr]] = None
+    refresh_server_ip_interval: Optional[StrictInt] = None
+    smux: SmuxSettings = Field(default_factory=SmuxSettings)
 
     def peer_entries(self) -> list[tuple[str, WireguardPeer]]:
         if self.peers:
@@ -360,7 +411,7 @@ class WireguardNode(BaseNode):
         return [(
             "",
             WireguardPeer(
-                server=self.server or "",
+                server=self.server if isinstance(self.server, str) else "",
                 port=self.port or 0,
                 public_key=self.public_key,
                 allowed_ips=list(self.allowed_ips or ()),
@@ -374,349 +425,306 @@ class WireguardNode(BaseNode):
         return [peer for _, peer in self.peer_entries()]
 
 
-@dataclass
 class TailscaleNode(BaseNode):
-    type: Protocol = field(default=Protocol.TAILSCALE)
-    hostname: Optional[str] = None
-    auth_key: Optional[str] = field(default=None, repr=False)
-    interactive_login: bool = False
-    control_url: Optional[str] = None
-    state_dir: Optional[str] = field(default=None, repr=False)
-    ephemeral: bool = False
-    accept_routes: bool = False
-    exit_node: Optional[str] = None
-    exit_node_auto_fallback: bool = False
-    exit_node_allow_lan_access: bool = False
-    derp_only: bool = False
-    auto_add_magic_dns_rule: Optional[bool] = None
-    idle_keepalive: Optional[int] = None
-    prefer_ipv6: bool = False
-    dns_servers: Optional[List[str]] = None
-    mtu: Optional[int] = None
-    smux: SmuxSettings = field(default_factory=SmuxSettings)
+    type: _ProtocolField = Protocol.TAILSCALE
+    hostname: Optional[StrictStr] = None
+    auth_key: Optional[StrictStr] = Field(default=None, repr=False)
+    interactive_login: StrictBool = False
+    control_url: Optional[StrictStr] = None
+    state_dir: Optional[StrictStr] = Field(default=None, repr=False)
+    ephemeral: StrictBool = False
+    accept_routes: StrictBool = False
+    exit_node: Optional[StrictStr] = None
+    exit_node_auto_fallback: StrictBool = False
+    exit_node_allow_lan_access: StrictBool = False
+    derp_only: StrictBool = False
+    auto_add_magic_dns_rule: Optional[StrictBool] = None
+    idle_keepalive: Optional[StrictInt] = None
+    prefer_ipv6: StrictBool = False
+    dns_servers: Optional[List[StrictStr]] = None
+    mtu: Optional[StrictInt] = None
+    smux: SmuxSettings = Field(default_factory=SmuxSettings)
 
 
-@dataclass
 class MasqueNode(BaseNode):
-    type: Protocol = field(default=Protocol.MASQUE)
-    mode: MasqueMode = MasqueMode.FORWARD_PROXY
-    transport: str = "h3"
-    connect_uri: Optional[str] = None
-    username: Optional[str] = None
-    password: Optional[str] = field(default=None, repr=False)
-    private_key: Optional[str] = field(default=None, repr=False)
-    public_key: Optional[str] = None
-    interface_ip: Optional[str] = None
-    interface_ipv6: Optional[str] = None
-    mtu: Optional[int] = None
-    ports: Optional[str] = None
-    hop_interval: Optional[int] = None
-    remote_dns_resolve: bool = False
-    dns_servers: Optional[List[str]] = None
-    congestion_controller: Optional[str] = None
-    cwnd: Optional[int] = None
-    bbr_profile: Optional[str] = None
-    handshake_timeout: Optional[int] = None
-    tls: TLSSettings = field(default_factory=lambda: TLSSettings(enabled=True))
-    smux: SmuxSettings = field(default_factory=SmuxSettings)
+    type: _ProtocolField = Protocol.MASQUE
+    mode: _MasqueModeField = MasqueMode.FORWARD_PROXY
+    transport: StrictStr = "h3"
+    connect_uri: Optional[StrictStr] = None
+    username: Optional[StrictStr] = None
+    password: Optional[StrictStr] = Field(default=None, repr=False)
+    private_key: Optional[StrictStr] = Field(default=None, repr=False)
+    public_key: Optional[StrictStr] = None
+    interface_ip: Optional[StrictStr] = None
+    interface_ipv6: Optional[StrictStr] = None
+    mtu: Optional[StrictInt] = None
+    ports: Optional[StrictStr] = None
+    hop_interval: Optional[StrictInt] = None
+    remote_dns_resolve: StrictBool = False
+    dns_servers: Optional[List[StrictStr]] = None
+    congestion_controller: Optional[StrictStr] = None
+    cwnd: Optional[StrictInt] = None
+    bbr_profile: Optional[StrictStr] = None
+    handshake_timeout: Optional[StrictInt] = None
+    tls: TLSSettings = Field(default_factory=lambda: TLSSettings(enabled=True))
+    smux: SmuxSettings = Field(default_factory=SmuxSettings)
 
 
-@dataclass
 class TrustTunnelNode(BaseNode):
-    type: Protocol = field(default=Protocol.TRUSTTUNNEL)
-    username: str = ""
-    password: str = field(default="", repr=False)
-    headers: Optional[str] = field(default=None, repr=False)
-    max_streams: Optional[int] = None
-    quic: bool = False
-    websocket: bool = False
-    health_check: Optional[bool] = None
-    congestion_controller: Optional[str] = None
-    cwnd: Optional[int] = None
-    bbr_profile: Optional[str] = None
-    max_connections: Optional[int] = None
-    min_streams: Optional[int] = None
-    tls: TLSSettings = field(default_factory=lambda: TLSSettings(enabled=True))
-    smux: SmuxSettings = field(default_factory=SmuxSettings)
+    type: _ProtocolField = Protocol.TRUSTTUNNEL
+    username: StrictStr = ""
+    password: StrictStr = Field(default="", repr=False)
+    headers: Optional[StrictStr] = Field(default=None, repr=False)
+    max_streams: Optional[StrictInt] = None
+    quic: StrictBool = False
+    websocket: StrictBool = False
+    health_check: Optional[StrictBool] = None
+    congestion_controller: Optional[StrictStr] = None
+    cwnd: Optional[StrictInt] = None
+    bbr_profile: Optional[StrictStr] = None
+    max_connections: Optional[StrictInt] = None
+    min_streams: Optional[StrictInt] = None
+    tls: TLSSettings = Field(default_factory=lambda: TLSSettings(enabled=True))
+    smux: SmuxSettings = Field(default_factory=SmuxSettings)
 
 
-@dataclass
 class DirectNode(BaseNode):
-    type: Protocol = field(default=Protocol.DIRECT)
-    smux: SmuxSettings = field(default_factory=SmuxSettings)
+    type: _ProtocolField = Protocol.DIRECT
+    smux: SmuxSettings = Field(default_factory=SmuxSettings)
 
 
-@dataclass
 class DNSNode(BaseNode):
     """Mihomo DNS outbound that redirects traffic to the internal DNS module."""
 
-    type: Protocol = field(default=Protocol.DNS)
-    smux: SmuxSettings = field(default_factory=SmuxSettings)
+    type: _ProtocolField = Protocol.DNS
+    smux: SmuxSettings = Field(default_factory=SmuxSettings)
 
 
-@dataclass
 class RematchNode(BaseNode):
-    type: Protocol = field(default=Protocol.REMATCH)
-    target_rematch_name: Optional[str] = None
-    target_sub_rule: Optional[str] = None
-    smux: SmuxSettings = field(default_factory=SmuxSettings)
+    type: _ProtocolField = Protocol.REMATCH
+    target_rematch_name: Optional[StrictStr] = None
+    target_sub_rule: Optional[StrictStr] = None
+    smux: SmuxSettings = Field(default_factory=SmuxSettings)
 
 
-@dataclass
 class GostRelayNode(BaseNode):
-    type: Protocol = field(default=Protocol.GOST_RELAY)
-    forward: bool = False
-    mux: bool = False
-    username: Optional[str] = None
-    password: Optional[str] = field(default=None, repr=False)
-    tls: TLSSettings = field(default_factory=TLSSettings)
-    smux: SmuxSettings = field(default_factory=SmuxSettings)
+    type: _ProtocolField = Protocol.GOST_RELAY
+    forward: StrictBool = False
+    mux: StrictBool = False
+    username: Optional[StrictStr] = None
+    password: Optional[StrictStr] = Field(default=None, repr=False)
+    tls: TLSSettings = Field(default_factory=TLSSettings)
+    smux: SmuxSettings = Field(default_factory=SmuxSettings)
 
 
-@dataclass
 class ShadowQUICNode(BaseNode):
-    type: Protocol = field(default=Protocol.SHADOWQUIC)
-    username: Optional[str] = None
-    password: Optional[str] = field(default=None, repr=False)
-    tls: TLSSettings = field(default_factory=lambda: TLSSettings(enabled=True))
-    quic_versions: Optional[List[str]] = None
-    udp_over_stream: bool = False
-    zero_rtt: bool = False
-    keep_alive_interval: Optional[int] = None
-    congestion_controller: Optional[str] = None
-    up: Optional[str] = None
-    down: Optional[str] = None
-    cwnd: Optional[int] = None
-    bbr_profile: Optional[str] = None
-    recv_window_conn: Optional[int] = None
-    recv_window: Optional[int] = None
-    disable_mtu_discovery: bool = False
-    max_datagram_frame_size: Optional[int] = None
-    max_open_streams: Optional[int] = None
-    smux: SmuxSettings = field(default_factory=SmuxSettings)
+    type: _ProtocolField = Protocol.SHADOWQUIC
+    username: Optional[StrictStr] = None
+    password: Optional[StrictStr] = Field(default=None, repr=False)
+    tls: TLSSettings = Field(default_factory=lambda: TLSSettings(enabled=True))
+    quic_versions: Optional[List[StrictStr]] = None
+    udp_over_stream: StrictBool = False
+    zero_rtt: StrictBool = False
+    keep_alive_interval: Optional[StrictInt] = None
+    congestion_controller: Optional[StrictStr] = None
+    up: Optional[StrictStr] = None
+    down: Optional[StrictStr] = None
+    cwnd: Optional[StrictInt] = None
+    bbr_profile: Optional[StrictStr] = None
+    recv_window_conn: Optional[StrictInt] = None
+    recv_window: Optional[StrictInt] = None
+    disable_mtu_discovery: StrictBool = False
+    max_datagram_frame_size: Optional[StrictInt] = None
+    max_open_streams: Optional[StrictInt] = None
+    smux: SmuxSettings = Field(default_factory=SmuxSettings)
 
 
-@dataclass
 class OpenVPNNode(BaseNode):
-    type: Protocol = field(default=Protocol.OPENVPN)
-    proto: str = "udp"
-    dev: str = "tun"
-    cipher: str = "AES-128-GCM"
-    data_ciphers: Optional[List[str]] = None
-    data_ciphers_fallback: Optional[str] = None
-    auth: str = "SHA256"
-    comp_lzo: str = "no"
-    ca: str = field(default="", repr=False)
-    certificate: Optional[str] = field(default=None, repr=False)
-    private_key: Optional[str] = field(default=None, repr=False)
-    tls_auth: Optional[str] = field(default=None, repr=False)
-    key_direction: Optional[str] = None
-    tls_crypt: Optional[str] = field(default=None, repr=False)
-    tls_crypt_v2: Optional[str] = field(default=None, repr=False)
-    username: Optional[str] = None
-    password: Optional[str] = field(default=None, repr=False)
-    peer_info: Optional[Dict[str, str]] = field(default=None, repr=False)
-    ping: int = 0
-    ping_restart: int = 0
-    handshake_timeout: int = 0
-    mtu: int = 1500
-    remote_dns_resolve: bool = False
-    dns_servers: Optional[List[str]] = None
-    smux: SmuxSettings = field(default_factory=SmuxSettings)
+    type: _ProtocolField = Protocol.OPENVPN
+    proto: StrictStr = "udp"
+    dev: StrictStr = "tun"
+    cipher: StrictStr = "AES-128-GCM"
+    data_ciphers: Optional[List[StrictStr]] = None
+    data_ciphers_fallback: Optional[StrictStr] = None
+    auth: StrictStr = "SHA256"
+    comp_lzo: StrictStr = "no"
+    ca: StrictStr = Field(default="", repr=False)
+    certificate: Optional[StrictStr] = Field(default=None, repr=False)
+    private_key: Optional[StrictStr] = Field(default=None, repr=False)
+    tls_auth: Optional[StrictStr] = Field(default=None, repr=False)
+    key_direction: Optional[StrictStr] = None
+    tls_crypt: Optional[StrictStr] = Field(default=None, repr=False)
+    tls_crypt_v2: Optional[StrictStr] = Field(default=None, repr=False)
+    username: Optional[StrictStr] = None
+    password: Optional[StrictStr] = Field(default=None, repr=False)
+    peer_info: Optional[Dict[StrictStr, StrictStr]] = Field(default=None, repr=False)
+    ping: StrictInt = 0
+    ping_restart: StrictInt = 0
+    handshake_timeout: StrictInt = 0
+    mtu: StrictInt = 1500
+    remote_dns_resolve: StrictBool = False
+    dns_servers: Optional[List[StrictStr]] = None
+    smux: SmuxSettings = Field(default_factory=SmuxSettings)
 
 
-@dataclass
 class OpenConnectNode(BaseNode):
-    type: Protocol = field(default=Protocol.OPENCONNECT)
-    flavor: Optional[str] = None
-    username: Optional[str] = None
-    password: Optional[str] = field(default=None, repr=False)
-    auth_group: Optional[str] = None
-    cookie: Optional[str] = field(default=None, repr=False)
-    mtu: Optional[int] = None
+    type: _ProtocolField = Protocol.OPENCONNECT
+    flavor: Optional[StrictStr] = None
+    username: Optional[StrictStr] = None
+    password: Optional[StrictStr] = Field(default=None, repr=False)
+    auth_group: Optional[StrictStr] = None
+    cookie: Optional[StrictStr] = Field(default=None, repr=False)
+    mtu: Optional[StrictInt] = None
 
 
-@dataclass
-class SudokuHTTPMaskSettings:
-    disable: Optional[bool] = None
-    mode: Optional[str] = None
-    tls: Optional[bool] = None
-    host: Optional[str] = None
-    path_root: Optional[str] = None
-    multiplex: Optional[str] = None
+class SudokuHTTPMaskSettings(_IRModel):
+    disable: Optional[StrictBool] = None
+    mode: Optional[StrictStr] = None
+    tls: Optional[StrictBool] = None
+    host: Optional[StrictStr] = None
+    path_root: Optional[StrictStr] = None
+    multiplex: Optional[StrictStr] = None
 
 
-@dataclass
 class SudokuNode(BaseNode):
-    type: Protocol = field(default=Protocol.SUDOKU)
-    key: str = field(default="", repr=False)
-    aead_method: str = "chacha20-poly1305"
-    padding_min: int = 10
-    padding_max: int = 30
-    table_type: str = "prefer_entropy"
-    enable_pure_downlink: bool = True
-    multiplex: str = "off"
+    type: _ProtocolField = Protocol.SUDOKU
+    key: StrictStr = Field(default="", repr=False)
+    aead_method: StrictStr = "chacha20-poly1305"
+    padding_min: StrictInt = 10
+    padding_max: StrictInt = 30
+    table_type: StrictStr = "prefer_entropy"
+    enable_pure_downlink: StrictBool = True
+    multiplex: StrictStr = "off"
     httpmask: Optional[SudokuHTTPMaskSettings] = None
-    custom_table: Optional[str] = None
-    custom_tables: Optional[List[str]] = None
-    legacy_http_mask: Optional[bool] = None
-    legacy_http_mask_mode: Optional[str] = None
-    legacy_http_mask_tls: Optional[bool] = None
-    legacy_http_mask_host: Optional[str] = None
-    legacy_path_root: Optional[str] = None
-    legacy_http_mask_strategy: Optional[str] = None
-    legacy_http_mask_multiplex: Optional[str] = None
-    smux: SmuxSettings = field(default_factory=SmuxSettings)
+    custom_table: Optional[StrictStr] = None
+    custom_tables: Optional[List[StrictStr]] = None
+    legacy_http_mask: Optional[StrictBool] = None
+    legacy_http_mask_mode: Optional[StrictStr] = None
+    legacy_http_mask_tls: Optional[StrictBool] = None
+    legacy_http_mask_host: Optional[StrictStr] = None
+    legacy_path_root: Optional[StrictStr] = None
+    legacy_http_mask_strategy: Optional[StrictStr] = None
+    legacy_http_mask_multiplex: Optional[StrictStr] = None
+    smux: SmuxSettings = Field(default_factory=SmuxSettings)
 
 
-@dataclass
 class RejectNode(BaseNode):
-    type: Protocol = field(default=Protocol.REJECT)
-    mode: RejectMode = RejectMode.REJECT
-    smux: SmuxSettings = field(default_factory=SmuxSettings)
-
-    def __post_init__(self):
-        if not isinstance(self.mode, RejectMode):
-            self.mode = RejectMode(self.mode)
+    type: _ProtocolField = Protocol.REJECT
+    mode: _RejectModeField = RejectMode.REJECT
+    smux: SmuxSettings = Field(default_factory=SmuxSettings)
 
 
-@dataclass
 class AnyTLSNode(BaseNode):
-    type: Protocol = field(default=Protocol.ANYTLS)
-    password: str = field(default="", repr=False)
-    tls: TLSSettings = field(default_factory=lambda: TLSSettings(enabled=True))
-    reuse: bool = True
-    idle_session_check_interval: Optional[int] = None
-    idle_session_timeout: Optional[int] = None
-    min_idle_session: Optional[int] = None
+    type: _ProtocolField = Protocol.ANYTLS
+    password: StrictStr = Field(default="", repr=False)
+    tls: TLSSettings = Field(default_factory=lambda: TLSSettings(enabled=True))
+    reuse: StrictBool = True
+    idle_session_check_interval: Optional[StrictInt] = None
+    idle_session_timeout: Optional[StrictInt] = None
+    min_idle_session: Optional[StrictInt] = None
 
 
-@dataclass
 class NaiveNode(BaseNode):
-    type: Protocol = field(default=Protocol.NAIVE)
-    username: Optional[str] = None
-    password: Optional[str] = field(default=None, repr=False)
-    tls: TLSSettings = field(default_factory=lambda: TLSSettings(enabled=True))
+    type: _ProtocolField = Protocol.NAIVE
+    username: Optional[StrictStr] = None
+    password: Optional[StrictStr] = Field(default=None, repr=False)
+    tls: TLSSettings = Field(default_factory=lambda: TLSSettings(enabled=True))
 
 
-@dataclass
 class ShadowTLSNode(BaseNode):
-    type: Protocol = field(default=Protocol.SHADOWTLS)
-    version: int = 1
-    password: Optional[str] = field(default=None, repr=False)
-    tls: TLSSettings = field(default_factory=lambda: TLSSettings(enabled=True))
+    type: _ProtocolField = Protocol.SHADOWTLS
+    version: StrictInt = 1
+    password: Optional[StrictStr] = Field(default=None, repr=False)
+    tls: TLSSettings = Field(default_factory=lambda: TLSSettings(enabled=True))
 
 
-@dataclass
 class HysteriaNode(BaseNode):
-    type: Protocol = field(default=Protocol.HYSTERIA)
-    ports: Optional[str] = None
-    hysteria_protocol: Optional[str] = None
-    obfs_protocol: Optional[str] = None
-    up: Optional[str] = None
-    down: Optional[str] = None
-    up_speed: Optional[int] = None
-    down_speed: Optional[int] = None
-    auth_str: Optional[str] = field(default=None, repr=False)
-    auth: Optional[str] = field(default=None, repr=False)
-    obfs: Optional[str] = field(default=None, repr=False)
-    hop_interval: Optional[int] = None
-    tls: TLSSettings = field(default_factory=lambda: TLSSettings(enabled=True))
-    smux: SmuxSettings = field(default_factory=SmuxSettings)
+    type: _ProtocolField = Protocol.HYSTERIA
+    ports: Optional[StrictStr] = None
+    hysteria_protocol: Optional[StrictStr] = None
+    obfs_protocol: Optional[StrictStr] = None
+    up: Optional[StrictStr] = None
+    down: Optional[StrictStr] = None
+    up_speed: Optional[StrictInt] = None
+    down_speed: Optional[StrictInt] = None
+    auth_str: Optional[StrictStr] = Field(default=None, repr=False)
+    auth: Optional[StrictStr] = Field(default=None, repr=False)
+    obfs: Optional[StrictStr] = Field(default=None, repr=False)
+    hop_interval: Optional[StrictInt] = None
+    tls: TLSSettings = Field(default_factory=lambda: TLSSettings(enabled=True))
+    smux: SmuxSettings = Field(default_factory=SmuxSettings)
 
 
-@dataclass
 class Hysteria2Node(BaseNode):
-    type: Protocol = field(default=Protocol.HYSTERIA2)
-    password: str = field(default="", repr=False)
-    ports: Optional[str] = None
-    hop_interval: Optional[int] = None
-    up: Optional[str] = None
-    down: Optional[str] = None
-    obfs: Optional[str] = None
-    obfs_password: Optional[str] = field(default=None, repr=False)
-    tls: TLSSettings = field(default_factory=lambda: TLSSettings(enabled=True))
-    smux: SmuxSettings = field(default_factory=SmuxSettings)
+    type: _ProtocolField = Protocol.HYSTERIA2
+    password: StrictStr = Field(default="", repr=False)
+    ports: Optional[StrictStr] = None
+    hop_interval: Optional[StrictInt] = None
+    up: Optional[StrictStr] = None
+    down: Optional[StrictStr] = None
+    obfs: Optional[StrictStr] = None
+    obfs_password: Optional[StrictStr] = Field(default=None, repr=False)
+    tls: TLSSettings = Field(default_factory=lambda: TLSSettings(enabled=True))
+    smux: SmuxSettings = Field(default_factory=SmuxSettings)
 
 
-@dataclass
 class SSHNode(BaseNode):
-    type: Protocol = field(default=Protocol.SSH)
-    username: str = ""
-    password: Optional[str] = field(default=None, repr=False)
-    private_key: Optional[str] = field(default=None, repr=False)
-    private_key_passphrase: Optional[str] = field(default=None, repr=False)
-    keystore_id: Optional[str] = None  # Reference to Keystore entry ID
-    host_key: Optional[List[str]] = None
-    host_key_algorithms: Optional[List[str]] = None
-    idle_timeout: Optional[int] = None
-    server_fingerprints: Optional[List[str]] = None
+    type: _ProtocolField = Protocol.SSH
+    username: StrictStr = ""
+    password: Optional[StrictStr] = Field(default=None, repr=False)
+    private_key: Optional[StrictStr] = Field(default=None, repr=False)
+    private_key_passphrase: Optional[StrictStr] = Field(default=None, repr=False)
+    keystore_id: Optional[StrictStr] = None
+    host_key: Optional[List[StrictStr]] = None
+    host_key_algorithms: Optional[List[StrictStr]] = None
+    idle_timeout: Optional[StrictInt] = None
+    server_fingerprints: Optional[List[StrictStr]] = None
 
 
-@dataclass
 class SnellNode(BaseNode):
-    type: Protocol = field(default=Protocol.SNELL)
-    psk: str = field(default="", repr=False)
-    version: Optional[int] = None
-    reuse: Optional[bool] = None
-    udp_port: Optional[int] = None
-    mode: Optional[str] = None
-    obfs: Optional[str] = None  # http, tls (legacy)
-    obfs_host: Optional[str] = None
-    obfs_uri: Optional[str] = None
-    obfs_opts: Optional[Dict[str, Any]] = None
-    tls: TLSSettings = field(default_factory=TLSSettings)
-    smux: SmuxSettings = field(default_factory=SmuxSettings)
+    type: _ProtocolField = Protocol.SNELL
+    psk: StrictStr = Field(default="", repr=False)
+    version: Optional[StrictInt] = None
+    reuse: Optional[StrictBool] = None
+    udp_port: Optional[StrictInt] = None
+    mode: Optional[StrictStr] = None
+    obfs: Optional[StrictStr] = None
+    obfs_host: Optional[StrictStr] = None
+    obfs_uri: Optional[StrictStr] = None
+    obfs_opts: Optional[Dict[StrictStr, Any]] = None
+    tls: TLSSettings = Field(default_factory=TLSSettings)
+    smux: SmuxSettings = Field(default_factory=SmuxSettings)
 
 
-@dataclass
 class MieruNode(BaseNode):
-    type: Protocol = field(default=Protocol.MIERU)
-    port_range: Optional[str] = None
-    transport: Optional[MieruTransport] = None
-    username: str = ""
-    password: str = field(default="", repr=False)
-    multiplexing: Optional[MieruMultiplexing] = None
-    handshake_mode: Optional[MieruHandshakeMode] = None
-    traffic_pattern: Optional[str] = None
-    smux: SmuxSettings = field(default_factory=SmuxSettings)
-
-    def __post_init__(self):
-        if self.port_range is not None:
-            self.port_range = str(self.port_range)
-        if self.transport is not None and not isinstance(
-            self.transport, MieruTransport
-        ):
-            self.transport = MieruTransport(self.transport)
-        if self.multiplexing is not None and not isinstance(
-            self.multiplexing, MieruMultiplexing
-        ):
-            self.multiplexing = MieruMultiplexing(self.multiplexing)
-        if self.handshake_mode is not None and not isinstance(
-            self.handshake_mode, MieruHandshakeMode
-        ):
-            self.handshake_mode = MieruHandshakeMode(self.handshake_mode)
+    type: _ProtocolField = Protocol.MIERU
+    port_range: Optional[_PortRangeField] = None
+    transport: Optional[_MieruTransportField] = None
+    username: StrictStr = ""
+    password: StrictStr = Field(default="", repr=False)
+    multiplexing: Optional[_MieruMultiplexingField] = None
+    handshake_mode: Optional[_MieruHandshakeField] = None
+    traffic_pattern: Optional[StrictStr] = None
+    smux: SmuxSettings = Field(default_factory=SmuxSettings)
 
 
-@dataclass
 class JuicityNode(BaseNode):
-    type: Protocol = field(default=Protocol.JUICITY)
-    uuid: str = field(default="", repr=False)
-    password: str = field(default="", repr=False)
-    tls: TLSSettings = field(default_factory=lambda: TLSSettings(enabled=True))
+    type: _ProtocolField = Protocol.JUICITY
+    uuid: StrictStr = Field(default="", repr=False)
+    password: StrictStr = Field(default="", repr=False)
+    tls: TLSSettings = Field(default_factory=lambda: TLSSettings(enabled=True))
 
 
-@dataclass
 class TUICNode(BaseNode):
-    type: Protocol = field(default=Protocol.TUIC)
-    token: Optional[str] = field(default=None, repr=False)  # TUIC v4 uses token
-    password: Optional[str] = field(default=None, repr=False)  # TUIC v5 password
-    uuid: Optional[str] = field(default=None, repr=False)  # TUIC v5 uses uuid
-    version: Optional[int] = None  # 4 or 5
-    ports: Optional[str] = None
-    hop_interval: Optional[int] = None
-    tls: TLSSettings = field(default_factory=lambda: TLSSettings(enabled=True))
-    smux: SmuxSettings = field(default_factory=SmuxSettings)
+    type: _ProtocolField = Protocol.TUIC
+    token: Optional[StrictStr] = Field(default=None, repr=False)
+    password: Optional[StrictStr] = Field(default=None, repr=False)
+    uuid: Optional[StrictStr] = Field(default=None, repr=False)
+    version: Optional[StrictInt] = None
+    ports: Optional[StrictStr] = None
+    hop_interval: Optional[StrictInt] = None
+    tls: TLSSettings = Field(default_factory=lambda: TLSSettings(enabled=True))
+    smux: SmuxSettings = Field(default_factory=SmuxSettings)
 
     @property
     def effective_version(self) -> int | None:
@@ -727,15 +735,16 @@ class TUICNode(BaseNode):
         return 4 if self.token else None
 
 
-@dataclass
 class SourcePassthroughNode(BaseNode):
     """Opaque source record that may only be emitted back to its source dialect."""
 
-    type: Protocol = field(default=Protocol.SOURCE_PASSTHROUGH, init=False)
-    original_type: str = field(default="", repr=False, compare=False)
-    raw: Any = field(default=None, repr=False, compare=False)
+    _EXCLUDED_COMPARE_FIELDS: ClassVar[frozenset[str]] = BaseNode._EXCLUDED_COMPARE_FIELDS | frozenset({
+        "original_type", "raw",
+    })
+
+    type: _ProtocolField = Protocol.SOURCE_PASSTHROUGH
+    original_type: StrictStr = Field(default="", repr=False)
+    raw: Any = Field(default=None, repr=False)
 
 
-# ProtocolDefinition is the concrete model authority; general pipelines only
-# require the shared semantic node contract.
 Node = BaseNode

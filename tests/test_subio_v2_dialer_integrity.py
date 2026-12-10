@@ -1,5 +1,6 @@
 import json
 
+from pydantic import ValidationError
 import pytest
 import yaml
 
@@ -156,12 +157,11 @@ def test_surge_selector_accepts_static_template_group(tmp_path):
 
 
 @pytest.mark.parametrize("target,names", [
-    ("mihomo", (None, "bad")),
-    ("mihomo", (42, "bad")),
-    ("mihomo", (None, "")),
-    ("stash", (None, "bad")),
-    ("surge", (42, "bad")),
-    ("sing-box", (None, "")),
+    ("mihomo", ("", "bad")),
+    ("mihomo", (" ", "bad")),
+    ("stash", ("", "bad")),
+    ("surge", (" ", "bad")),
+    ("sing-box", ("", " ")),
 ])
 def test_rejected_mixed_names_do_not_break_relation_checks(target, names):
     nodes = [ss(name, password="" if name != "safe" else "synthetic")
@@ -172,10 +172,16 @@ def test_rejected_mixed_names_do_not_break_relation_checks(target, names):
     assert not any(issue.field == "dialer_proxy" for issue in result.issues)
 
 
+@pytest.mark.parametrize("bad_name", [None, 42])
+def test_node_rejects_non_string_names(bad_name):
+    with pytest.raises(ValidationError):
+        ss(bad_name)
+
+
 @pytest.mark.parametrize("reference", [[], {}, ["upstream"], {"name": "upstream"}])
 def test_emitter_does_not_hash_container_references(reference):
-    result = get_emitter("mihomo").emit_result([ss("candidate", reference), ss("safe")])
-    assert "safe" in {node.name for node in result.supported_nodes}
+    with pytest.raises(ValidationError):
+        ss("candidate", reference)
 
 
 @pytest.mark.parametrize("mode", ["ordinary", "parameterized"])
@@ -205,13 +211,14 @@ def test_invalid_nodes_keep_structured_errors_and_safe_output(
         prepared = prepare_resources(str(path), ConfigLoader.load(str(path)))
         return prepared.candidates["out.yaml"].render("out.yaml", {}).artifact_result
 
+    expected_field = "password" if "name" in malformed else "dialer_proxy"
     if allow_errors:
         result = generate()
         output = yaml.safe_load(result.drafts[0].content)
         assert [node["name"] for node in output["proxies"]] == ["safe"]
-        assert any(issue.field == "password" for issue in result.issues)
+        assert any(issue.field == expected_field for issue in result.issues)
     else:
         with pytest.raises(ArtifactGenerationError) as exc:
             generate()
-        assert any(issue.field == "password" for issue in exc.value.issues)
+        assert any(issue.field == expected_field for issue in exc.value.issues)
         assert not isinstance(exc.value.__cause__, TypeError)

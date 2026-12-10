@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
 from contextlib import contextmanager
 from typing import Annotated, Any
 
@@ -74,14 +73,6 @@ def _optional_int(data: dict[str, Any], key: str) -> int | None:
 
 def _is_uint32(value: Any) -> bool:
     return type(value) is int and 0 <= value <= UINT32_MAX
-
-
-def _check_opt_strings(node: BaseNode, fields: Iterable[str]) -> list[str]:
-    return [f for f in fields if (val := getattr(node, f)) is not None and not isinstance(val, str)]
-
-
-def _check_bools(node: BaseNode, fields: Iterable[str]) -> list[str]:
-    return [f for f in fields if type(getattr(node, f)) is not bool]
 
 
 def _reject_unknown_keys(

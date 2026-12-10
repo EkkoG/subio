@@ -1,3 +1,4 @@
+from pydantic import ValidationError
 import pytest
 import yaml
 
@@ -52,22 +53,26 @@ def test_native_mixed_mapping_keys_use_structured_errors(location):
     assert [node.name for node in parsed.nodes] == ([] if location == "root" else ["safe"])
 
 
-@pytest.mark.parametrize("node,field", [
-    (HttpNode(name=[], server="example.test", port=443), "name"),
-    (HttpNode(name="bad", server="example.test", port=443, ip_version=[]), "ip_version"),
-    (ShadowQUICNode(name="bad", server="example.test", port=443, congestion_controller=[]), "congestion_controller"),
-    (ShadowQUICNode(name="bad", server="example.test", port=443, bbr_profile={}), "bbr_profile"),
-    (SudokuNode(name="bad", server="example.test", port=443, key="p", aead_method=[]), "aead_method"),
+@pytest.mark.parametrize("cls,kwargs,field", [
+    (HttpNode, {"name": [], "server": "example.test", "port": 443}, "name"),
+    (HttpNode, {"name": "bad", "server": "example.test", "port": 443, "ip_version": []}, "ip_version"),
+    (ShadowQUICNode, {"name": "bad", "server": "example.test", "port": 443, "congestion_controller": []}, "congestion_controller"),
+    (ShadowQUICNode, {"name": "bad", "server": "example.test", "port": 443, "bbr_profile": {}}, "bbr_profile"),
+    (SudokuNode, {"name": "bad", "server": "example.test", "port": 443, "key": "p", "aead_method": []}, "aead_method"),
 ])
-def test_container_enum_values_are_validation_errors(node, field):
-    errors = validate_node(node, definition=get_definition(node.type))
-    assert any(error.field == field for error in errors)
-    result = get_emitter("mihomo").emit_result([node, HttpNode(name="safe", server="example.test", port=8080)])
-    assert [item.name for item in result.supported_nodes] == ["safe"]
+def test_container_enum_values_are_validation_errors(cls, kwargs, field):
+    with pytest.raises(ValidationError) as exc:
+        cls(**kwargs)
+    assert exc.value.errors()[0]["loc"] == (field,)
 
 
 @pytest.mark.parametrize("port_range", ["\u00b2-3", "\uff12-3", [], {}, "9" * 5000 + "-9"], ids=["superscript", "fullwidth", "list", "mapping", "long"])
 def test_mieru_invalid_port_range_returns_field_errors(port_range):
+    if not isinstance(port_range, str):
+        with pytest.raises(ValidationError) as exc:
+            MieruNode(name="bad", server="example.test", username="u", password="p", port_range=port_range)
+        assert exc.value.errors()[0]["loc"] == ("port_range",)
+        return
     node = MieruNode(name="bad", server="example.test", username="u", password="p", port_range=port_range)
     assert any(error.field == "port_range" for error in validate_node(node, definition=get_definition(node.type)))
 
@@ -78,7 +83,7 @@ def test_opaque_ip_version_container_does_not_abort_sibling_emission():
     ]})
     result = get_emitter("mihomo").emit_result(parsed.nodes)
     assert [node.name for node in result.supported_nodes] == ["safe"]
-    assert any(issue.field == "ip_version" for issue in result.errors)
+    assert any(issue.field == "ip_version" for issue in (*parsed.issues, *result.errors))
 
 
 def test_user_override_values_are_independent_between_clones_and_source():
@@ -92,9 +97,8 @@ def test_user_override_values_are_independent_between_clones_and_source():
 
 @pytest.mark.parametrize("key", [1, None, ("server",)])
 def test_non_string_override_keys_raise_the_existing_value_error(key):
-    node = HttpNode(name="test", server="example.test", port=443, users={"alice": {key: "bad"}})
-    with pytest.raises(ValueError):
-        clone_node_for_user(node, "alice")
+    with pytest.raises(ValidationError):
+        HttpNode(name="test", server="example.test", port=443, users={"alice": {key: "bad"}})
 
 
 @pytest.mark.parametrize("kind", ["filter", "config-selector", "engine-selector", "inline"])

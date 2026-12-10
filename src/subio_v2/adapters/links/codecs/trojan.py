@@ -49,7 +49,7 @@ def parse(line: str) -> Node | None:
             type=Protocol.TROJAN,
             server=url.hostname,
             port=url.port,
-            password=urllib.parse.unquote(userinfo) if has_at and userinfo else None,
+            password=urllib.parse.unquote(userinfo) if has_at and userinfo else "",
             transport=parse_query_transport(network, query),
             tls=tls,
         )

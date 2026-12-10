@@ -111,15 +111,14 @@ class SingBoxOpenVPNClientEndpointCodec(SingBoxEndpointCodec):
             unsupported.append("proto")
         if node.cipher != "AES-128-GCM":
             unsupported.append("cipher")
-        if not isinstance(node.ca, str) or not node.ca:
+        if not node.ca:
             unsupported.append("ca")
         if node.data_ciphers is not None and any(v not in _OPENVPN_CANONICAL_DATA_CIPHERS for v in node.data_ciphers):
             unsupported.append("data_ciphers")
         if node.data_ciphers_fallback is not None and node.data_ciphers_fallback not in _OPENVPN_CANONICAL_DATA_CIPHERS:
             unsupported.append("data_ciphers_fallback")
-        for field in ("certificate", "private_key", "username", "password"):
-            val = getattr(node, field)
-            if val is not None and (not isinstance(val, str) or (field in {"certificate", "private_key"} and not val)):
+        for field in ("certificate", "private_key"):
+            if getattr(node, field) == "":
                 unsupported.append(field)
         if not _is_uint32(node.mtu):
             unsupported.append("mtu")

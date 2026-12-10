@@ -1,3 +1,4 @@
+from pydantic import ValidationError
 import pytest
 
 from subio_v2.adapters.catalog import get_emitter, get_parser
@@ -347,21 +348,7 @@ def test_singbox_endpoint_target_rejects_unrepresentable_existing_fields():
     ],
 )
 def test_singbox_endpoint_target_rejects_malformed_node_values(factory, field, value):
-    node = factory()
-    if field.startswith("peers[0]."):
-        setattr(node.peers[0], field.split(".", 1)[1], value)
-    else:
-        setattr(node, field, value)
-
-    result = TargetValidationService("sing-box").encode_node(node)
-
-    assert result.content is None
-    assert result.supported_node is None
-    assert any(
-        issue.severity == IssueSeverity.ERROR and issue.field == field
-        for issue in result.issues
-    )
-    for secret in (
+    secrets = (
         "private-secret",
         "peer-secret",
         "ts-secret",
@@ -370,21 +357,19 @@ def test_singbox_endpoint_target_rejects_malformed_node_values(factory, field, v
         "openvpn-secret",
         "client-key-secret",
         "uri-secret",
-    ):
-        assert secret not in repr(result.issues)
-
-
-@pytest.mark.parametrize(
-    ("peers", "field"),
-    [
-        ([{}], "peers[0]"),
-        ([None], "peers[0]"),
-        ("x", "peers"),
-    ],
-)
-def test_singbox_wireguard_target_safely_rejects_malformed_peer_shapes(peers, field):
-    node = _wireguard_node()
-    node.peers = peers
+    )
+    node = factory()
+    try:
+        if field.startswith("peers[0]."):
+            setattr(node.peers[0], field.split(".", 1)[1], value)
+        else:
+            setattr(node, field, value)
+    except ValidationError as exc:
+        leaf = field.split(".", 1)[1] if field.startswith("peers[0].") else field
+        assert exc.errors()[0]["loc"] == (leaf,)
+        for secret in secrets:
+            assert secret not in str(exc) and secret not in repr(exc)
+        return
 
     result = TargetValidationService("sing-box").encode_node(node)
 
@@ -394,7 +379,24 @@ def test_singbox_wireguard_target_safely_rejects_malformed_peer_shapes(peers, fi
         issue.severity == IssueSeverity.ERROR and issue.field == field
         for issue in result.issues
     )
-    assert "private-secret" not in repr(result.issues)
+    for secret in secrets:
+        assert secret not in repr(result.issues)
+
+
+@pytest.mark.parametrize(
+    ("peers", "expected_loc"),
+    [
+        ([{}], ("peers", 0)),
+        ([None], ("peers", 0)),
+        ("x", ("peers",)),
+    ],
+)
+def test_singbox_wireguard_target_safely_rejects_malformed_peer_shapes(peers, expected_loc):
+    node = _wireguard_node()
+    with pytest.raises(ValidationError) as exc:
+        node.peers = peers
+    assert exc.value.errors()[0]["loc"][: len(expected_loc)] == expected_loc
+    assert "private-secret" not in str(exc.value) and "private-secret" not in repr(exc.value)
 
 
 def test_singbox_endpoint_target_validates_constructed_peer_values():
@@ -552,9 +554,10 @@ def test_shared_openvpn_validation_preserves_legacy_cipher_contract():
 
     node.cipher = "BF-CBC"
     node.data_ciphers = ["BF-CBC"]
-    node.data_ciphers_fallback = []
+    with pytest.raises(ValidationError):
+        node.data_ciphers_fallback = []
     error_fields = {error.field for error in OPENVPN_SPEC.validate(node)}
-    assert error_fields >= {"cipher", "data_ciphers_fallback"}
+    assert "cipher" in error_fields
     assert "data_ciphers" not in error_fields
 
 

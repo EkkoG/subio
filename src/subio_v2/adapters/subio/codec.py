@@ -5,7 +5,6 @@ import functools
 import math
 import operator
 import types
-from dataclasses import MISSING, fields, is_dataclass
 from enum import StrEnum
 from functools import lru_cache
 from typing import Annotated, Any, ClassVar, Literal, Union, get_args, get_origin, get_type_hints
@@ -23,6 +22,7 @@ from pydantic import (
 
 import subio_v2.protocols as protocol_registry
 from subio_v2.adapters.subio.schema import (
+    PUBLIC_FIELD_TYPES,
     PUBLIC_MAPPING_FIELDS,
     PUBLIC_MAPPING_SPECS,
     PUBLIC_NESTED_FIELDS,
@@ -115,7 +115,7 @@ def _pydantic_field_type(owner: type, field_name: str, expected: Any) -> Any:
         return _mapping_type(spec_name)
     if (enum_values := public_field_enum(owner, field_name)) is not None:
         return Literal[enum_values]  # type: ignore[valid-type]
-    return _pydantic_type(expected)
+    return _pydantic_type(PUBLIC_FIELD_TYPES.get((owner, field_name), expected))
 
 
 @lru_cache(maxsize=None)
@@ -137,11 +137,10 @@ def _nested_model(cls: type) -> type[_SubioNestedModel]:
     hints = _type_hints(cls)
     allowed = PUBLIC_NESTED_FIELDS[cls]
     field_defs: dict[str, Any] = {}
-    for item in fields(cls):
-        if item.name not in allowed:
+    for name, info in cls.model_fields.items():
+        if name not in allowed:
             continue
-        required = item.default is MISSING and item.default_factory is MISSING
-        field_defs[item.name] = (_pydantic_field_type(cls, item.name, hints[item.name]), ... if required else None)
+        field_defs[name] = (_pydantic_field_type(cls, name, hints[name]), ... if info.is_required() else None)
     model = create_model(f"_{cls.__name__}Input", __base__=_SubioNestedModel, **field_defs)
     model._dataclass_type = cls
     return model
@@ -172,9 +171,9 @@ def _protocol_input_model(protocol: Protocol) -> type[BaseModel]:
 @lru_cache(maxsize=None)
 def _owner_default_factories(owner: type) -> dict[str, Any]:
     return {
-        f.name: f.default_factory
-        for f in fields(owner)
-        if f.default_factory is not MISSING
+        name: info.default_factory
+        for name, info in owner.model_fields.items()
+        if info.default_factory is not None
     }
 
 
@@ -189,10 +188,10 @@ def _materialize(value: Any, *, owner: type | None = None, field_name: str | Non
         kwargs = {k: _materialize(getattr(value, k)) for k in value.model_fields_set}
         instance = value._dataclass_type(**kwargs)
         if owner is not None and field_name is not None:
-            if (factory := _owner_default_factories(owner).get(field_name)) is not None and is_dataclass(owner_default := factory()):
-                for item in fields(owner_default):
-                    if item.name not in value.model_fields_set:
-                        setattr(instance, item.name, copy.deepcopy(getattr(owner_default, item.name)))
+            if (factory := _owner_default_factories(owner).get(field_name)) is not None and isinstance(owner_default := factory(), BaseModel):
+                for name in type(owner_default).model_fields:
+                    if name not in value.model_fields_set:
+                        setattr(instance, name, copy.deepcopy(getattr(owner_default, name)))
         return instance
     if isinstance(value, _SubioUserModel):
         return {k: _materialize(getattr(value, k), owner=owner, field_name=k) for k in value.model_fields_set}

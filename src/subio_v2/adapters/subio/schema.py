@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 import types
-from dataclasses import MISSING, dataclass, fields
+from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 from typing import Any, Mapping, Union, get_args, get_origin, get_type_hints
@@ -132,16 +132,21 @@ PUBLIC_FIELD_ENUMS: dict[tuple[type, str], tuple[Any, ...]] = {
     (TUICNode, "version"): TUIC_VERSIONS,
 }
 
+PUBLIC_FIELD_TYPES: dict[tuple[type, str], Any] = {
+    (WireguardNode, "reserved"): list[int],
+    (WireguardPeer, "reserved"): list[int],
+}
+
 NON_PUBLIC_NESTED_FIELDS: dict[type, frozenset[str]] = {TLSSettings: frozenset({"client_cert_ref"})}
 
 PUBLIC_NESTED_FIELDS: dict[type, frozenset[str]] = {
-    TLSSettings: frozenset(f.name for f in fields(TLSSettings)) - NON_PUBLIC_NESTED_FIELDS[TLSSettings],
-    ShadowTLSSettings: frozenset(f.name for f in fields(ShadowTLSSettings)),
-    SurgePolicyOptions: frozenset(f.name for f in fields(SurgePolicyOptions)),
-    SmuxSettings: frozenset(f.name for f in fields(SmuxSettings) if f.name != "extra"),
-    TransportSettings: frozenset(f.name for f in fields(TransportSettings) if f.name != "extra"),
-    SudokuHTTPMaskSettings: frozenset(f.name for f in fields(SudokuHTTPMaskSettings)),
-    WireguardPeer: frozenset(f.name for f in fields(WireguardPeer)),
+    TLSSettings: frozenset(TLSSettings.model_fields) - NON_PUBLIC_NESTED_FIELDS[TLSSettings],
+    ShadowTLSSettings: frozenset(ShadowTLSSettings.model_fields),
+    SurgePolicyOptions: frozenset(SurgePolicyOptions.model_fields),
+    SmuxSettings: frozenset(SmuxSettings.model_fields) - {"extra"},
+    TransportSettings: frozenset(TransportSettings.model_fields) - {"extra"},
+    SudokuHTTPMaskSettings: frozenset(SudokuHTTPMaskSettings.model_fields),
+    WireguardPeer: frozenset(WireguardPeer.model_fields),
 }
 
 PUBLIC_PROTOCOLS = frozenset(d.protocol for d in all_definitions() if d.native_public)
@@ -186,8 +191,8 @@ def build_json_schema() -> dict[str, Any]:
     for cls, allowed_fields in PUBLIC_NESTED_FIELDS.items():
         hints = get_type_hints(cls)
         required = sorted(
-            f.name for f in fields(cls)
-            if f.name in allowed_fields and f.default is MISSING and f.default_factory is MISSING
+            name for name, info in cls.model_fields.items()
+            if name in allowed_fields and info.is_required()
         )
         nested: dict[str, Any] = {
             "type": "object", "additionalProperties": False,
@@ -238,7 +243,7 @@ def _json_schema_for_field(owner: type, name: str, expected: Any) -> dict[str, A
         return {"$ref": f"#/$defs/{spec_name}"}
     if (enum_values := public_field_enum(owner, name)) is not None:
         return {"type": "string" if isinstance(enum_values[0], str) else "integer", "enum": list(enum_values)}
-    return _json_schema_for_type(expected)
+    return _json_schema_for_type(PUBLIC_FIELD_TYPES.get((owner, name), expected))
 
 
 def _json_schema_for_mapping_spec(spec: PublicMappingSpec) -> dict[str, Any]:

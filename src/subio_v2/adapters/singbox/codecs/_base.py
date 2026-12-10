@@ -9,8 +9,6 @@ from subio_v2.adapters.singbox.codecs._fields import (
     _ENDPOINT_COMMON_NODE_FIELDS,
     _LIFECYCLE_FIELDS,
     SingBoxCodecError,
-    _check_bools,
-    _check_opt_strings,
     _common_kwargs,
     _emit_common,
     _is_uint32,
@@ -41,12 +39,9 @@ class _SingBoxCodecBase:
 
     @staticmethod
     def _check_common_option_types(node: BaseNode) -> list[str]:
-        unsupported: list[str] = []
         if node.routing_mark is not None and not _is_uint32(node.routing_mark):
-            unsupported.append("routing_mark")
-        unsupported.extend(_check_opt_strings(node, ("dialer_proxy", "interface_name")))
-        unsupported.extend(_check_bools(node, ("tfo", "mptcp")))
-        return unsupported
+            return ["routing_mark"]
+        return []
 
     def _build_issues(self, unsupported: list[str]) -> list[IssueDraft]:
         return [
