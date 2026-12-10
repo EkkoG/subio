@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Mapping, MutableMapping
 from typing import Any, Dict
 
+from subio_v2.adapters.checks import check_unsupported_fields
 from subio_v2.adapters.clash_family.codecs._base import StructuredClashProtocolCodec
 from subio_v2.adapters.clash_family.codecs._dialects import stash_fields
 from subio_v2.adapters.clash_family.codecs._fields import (
@@ -117,19 +118,18 @@ class MasqueCodec(StructuredClashProtocolCodec):
                     IssueSeverity.ERROR, f"MASQUE transport '{node.transport}' is not supported by {platform}",
                     "transport", code="conversion.unsupported-protocol-variant",
                 ))
-            for field, value in (
-                ("remote_dns_resolve", node.remote_dns_resolve),
-                ("congestion_controller", node.congestion_controller),
-                ("cwnd", node.cwnd),
-                ("bbr_profile", node.bbr_profile),
-                ("handshake_timeout", node.handshake_timeout),
-                ("smux", node.smux.enabled),
-            ):
-                if value is not None and value is not False:
-                    warnings.append(IssueDraft(
-                        IssueSeverity.WARNING, f"MASQUE field '{field}' is Mihomo-only",
-                        field, code="conversion.unconsumed-source-field",
-                    ))
+            warnings.extend(check_unsupported_fields(
+                node,
+                (
+                    "remote_dns_resolve",
+                    "congestion_controller",
+                    "cwnd",
+                    "bbr_profile",
+                    "handshake_timeout",
+                    ("smux", node.smux.enabled),
+                ),
+                message_template="MASQUE field '{field}' is Mihomo-only",
+            ))
         return warnings
 
 

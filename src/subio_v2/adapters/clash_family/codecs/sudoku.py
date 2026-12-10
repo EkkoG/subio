@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import copy
 from collections.abc import Mapping, MutableMapping
 from typing import Any
 
@@ -77,27 +76,13 @@ class SudokuCodec(StructuredClashProtocolCodec):
     )
 
     def after_parse(self, node: Node, data: dict[str, Any]) -> Node:
-        raw = data.get("httpmask")
-        if isinstance(raw, Mapping):
-            unknown = {k: copy.deepcopy(v) for k, v in raw.items() if k not in _HTTPMASK_KEYS}
-            if unknown:
-                node.source_extensions.setdefault(node.source_context.dialect, {}).update(
-                    httpmask=unknown, semantic_fields=[f"httpmask.{k}" for k in unknown],
-                )
+        self.record_nested_mapping_unknowns(node, data, "httpmask", _HTTPMASK_KEYS)
         return node
 
-    def emit_clash(self, node: Node, context: DialectContext | None = None) -> dict[str, Any]:
-        context = context or DialectContext("mihomo", "yaml")
-        out = super().emit_clash(node, context)
-        if (
-            node.source_context
-            and node.source_context.dialect == context.dialect
-            and isinstance(out.get("httpmask"), dict)
-        ):
-            for key, value in node.source_extensions.get(context.dialect, {}).get("httpmask", {}).items():
-                if key not in _HTTPMASK_KEYS:
-                    out["httpmask"].setdefault(key, copy.deepcopy(value))
-        return out
+    def merge_dialect_extensions(
+        self, out: dict[str, Any], node: Node, context: DialectContext
+    ) -> None:
+        self.restore_nested_mapping_unknowns(out, node, context, "httpmask", _HTTPMASK_KEYS)
 
 
 CODEC = SudokuCodec()

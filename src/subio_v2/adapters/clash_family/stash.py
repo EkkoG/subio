@@ -38,6 +38,22 @@ def _mbps_value(value: Any) -> int | None:
     return int(match.group(1)) if match else None
 
 
+def convert_mbps_fields(
+    data: dict[str, Any], pairs: tuple[tuple[str, str], ...]
+) -> tuple[dict[str, Any], tuple[str, ...]]:
+    """Convert numeric/Mbps string bandwidth fields to Stash integer Mbps fields."""
+    dropped: list[str] = []
+    for source, target in pairs:
+        if source not in data:
+            continue
+        value = _mbps_value(data.pop(source))
+        if target in data or value is None:
+            dropped.append(source)
+        else:
+            data[target] = value
+    return data, tuple(sorted(dropped))
+
+
 def normalize_stash_common(data: dict[str, Any]) -> dict[str, Any]:
     normalized = copy.deepcopy(data)
     _move_aliases(normalized, _COMMON_ALIASES, dialect="Stash")

@@ -15,10 +15,19 @@ from subio_v2.core.nodes import (
     TransportSettings,
 )
 
-_BASE_FIELD_KEYS = frozenset({
-    "name", "type", "server", "port", "udp", "ip-version", "tfo", "mptcp",
-    "dialer-proxy", "users", "interface-name", "routing-mark",
-})
+PASSTHROUGH_BASE_FIELDS: tuple[tuple[str, str, Any], ...] = (
+    ("server", "server", None),
+    ("port", "port", None),
+    ("udp", "udp", True),
+    ("ip_version", "ip-version", None),
+    ("tfo", "tfo", False),
+    ("mptcp", "mptcp", False),
+    ("dialer_proxy", "dialer-proxy", None),
+    ("users", "users", None),
+    ("interface_name", "interface-name", None),
+    ("routing_mark", "routing-mark", None),
+)
+_BASE_FIELD_KEYS = frozenset({"name", "type", *(key for _, key, _ in PASSTHROUGH_BASE_FIELDS)})
 _SMUX_KEYS = frozenset({"enabled", "protocol", "max-connections", "min-streams", "max-streams", "padding", "brutal-opts"})
 _IMPLICIT_TLS_TYPES = frozenset({"anytls", "hysteria2", "tuic", "hysteria", "trusttunnel"})
 _TRANSPORT_EMIT_SPECS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {

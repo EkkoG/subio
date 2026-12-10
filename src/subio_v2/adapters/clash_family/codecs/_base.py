@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
+import copy
 from dataclasses import fields
 from types import MappingProxyType
 from typing import Any, Dict
@@ -151,6 +152,47 @@ class StructuredClashProtocolCodec(ClashProtocolCodec):
     def after_emit(self, out: Dict[str, Any], node: Node) -> None:
         return None
 
+    def merge_dialect_extensions(
+        self, out: Dict[str, Any], node: Node, context: DialectContext
+    ) -> None:
+        return None
+
+    @staticmethod
+    def record_nested_mapping_unknowns(
+        node: Node, data: Mapping[str, Any], key: str, known_keys: Collection[str], ext_key: str | None = None
+    ) -> None:
+        raw = data.get(key)
+        if not isinstance(raw, Mapping):
+            return
+        unknown = {k: copy.deepcopy(v) for k, v in raw.items() if k not in known_keys}
+        if unknown:
+            node.source_extensions.setdefault(node.source_context.dialect, {}).update(
+                {ext_key or key: unknown, "semantic_fields": [f"{key}.{k}" for k in unknown]}
+            )
+
+    @staticmethod
+    def restore_nested_mapping_unknowns(
+        out: Dict[str, Any],
+        node: Node,
+        context: DialectContext,
+        key: str,
+        known_keys: Collection[str],
+        ext_key: str | None = None,
+        *,
+        create_if_missing: bool = False,
+    ) -> None:
+        if not (node.source_context and node.source_context.dialect == context.dialect):
+            return
+        unknown = node.source_extensions.get(context.dialect, {}).get(ext_key or key, {})
+        if not unknown:
+            return
+        if create_if_missing:
+            out[key] = {**copy.deepcopy(unknown), **out.get(key, {})}
+        elif isinstance(out.get(key), dict):
+            for item_key, value in unknown.items():
+                if item_key not in known_keys:
+                    out[key].setdefault(item_key, copy.deepcopy(value))
+
     def parse_clash(
         self, data: Dict[str, Any], context: DialectContext | None = None
     ) -> Node:
@@ -192,4 +234,5 @@ class StructuredClashProtocolCodec(ClashProtocolCodec):
             out.pop("server", None)
             out.pop("port", None)
         self.after_emit(out, node)
+        self.merge_dialect_extensions(out, node, context)
         return merge_extra(out, node, context)

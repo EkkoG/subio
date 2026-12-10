@@ -8,7 +8,7 @@ from subio_v2.adapters.clash_family.codecs._dialects import stash_fields
 from subio_v2.adapters.clash_family.codecs._fields import EmitPolicy, scalar_field, smux_group, tls_group
 from subio_v2.adapters.clash_family.errors import ClashParseError
 from subio_v2.core.nodes import Node, Protocol, TUICNode
-from subio_v2.core.results import IssueDraft, IssueSeverity
+from subio_v2.core.results import IssueDraft
 
 
 class TUICCodec(StructuredClashProtocolCodec):
@@ -62,14 +62,7 @@ class TUICCodec(StructuredClashProtocolCodec):
     def check(self, node: Node, proto_caps: dict, platform: str) -> list[IssueDraft]:
         if not isinstance(node, TUICNode):
             return []
-        warnings = check_tuic_version(node, proto_caps, platform)
-        if platform != "stash" and node.dialer_proxy and node.ports:
-            warnings.append(IssueDraft(
-                IssueSeverity.ERROR,
-                "TUIC port hopping cannot be combined with underlying-proxy",
-                "ports",
-            ))
-        return warnings
+        return check_tuic_version(node, proto_caps, platform, check_port_hopping=True)
 
 
 CODEC = TUICCodec()

@@ -61,22 +61,15 @@ class SnellCodec(StructuredClashProtocolCodec):
     )
 
     def after_parse(self, node: Node, data: dict[str, Any]) -> Node:
-        raw = data.get("obfs-opts")
-        if isinstance(raw, dict):
-            unknown = {k: copy.deepcopy(v) for k, v in raw.items() if k not in {"mode", "host"}}
-            if unknown:
-                node.source_extensions.setdefault(node.source_context.dialect, {}).update(
-                    obfs=unknown, semantic_fields=[f"obfs-opts.{k}" for k in unknown],
-                )
+        self.record_nested_mapping_unknowns(node, data, "obfs-opts", {"mode", "host"}, ext_key="obfs")
         return node
 
-    def emit_clash(self, node: Node, context: DialectContext | None = None) -> dict[str, Any]:
-        context = context or DialectContext("mihomo", "yaml")
-        out = super().emit_clash(node, context)
-        if node.source_context and node.source_context.dialect == context.dialect:
-            if unknown := node.source_extensions.get(context.dialect, {}).get("obfs", {}):
-                out["obfs-opts"] = {**copy.deepcopy(unknown), **out.get("obfs-opts", {})}
-        return out
+    def merge_dialect_extensions(
+        self, out: dict[str, Any], node: Node, context: DialectContext
+    ) -> None:
+        self.restore_nested_mapping_unknowns(
+            out, node, context, "obfs-opts", {"mode", "host"}, ext_key="obfs", create_if_missing=True
+        )
 
     def check(self, node: Node, proto_caps: dict, platform: str) -> list[IssueDraft]:
         if not isinstance(node, SnellNode):

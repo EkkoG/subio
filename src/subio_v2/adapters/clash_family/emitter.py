@@ -3,6 +3,7 @@ from typing import Any, Dict, List
 
 import yaml
 from subio_v2.adapters.base import BaseEmitter
+from subio_v2.adapters.clash_family.fields import PASSTHROUGH_BASE_FIELDS
 from subio_v2.core.nodes import Node, SourcePassthroughNode
 from subio_v2.core.results import EmissionResult, IssueSeverity
 
@@ -76,18 +77,7 @@ class ClashEmitter(BaseEmitter):
 
         output = copy.deepcopy(node.raw)
         output["name"] = node.name
-        for attr, key, default in (
-            ("server", "server", None),
-            ("port", "port", None),
-            ("udp", "udp", True),
-            ("ip_version", "ip-version", None),
-            ("tfo", "tfo", False),
-            ("mptcp", "mptcp", False),
-            ("dialer_proxy", "dialer-proxy", None),
-            ("users", "users", None),
-            ("interface_name", "interface-name", None),
-            ("routing_mark", "routing-mark", None),
-        ):
+        for attr, key, default in PASSTHROUGH_BASE_FIELDS:
             current = getattr(node, attr)
             original = node.raw.get(key, default)
             if current == original:

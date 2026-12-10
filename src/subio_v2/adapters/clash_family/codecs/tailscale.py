@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Dict
 
+from subio_v2.adapters.checks import check_unsupported_fields
 from subio_v2.adapters.clash_family.codecs._base import StructuredClashProtocolCodec
 from subio_v2.adapters.clash_family.codecs._dialects import stash_fields
 from subio_v2.adapters.clash_family.codecs._fields import EmitPolicy, scalar_field, smux_group
@@ -82,7 +83,7 @@ class TailscaleCodec(StructuredClashProtocolCodec):
                     "exit_node",
                     code="conversion.unsupported-protocol-variant",
                 ))
-            unconsumed = [(field, getattr(node, field)) for field in _SURGE_ONLY_FIELDS]
+            unconsumed: tuple[str | tuple[str, Any], ...] = _SURGE_ONLY_FIELDS
             msg_template = "Tailscale field '{field}' is Surge-only"
         else:
             if node.exit_node in {"auto", "auto:any", "none"}:
@@ -99,19 +100,14 @@ class TailscaleCodec(StructuredClashProtocolCodec):
                     "exit_node_auto_fallback",
                     code="conversion.unsupported-protocol-variant",
                 ))
-            unconsumed = [
-                *((field, getattr(node, field)) for field in _STASH_UNSUPPORTED_FIELDS),
-                ("smux", node.smux.enabled),
-            ]
+            unconsumed = (*_STASH_UNSUPPORTED_FIELDS, ("smux", node.smux.enabled))
             msg_template = "Tailscale field '{field}' is not supported by Stash"
-        for field, value in unconsumed:
-            if (field == "auto_add_magic_dns_rule" and value is not None) or (value is not None and value is not False):
-                warnings.append(IssueDraft(
-                    IssueSeverity.WARNING,
-                    msg_template.format(field=field),
-                    field,
-                    code="conversion.unconsumed-source-field",
-                ))
+        warnings.extend(check_unsupported_fields(
+            node,
+            unconsumed,
+            message_template=msg_template,
+            include_false=frozenset({"auto_add_magic_dns_rule"}),
+        ))
         return warnings
 
 

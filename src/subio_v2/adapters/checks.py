@@ -1,6 +1,6 @@
 """Shared checks composed by concrete target contracts."""
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 from subio_v2.core.nodes import (
@@ -92,30 +92,31 @@ def unsupported_grpc_parameters(node: Node, target: str) -> list[IssueDraft]:
 
 def check_unsupported_fields(
     node: Node,
-    fields: tuple[str, ...] | list[str],
+    fields: Iterable[str | tuple[str, Any]],
     *,
     message_template: str,
     severity: IssueSeverity = IssueSeverity.WARNING,
     code: str = "conversion.unconsumed-source-field",
+    include_false: frozenset[str] = frozenset(),
 ) -> list[IssueDraft]:
-    return [
-        IssueDraft(severity, message_template.format(field=field), field, code=code)
-        for field in fields
-        if (value := getattr(node, field, None)) is not None and value is not False
-    ]
+    issues: list[IssueDraft] = []
+    for entry in fields:
+        field, value = entry if isinstance(entry, tuple) else (entry, getattr(node, entry, None))
+        if value is not None and (field in include_false or value is not False):
+            issues.append(IssueDraft(severity, message_template.format(field=field), field, code=code))
+    return issues
 
 
 def check_http(node: HttpNode, proto_caps: dict, platform: str) -> list[IssueDraft]:
-    issues: list[IssueDraft] = []
     features = proto_caps.get("features", set())
     if node.variant == HttpVariant.H2_CONNECT:
         if "h2-connect" not in features:
-            issues.append(IssueDraft(IssueSeverity.ERROR, f"HTTP/2 CONNECT is not supported by {platform}", "variant"))
-        elif node.connect_udp and "connect-udp" not in features:
-            issues.append(IssueDraft(IssueSeverity.ERROR, f"HTTP/2 CONNECT-UDP is not supported by {platform}", "connect_udp"))
-    elif node.tls.enabled and "tls" not in features:
-        issues.append(IssueDraft(IssueSeverity.ERROR, f"HTTPS is not supported by {platform}", "tls.enabled"))
-    return issues
+            return [IssueDraft(IssueSeverity.ERROR, f"HTTP/2 CONNECT is not supported by {platform}", "variant")]
+        if node.udp and "connect-udp" not in features:
+            return [IssueDraft(IssueSeverity.ERROR, f"CONNECT-UDP is not supported by {platform}", "udp")]
+    if node.tls and node.tls.enabled and "tls" not in features:
+        return [IssueDraft(IssueSeverity.ERROR, f"HTTP TLS is not supported by {platform}", "tls")]
+    return []
 
 
 def wireguard_peer_keepalive(node: Node) -> list[IssueDraft]:
@@ -253,15 +254,24 @@ def tuic_effective_version(node: TUICNode) -> int | None:
     return 4 if node.token else None
 
 
-def check_tuic_version(node: TUICNode, proto_caps: dict, platform: str) -> list[IssueDraft]:
+def check_tuic_version(
+    node: TUICNode, proto_caps: dict, platform: str, *, check_port_hopping: bool = False,
+) -> list[IssueDraft]:
+    issues: list[IssueDraft] = []
     actual = tuic_effective_version(node)
     supported = proto_caps.get("versions", set())
-    if not actual or not supported or actual in supported:
-        return []
-    return [IssueDraft(
-        IssueSeverity.ERROR, f"TUIC version {actual} is not supported by {platform}", "version",
-        suggestion=f"Supported versions: {', '.join(str(v) for v in sorted(supported))}",
-    )]
+    if actual and supported and actual not in supported:
+        issues.append(IssueDraft(
+            IssueSeverity.ERROR, f"TUIC version {actual} is not supported by {platform}", "version",
+            suggestion=f"Supported versions: {', '.join(str(v) for v in sorted(supported))}",
+        ))
+    if check_port_hopping and platform != "stash" and node.dialer_proxy and node.ports:
+        issues.append(IssueDraft(
+            IssueSeverity.ERROR,
+            "TUIC port hopping cannot be combined with underlying-proxy",
+            "ports",
+        ))
+    return issues
 
 
 def check_hysteria2(

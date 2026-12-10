@@ -108,9 +108,9 @@ class WireguardCodec(StructuredClashProtocolCodec):
                 )
         return node
 
-    def emit_clash(self, node: Node, context: DialectContext | None = None) -> dict[str, Any]:
-        context = context or DialectContext("mihomo", "yaml")
-        out = super().emit_clash(node, context)
+    def merge_dialect_extensions(
+        self, out: dict[str, Any], node: Node, context: DialectContext
+    ) -> None:
         if (
             node.source_context
             and node.source_context.dialect == context.dialect
@@ -121,7 +121,6 @@ class WireguardCodec(StructuredClashProtocolCodec):
                 for key, value in extra.items():
                     if key not in _PEER_KEYS:
                         peer.setdefault(key, copy.deepcopy(value))
-        return out
 
     def after_emit(self, out: Dict[str, Any], node: Node) -> None:
         if isinstance(node, WireguardNode) and node.peers:

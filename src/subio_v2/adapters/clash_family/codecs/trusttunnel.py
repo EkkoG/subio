@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from subio_v2.adapters.checks import check_unsupported_fields
 from subio_v2.adapters.clash_family.codecs._base import StructuredClashProtocolCodec
 from subio_v2.adapters.clash_family.codecs._dialects import stash_fields
 from subio_v2.adapters.clash_family.codecs._fields import EmitPolicy, scalar_field, smux_group, tls_group
@@ -41,34 +42,28 @@ class TrustTunnelCodec(StructuredClashProtocolCodec):
             if platform == "stash"
             else "conversion.unconsumed-source-field"
         )
-        warnings = [
-            IssueDraft(
-                IssueSeverity.ERROR,
-                f"Trust Tunnel field '{field}' is Surge-only",
-                field,
-                code=surge_code,
-            )
-            for field in ("headers", "websocket")
-            if getattr(node, field)
-        ]
+        warnings = check_unsupported_fields(
+            node,
+            ("headers", "websocket"),
+            message_template="Trust Tunnel field '{field}' is Surge-only",
+            severity=IssueSeverity.ERROR,
+            code=surge_code,
+        )
         if platform == "stash":
-            for field, value in (
-                ("health_check", node.health_check),
-                ("congestion_controller", node.congestion_controller),
-                ("cwnd", node.cwnd),
-                ("bbr_profile", node.bbr_profile),
-                ("max_connections", node.max_connections),
-                ("min_streams", node.min_streams),
-                ("max_streams", node.max_streams),
-                ("smux", node.smux.enabled),
-            ):
-                if value is not None and value is not False:
-                    warnings.append(IssueDraft(
-                        IssueSeverity.WARNING,
-                        f"Trust Tunnel field '{field}' is Mihomo-only",
-                        field,
-                        code="conversion.unconsumed-source-field",
-                    ))
+            warnings.extend(check_unsupported_fields(
+                node,
+                (
+                    "health_check",
+                    "congestion_controller",
+                    "cwnd",
+                    "bbr_profile",
+                    "max_connections",
+                    "min_streams",
+                    "max_streams",
+                    ("smux", node.smux.enabled),
+                ),
+                message_template="Trust Tunnel field '{field}' is Mihomo-only",
+            ))
         return warnings
 
 

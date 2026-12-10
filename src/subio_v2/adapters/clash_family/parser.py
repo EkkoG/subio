@@ -8,6 +8,7 @@ import subio_v2.adapters.clash_family.codecs as clash_registry
 from subio_v2.adapters.catalog import normalize_format
 from subio_v2.adapters.clash_family.dialect import pre_descriptor_normalize
 from subio_v2.adapters.clash_family.errors import ClashParseError
+from subio_v2.adapters.clash_family.fields import PASSTHROUGH_BASE_FIELDS
 from subio_v2.adapters.source_credentials import restrict_source_credentials
 from subio_v2.core.dialect import DialectContext
 from subio_v2.core.nodes import SourcePassthroughNode
@@ -113,16 +114,7 @@ class ClashParser:
                 name=data.get("name", "Unknown"),
                 original_type=str(node_type),
                 raw=copy.deepcopy(data),
-                server=data.get("server"),
-                port=data.get("port"),
-                udp=data.get("udp", True),
-                ip_version=data.get("ip-version"),
-                tfo=data.get("tfo", False),
-                mptcp=data.get("mptcp", False),
-                dialer_proxy=data.get("dialer-proxy"),
-                users=data.get("users"),
-                interface_name=data.get("interface-name"),
-                routing_mark=data.get("routing-mark"),
+                **{attr: data.get(key, default) for attr, key, default in PASSTHROUGH_BASE_FIELDS},
             )
             node.source_context = self.context
             return node

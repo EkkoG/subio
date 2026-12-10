@@ -34,18 +34,9 @@ class HysteriaCodec(StructuredClashProtocolCodec):
     def post_stash_emit(
         self, data: dict[str, object], node: Node
     ) -> tuple[dict[str, object], tuple[str, ...]]:
-        from subio_v2.adapters.clash_family.stash import _mbps_value
+        from subio_v2.adapters.clash_family.stash import convert_mbps_fields
 
-        dropped: list[str] = []
-        for source, target in (("up", "up-speed"), ("down", "down-speed")):
-            if source not in data:
-                continue
-            value = _mbps_value(data.pop(source))
-            if target in data or value is None:
-                dropped.append(source)
-            else:
-                data[target] = value
-        return data, tuple(sorted(dropped))
+        return convert_mbps_fields(data, (("up", "up-speed"), ("down", "down-speed")))
 
     def check(self, node: Node, proto_caps: dict, platform: str) -> list[IssueDraft]:
         if isinstance(node, HysteriaNode) and node.obfs and "obfs" not in proto_caps.get("features", set()):
