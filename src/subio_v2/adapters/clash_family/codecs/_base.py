@@ -115,13 +115,13 @@ class StructuredClashProtocolCodec(ClashProtocolCodec):
     ) -> list[IssueDraft]:
         issues = []
         tls = getattr(node, "tls", None)
-        if not isinstance(node, self.node_class) or not isinstance(tls, TLSSettings):
+        if not isinstance(tls, TLSSettings):
             return issues
         for spec in self.fields:
             if spec.node_attrs != frozenset({"tls"}):
                 continue
             encoded = {"type": self.clash_type}
-            spec.emit_into(encoded, node)
+            spec.emit_into(encoded, node, None)
             represented = spec.parse_kwargs(finalize_tls(encoded, node))["tls"]
             # Read back the final dialect fields through their owning codec.
             for item in fields(tls):
@@ -227,12 +227,9 @@ class StructuredClashProtocolCodec(ClashProtocolCodec):
         context = context or DialectContext("mihomo", "yaml")
         if not isinstance(node, self.node_class):
             raise TypeError(f"Expected {self.node_class.__name__}, got {type(node)}")
-        out = emit_base(node)
+        out = emit_base(node, include_endpoint=self.has_endpoint)
         for field in self.fields:
-            field.emit_into(out, node)
-        if not self.has_endpoint:
-            out.pop("server", None)
-            out.pop("port", None)
+            field.emit_into(out, node, context)
         self.after_emit(out, node)
         self.merge_dialect_extensions(out, node, context)
         return merge_extra(out, node, context)

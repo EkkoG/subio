@@ -42,14 +42,6 @@ def post_descriptor_emit(
             dropped.add(semantic_field)
 
     smux = getattr(node, "smux", None)
-    if (smux is not None and smux.extra and node.source_context is not None
-            and node.source_context.dialect != context.dialect):
-        if isinstance(output.get("smux"), dict):
-            for key in smux.extra:
-                output["smux"].pop(key, None)
-            if not smux.enabled:
-                output.pop("smux", None)
-
     if "smux" in output and "smux" not in protocol_constraints.get("features", set()):
         output.pop("smux", None)
         if smux is not None and smux.enabled:
@@ -59,22 +51,5 @@ def post_descriptor_emit(
     if "ech-opts" in output and context.dialect != "mihomo":
         output.pop("ech-opts", None)
         dropped.add("tls.ech_opts")
-
-    transport = getattr(node, "transport", None)
-    if (
-        transport is not None
-        and getattr(transport, "extra", None)
-        and node.source_context is not None
-        and node.source_context.dialect != context.dialect
-    ):
-        for block, fields in transport.extra.items():
-            payload = output.get(block)
-            if not isinstance(payload, dict):
-                continue
-            for key in fields:
-                if key in payload:
-                    payload.pop(key)
-            if not payload:
-                output.pop(block, None)
 
     return output, tuple(sorted(dropped))

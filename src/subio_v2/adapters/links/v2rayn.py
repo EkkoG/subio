@@ -2,7 +2,7 @@ import base64
 
 from subio_v2.adapters.base import BaseEmitter
 from subio_v2.core.nodes import Node
-from subio_v2.core.results import EmissionFragments, EmissionResult, IssueSeverity
+from subio_v2.core.results import EmissionFragments, EmissionResult
 
 
 class V2RayNEmitter(BaseEmitter):
@@ -16,11 +16,6 @@ class V2RayNEmitter(BaseEmitter):
             encoded = self.encode_node(node)
             issues.extend(encoded.issues)
             if encoded.supported_node is None:
-                continue
-            if encoded.content is None:
-                issues.append(self.issue_for_node(
-                    node, IssueSeverity.ERROR, "No representable v2rayN link is available for this node",
-                ))
                 continue
             lines.append(encoded.content)
             emitted_nodes.append(node)

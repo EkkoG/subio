@@ -14,6 +14,7 @@ from subio_v2.adapters.clash_family.fields import (
     parse_tls,
     parse_transport,
 )
+from subio_v2.core.dialect import DialectContext
 from subio_v2.core.nodes import Node
 
 
@@ -24,7 +25,11 @@ class EmitPolicy(StrEnum):
 
 
 FieldParser = Callable[[Mapping[str, Any]], dict[str, Any]]
-FieldEmitter = Callable[[MutableMapping[str, Any], Node], None]
+FieldEmitter = Callable[[MutableMapping[str, Any], Node, DialectContext | None], None]
+
+
+def _same_dialect(node: Node, context: DialectContext | None) -> bool:
+    return context is None or node.source_context is None or node.source_context.dialect == context.dialect
 
 
 @dataclass(frozen=True)
@@ -61,7 +66,7 @@ def scalar_field(
             value = decode(value)
         return {attr: copy.deepcopy(value)}
 
-    def emit_into(out: MutableMapping[str, Any], node: Node) -> None:
+    def emit_into(out: MutableMapping[str, Any], node: Node, _ctx: DialectContext | None = None) -> None:
         value = getattr(node, attr)
         if emit_if is not None and not emit_if(node, value):
             return
@@ -140,7 +145,7 @@ def tls_group(
             tls.enabled = True
         return {"tls": tls}
 
-    def emit_into(out: MutableMapping[str, Any], node: Node) -> None:
+    def emit_into(out: MutableMapping[str, Any], node: Node, _ctx: DialectContext | None = None) -> None:
         encoded = {"type": out["type"]}
         emit_tls(encoded, getattr(node, "tls"))
         out.update({key: value for key, value in encoded.items() if key in consumed_keys})
@@ -168,7 +173,9 @@ def transport_group(
                 {key: data[key] for key in consumed_keys if key in data}
             )
         },
-        emit_into=lambda out, node: emit_transport(out, getattr(node, "transport")),
+        emit_into=lambda out, node, ctx=None: emit_transport(
+            out, getattr(node, "transport"), include_extra=_same_dialect(node, ctx)
+        ),
     )
 
 
@@ -177,5 +184,7 @@ def smux_group() -> ClashFieldSpec:
         consumed_keys=("smux",),
         node_attrs=("smux",),
         parse_kwargs=lambda data: {"smux": parse_smux(dict(data))},
-        emit_into=lambda out, node: emit_smux(out, getattr(node, "smux")),
+        emit_into=lambda out, node, ctx=None: emit_smux(
+            out, getattr(node, "smux"), include_extra=_same_dialect(node, ctx)
+        ),
     )

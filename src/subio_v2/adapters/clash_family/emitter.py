@@ -30,16 +30,6 @@ class ClashEmitter(BaseEmitter):
             if encoded.supported_node is None:
                 continue
             proxy, dropped_fields = encoded.content
-            if proxy is None:
-                issues.append(
-                    self.issue_for_node(
-                        node,
-                        IssueSeverity.ERROR,
-                        "No Clash emitter is registered for this protocol",
-                        field="type",
-                    )
-                )
-                continue
             proxies.append(proxy)
             emitted_nodes.append(node)
             if dropped_fields:

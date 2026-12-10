@@ -96,8 +96,7 @@ class ClashParser:
                     )
                 )
                 continue
-            if node:
-                nodes.append(node)
+            nodes.append(node)
         return restrict_source_credentials(ParseResult(nodes=nodes, issues=issues), self.source_kind)
 
     def _parse_node(self, data: Dict[str, Any]):
@@ -111,7 +110,7 @@ class ClashParser:
         desc = clash_registry.by_clash_type(str(node_type))
         if not desc:
             node = SourcePassthroughNode(
-                name=data.get("name", "Unknown"),
+                name=name,
                 original_type=str(node_type),
                 raw=copy.deepcopy(data),
                 **{attr: data.get(key, default) for attr, key, default in PASSTHROUGH_BASE_FIELDS},

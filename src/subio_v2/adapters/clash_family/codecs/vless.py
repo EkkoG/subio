@@ -11,7 +11,7 @@ from subio_v2.adapters.clash_family.codecs._fields import (
     transport_group,
 )
 from subio_v2.core.nodes import Node, Protocol, VlessNode
-from subio_v2.core.results import IssueDraft, IssueSeverity
+from subio_v2.core.results import IssueDraft
 
 _VLESS_TRANSPORTS = {"tcp", "ws", "grpc", "h2", "http", "xhttp"}
 
@@ -48,23 +48,14 @@ class VlessCodec(StructuredClashProtocolCodec):
     def check(self, node: Node, proto_caps: dict, platform: str) -> list[IssueDraft]:
         if not isinstance(node, VlessNode):
             return []
-        warnings: list[IssueDraft] = []
-        if node.tls.sni_disabled:
-            warnings.append(IssueDraft(
-                IssueSeverity.ERROR,
-                "This target cannot preserve the VLESS SNI disable setting",
-                "tls.sni_disabled",
-                code="conversion.unsupported-platform-field",
-            ))
-        warnings.extend(check_transport(node, proto_caps, platform, allow_mihomo_unknown=True))
-        warnings.extend(
-            check_allowed_option(
+        return [
+            *check_transport(node, proto_caps, platform, allow_mihomo_unknown=True),
+            *check_allowed_option(
                 node.flow, proto_caps, "flows",
                 label="Flow", field="flow", platform=platform, plural="flows",
-            )
-        )
-        warnings.extend(check_reality(node, proto_caps, platform))
-        return warnings
+            ),
+            *check_reality(node, proto_caps, platform),
+        ]
 
 
 CODEC = VlessCodec()

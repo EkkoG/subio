@@ -54,18 +54,8 @@ class DaeEmitter(BaseEmitter):
             issues.extend(encoded.issues)
             if encoded.supported_node is None:
                 continue
-            url = encoded.content
-            if not url:
-                issues.append(
-                    self.issue_for_node(
-                        node,
-                        IssueSeverity.ERROR,
-                        "Unable to build dae link for this protocol",
-                    )
-                )
-                continue
             node_by_name[node.name] = node
-            url_by_id[id(node)] = url
+            url_by_id[id(node)] = encoded.content
             candidate_nodes.append(node)
 
         lines: list[str] = []

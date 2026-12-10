@@ -29,7 +29,7 @@ def _parse_obfs_opts(data: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def _emit_obfs_opts(out: MutableMapping[str, Any], node: Node) -> None:
+def _emit_obfs_opts(out: MutableMapping[str, Any], node: Node, _ctx: DialectContext | None = None) -> None:
     assert isinstance(node, SnellNode)
     if node.obfs:
         out["obfs-opts"] = {

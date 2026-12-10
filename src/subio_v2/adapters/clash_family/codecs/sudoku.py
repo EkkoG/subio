@@ -31,7 +31,7 @@ def _parse_httpmask(data: Mapping[str, Any]) -> dict[str, object]:
     return {"httpmask": SudokuHTTPMaskSettings(**{attr: raw.get(key) for attr, key in _HTTPMASK_FIELDS})}
 
 
-def _emit_httpmask(out: MutableMapping[str, Any], node: Node) -> None:
+def _emit_httpmask(out: MutableMapping[str, Any], node: Node, _ctx: DialectContext | None = None) -> None:
     assert isinstance(node, SudokuNode)
     settings = node.httpmask
     if settings is None:

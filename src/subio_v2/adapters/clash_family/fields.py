@@ -49,16 +49,6 @@ _TRANSPORT_OPTION_KEY = {
 }
 
 
-def parse_port(data: Dict[str, Any]) -> int:
-    port = data.get("port", 0)
-    if isinstance(port, bool) or not isinstance(port, (int, str)):
-        raise ClashParseError("port must be an integer or integer text")
-    try:
-        return int(port)
-    except (TypeError, ValueError):
-        raise ClashParseError("port must be an integer or integer text") from None
-
-
 def parse_strict_bool(data: Dict[str, Any], key: str, default: bool = False) -> bool:
     if key not in data or data[key] is None:
         return default
@@ -67,7 +57,9 @@ def parse_strict_bool(data: Dict[str, Any], key: str, default: bool = False) -> 
     return data[key]
 
 
-def parse_strict_int(data: Dict[str, Any], key: str, default: int = 0) -> int:
+def parse_strict_int(
+    data: Dict[str, Any], key: str, default: int = 0, *, error_message: str | None = None
+) -> int:
     if key not in data or data[key] is None:
         return default
     value = data[key]
@@ -78,7 +70,7 @@ def parse_strict_int(data: Dict[str, Any], key: str, default: int = 0) -> int:
             return int(value)
         except ValueError:
             pass
-    raise ClashParseError(f"{key} must be an integer")
+    raise ClashParseError(error_message or f"{key} must be an integer")
 
 
 def parse_base_fields(data: Dict[str, Any]) -> Dict[str, Any]:
@@ -88,7 +80,7 @@ def parse_base_fields(data: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "name": data.get("name", "Unknown"),
         "server": data.get("server", "") or "",
-        "port": parse_port(data),
+        "port": parse_strict_int(data, "port", 0, error_message="port must be an integer or integer text"),
         "udp": parse_strict_bool(data, "udp", True),
         "ip_version": None if ip_version == "dual" else ip_version,
         "tfo": parse_strict_bool(data, "tfo", False),
@@ -177,17 +169,16 @@ def parse_smux(data: Dict[str, Any]) -> SmuxSettings:
     )
 
 
-def emit_base(node: Any) -> Dict[str, Any]:
+def emit_base(node: Any, *, include_endpoint: bool = True) -> Dict[str, Any]:
     import subio_v2.adapters.clash_family.codecs as clash_registry
 
     desc = clash_registry.get(node.type)
-    base: Dict[str, Any] = {
-        "name": node.name,
-        "server": node.server,
-        "port": node.port,
-        "type": desc.clash_type if desc else node.type.value,
-        "udp": node.udp,
-    }
+    base: Dict[str, Any] = {"name": node.name}
+    if include_endpoint:
+        base["server"] = node.server
+        base["port"] = node.port
+    base["type"] = desc.clash_type if desc else node.type.value
+    base["udp"] = node.udp
     for key, val in (
         ("ip-version", node.ip_version),
         ("tfo", True if node.tfo else None),
@@ -226,11 +217,12 @@ def emit_tls(base: Dict[str, Any], tls: Optional[TLSSettings]) -> None:
             base[key] = val
 
 
-def emit_transport(base: Dict[str, Any], transport: Optional[TransportSettings]) -> None:
+def emit_transport(base: Dict[str, Any], transport: Optional[TransportSettings], *, include_extra: bool = True) -> None:
     if not transport:
         return
-    for key, value in transport.extra.items():
-        base[key] = copy.deepcopy(value)
+    if include_extra:
+        for key, value in transport.extra.items():
+            base[key] = copy.deepcopy(value)
     network = transport.network_value
     if network == Network.TCP.value:
         return
@@ -238,7 +230,7 @@ def emit_transport(base: Dict[str, Any], transport: Optional[TransportSettings])
     if (spec := _TRANSPORT_EMIT_SPECS.get(network)) is None:
         return
     block_key, mappings = spec
-    opts: Dict[str, Any] = copy.deepcopy(transport.extra.get(block_key, {}))
+    opts: Dict[str, Any] = copy.deepcopy(transport.extra.get(block_key, {})) if include_extra else {}
     for out_key, attr in mappings:
         value = getattr(transport, attr)
         if value is not None:
@@ -247,11 +239,12 @@ def emit_transport(base: Dict[str, Any], transport: Optional[TransportSettings])
         base[block_key] = opts
 
 
-def emit_smux(base: Dict[str, Any], smux: Optional[SmuxSettings]) -> None:
-    if not smux or (not smux.enabled and not smux.extra):
+def emit_smux(base: Dict[str, Any], smux: Optional[SmuxSettings], *, include_extra: bool = True) -> None:
+    extra = smux.extra if (smux and include_extra) else {}
+    if not smux or (not smux.enabled and not extra):
         return
     payload: Dict[str, Any] = {
-        **copy.deepcopy(smux.extra),
+        **copy.deepcopy(extra),
         "enabled": smux.enabled,
         "protocol": smux.protocol,
         "max-connections": smux.max_connections,

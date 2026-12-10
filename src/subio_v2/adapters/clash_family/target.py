@@ -65,7 +65,7 @@ def make_target(target: str, policy) -> TargetAdapter:
         issues = ignored_fields(foreign_surge_options(node), target) + network_features(
             node, policy, target
         )
-        if node.type != Protocol.VLESS and getattr(getattr(node, "tls", None), "sni_disabled", False):
+        if getattr(getattr(node, "tls", None), "sni_disabled", False):
             issues.append(IssueDraft(IssueSeverity.ERROR,
                 "This target cannot preserve the SNI disable setting", "tls.sni_disabled",
                 code="conversion.unsupported-platform-field"))

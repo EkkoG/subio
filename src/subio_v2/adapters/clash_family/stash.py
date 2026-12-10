@@ -89,20 +89,16 @@ def post_stash_emit(
             raise ValueError("Conflicting shared fields 'servername' and 'sni'")
         output["sni"] = output.pop("servername")
 
+    allowed: set[str] = set()
     if codec is not None:
         output, codec_dropped = codec.post_stash_emit(output, node)
         dropped.update(codec_dropped)
-    allowed = set(codec.fields_for_dialect("stash") if codec else frozenset())
+        allowed.update(codec.fields_for_dialect("stash"))
     if node.source_context is not None and node.source_context.dialect == "stash":
         allowed.update(node.extra)
     for key in tuple(output):
         if key not in allowed:
-            lossless_default = (
-                codec.stash_lossless_default(node, key, output[key])
-                if codec is not None
-                else False
-            )
-            output.pop(key)
-            if not lossless_default:
+            value = output.pop(key)
+            if codec is None or not codec.stash_lossless_default(node, key, value):
                 dropped.add(key)
     return output, tuple(sorted(dropped))

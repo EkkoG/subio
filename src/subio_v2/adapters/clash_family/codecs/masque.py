@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, MutableMapping
-from typing import Any, Dict
+from typing import Any
 
 from subio_v2.adapters.checks import check_unsupported_fields
 from subio_v2.adapters.clash_family.codecs._base import StructuredClashProtocolCodec
@@ -25,7 +25,7 @@ def _parse_network(data: Mapping[str, Any]) -> dict[str, Any]:
     return {"mode": MasqueMode.CONNECT_IP, "transport": "h3" if network == "quic" else network}
 
 
-def _emit_network(out: MutableMapping[str, Any], node: Node) -> None:
+def _emit_network(out: MutableMapping[str, Any], node: Node, _ctx: Any = None) -> None:
     assert isinstance(node, MasqueNode)
     if node.mode == MasqueMode.H3_L4_PROXY:
         out["network"] = "h3-l4proxy"
@@ -80,9 +80,6 @@ class MasqueCodec(StructuredClashProtocolCodec):
         if node.transport == "h3":
             data.setdefault("network", "h3")
         return data, ()
-
-    def after_emit(self, out: Dict[str, Any], node: Node) -> None:
-        out.pop("tls", None)
 
     def check(self, node: Node, proto_caps: dict, platform: str) -> list[IssueDraft]:
         if not isinstance(node, MasqueNode):

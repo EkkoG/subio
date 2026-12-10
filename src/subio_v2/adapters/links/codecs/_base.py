@@ -17,7 +17,7 @@ LinkParser = Callable[[str], Node | None]
 class LinkCodec:
     protocol: Protocol
     targets: frozenset[str]
-    build: Callable[[Node], str | None]
+    build: Callable[[Node], str]
     check: Callable[[Node, Mapping[str, Any], str], list[IssueDraft]]
     schemes: frozenset[str] = frozenset()
     parse: LinkParser | None = None
@@ -171,16 +171,14 @@ def add_transport_params(
     grpc_service_key: str = "serviceName",
 ) -> None:
     net = transport.network
+    if include_type and net in {Network.WS, Network.GRPC, Network.H2}:
+        params["type"] = net.value
     if net == Network.WS:
-        if include_type:
-            params["type"] = "ws"
         if transport.path:
             params["path"] = str(transport.path)
         if transport.headers and "Host" in transport.headers:
             params["host"] = transport.headers["Host"]
     elif net == Network.GRPC:
-        if include_type:
-            params["type"] = "grpc"
         if include_grpc_extra:
             for key, val in (
                 (grpc_service_key, transport.grpc_service_name),
@@ -192,8 +190,6 @@ def add_transport_params(
         elif transport.grpc_service_name:
             params[grpc_service_key] = transport.grpc_service_name
     elif net == Network.H2:
-        if include_type:
-            params["type"] = "h2"
         if transport.path:
             params["path"] = str(transport.path)
         if transport.host:
