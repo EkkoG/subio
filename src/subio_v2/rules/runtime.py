@@ -5,8 +5,11 @@ from __future__ import annotations
 import os
 import time
 from collections.abc import Callable, Mapping
+from contextlib import closing, nullcontext
 from dataclasses import dataclass, field
 from typing import Any
+
+from pydantic import ValidationError
 
 from subio_v2.core.dialect import DialectContext
 from subio_v2.core.errors import ConfigError
@@ -15,9 +18,7 @@ from subio_v2.core.rule_model import (
     BoundRule,
     DefaultParameter,
     HeadlessRuleSet,
-    LiteralPolicy,
     ParameterizedRuleSet,
-    ParameterReference,
     RuleComment,
     RuleRenderResult,
     RuleSetConfig,
@@ -63,15 +64,7 @@ class RuleIssueCollector:
 
 
 def _resolve_policy(entry: BoundRule, ruleset: ParameterizedRuleSet, arguments: Mapping[str, Any]) -> str:
-    binding = entry.policy_binding
-    if isinstance(binding, DefaultParameter):
-        value = arguments[ruleset.parameters[0]]
-    elif isinstance(binding, ParameterReference):
-        value = arguments[binding.name]
-    elif isinstance(binding, LiteralPolicy):
-        return binding.value
-    else:
-        raise TypeError(f"Unsupported policy binding: {type(binding).__name__}")
+    value = entry.policy_binding.resolve(ruleset.parameters[0], arguments)
     if not isinstance(value, str):
         raise ValueError(f"Ruleset {ruleset.name!r} policy argument must be a string")
     return value
@@ -155,6 +148,9 @@ class RuleSetStore:
     def names(self) -> list[str]:
         return list(self._items)
 
+    def items(self) -> tuple[tuple[str, RuleSet], ...]:
+        return tuple(self._items.items())
+
     def get_callables(self, platform: str, collector: RuleIssueCollector | None = None) -> dict[str, Callable[..., str]]:
         return {name: item.as_callable(platform, collector) for name, item in self._items.items()}
 
@@ -169,36 +165,25 @@ def load_remote_resource(
 ) -> bytes:
     """Load remote ruleset bytes without text decoding or content sniffing."""
     headers = {"User-Agent": user_agent} if user_agent else {}
-    owned_loader = loader is None
-    active_loader = loader or RunRemoteLoader()
-    try:
-        content = active_loader.fetch(url, headers=headers)
-        if metadata_sink is not None and active_loader.last_result is not None:
-            metadata_sink[resource_name or "remote"] = active_loader.last_result.metadata
-        return content
-    except RemoteLoadError as exc:
-        raise ConfigError(str(exc).replace("remote resource", "remote ruleset")) from exc
-    finally:
-        if owned_loader:
-            active_loader.close()
+    loader_ctx = closing(RunRemoteLoader()) if loader is None else nullcontext(loader)
+    with loader_ctx as active_loader:
+        try:
+            content = active_loader.fetch(url, headers=headers)
+            if metadata_sink is not None and active_loader.last_result is not None:
+                metadata_sink[resource_name or "remote"] = active_loader.last_result.metadata
+            return content
+        except RemoteLoadError as exc:
+            raise ConfigError(str(exc).replace("remote resource", "remote ruleset")) from exc
 
 
-def _normalize_ruleset_entry(config: RuleSetConfig | dict[str, Any]) -> tuple[str, str, str | None, RuleSetInputSelection]:
+def _coerce_ruleset_config(config: RuleSetConfig | dict[str, Any]) -> RuleSetConfig:
     if isinstance(config, RuleSetConfig):
-        name, url, user_agent = config.name, config.url, config.user_agent
-        selection = RuleSetInputSelection.from_values(config.dialect, config.behavior, config.format)
-    else:
-        if not isinstance(config, dict):
-            raise ConfigError("Entries in 'ruleset' must be objects")
-        name, url, user_agent = config.get("name"), config.get("url"), config.get("user_agent")
-        selection = RuleSetInputSelection.from_config(config)
-    if not isinstance(name, str) or not name:
-        raise ConfigError("Every remote ruleset must define a name")
-    if not isinstance(url, str) or not url:
-        raise ConfigError(f"Ruleset {name!r} must define a URL")
-    if user_agent is not None and not isinstance(user_agent, str):
-        raise ConfigError(f"Ruleset {name!r} user_agent must be a string")
-    return name, url, user_agent, selection
+        return config
+    try:
+        return RuleSetConfig.model_validate(config)
+    except ValidationError as exc:
+        first = exc.errors()[0]
+        raise ConfigError(f"Invalid ruleset config: {first['msg']}") from None
 
 
 def load_rulesets(
@@ -211,12 +196,11 @@ def load_rulesets(
     store = RuleSetStore()
     if not isinstance(ruleset_configs, (list, tuple)):
         raise ConfigError("Config section 'ruleset' must be a list")
-    if not ruleset_configs:
-        return store
 
-    for config in ruleset_configs:
-        name, url, user_agent, selection = _normalize_ruleset_entry(config)
-        callable_name = f"remote_{name}"
+    for raw_config in ruleset_configs:
+        config = _coerce_ruleset_config(raw_config)
+        selection = RuleSetInputSelection(config.dialect, config.behavior, config.format)
+        callable_name = f"remote_{config.name}"
         try:
             validate_identifier(callable_name, "name")
         except ValueError as exc:
@@ -226,24 +210,24 @@ def load_rulesets(
         started_at = time.monotonic()
         try:
             content = load_remote_resource(
-                url, user_agent, loader=loader, metadata_sink=metadata_sink, resource_name=name,
+                config.url, config.user_agent, loader=loader, metadata_sink=metadata_sink, resource_name=config.name,
             )
             if not content:
-                raise ConfigError(f"Ruleset {name!r} is empty")
+                raise ConfigError(f"Ruleset {config.name!r} is empty")
             parsed = codec.parse(
                 name=callable_name, content=content,
                 context=DialectContext(selection.dialect, selection.format),
             )
             model = _parameterize_headless(parsed.ruleset, parsed.issues)
         except Exception as exc:
-            logger.error(f"Ruleset {name}: {friendly_error_reason(exc)}")
+            logger.error(f"Ruleset {config.name}: {friendly_error_reason(exc)}")
             raise
 
         elapsed = time.monotonic() - started_at
         rule_count = sum(1 for entry in model.entries if isinstance(entry, BoundRule))
-        meta = metadata_sink.get(name) if metadata_sink is not None else None
+        meta = metadata_sink.get(config.name) if metadata_sink is not None else None
         state_label = REMOTE_STATE_LABELS.get(meta.state if meta is not None else "network") or format_duration(elapsed)
-        logger.success(f"Ruleset {name}: {rule_count} rules ({format_bytes(len(content))}, {state_label})")
+        logger.success(f"Ruleset {config.name}: {rule_count} rules ({format_bytes(len(content))}, {state_label})")
         store.register(callable_name, RuleSet(model))
     return store
 
@@ -291,10 +275,9 @@ def _parameterize_headless(ruleset: HeadlessRuleSet, issues: tuple[ConversionIss
 def merge_stores(*stores: RuleSetStore) -> RuleSetStore:
     merged = RuleSetStore()
     for store in stores:
-        for name in store.names:
-            if (item := store.get(name)) is not None:
-                try:
-                    merged.register(name, item)
-                except ValueError as exc:
-                    raise ConfigError(f"Ambiguous ruleset name {name!r}: defined more than once") from exc
+        for name, item in store.items():
+            try:
+                merged.register(name, item)
+            except ValueError as exc:
+                raise ConfigError(f"Ambiguous ruleset name {name!r}: defined more than once") from exc
     return merged

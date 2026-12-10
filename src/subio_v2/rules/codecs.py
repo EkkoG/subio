@@ -5,9 +5,10 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Protocol
+from typing import Annotated, Protocol
 
 import yaml
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictStr, ValidationError
 
 from subio_v2.core.dialect import DialectContext
 from subio_v2.core.errors import ConfigError
@@ -73,23 +74,6 @@ class RuleSetInputSelection:
     behavior: str
     format: str
 
-    @classmethod
-    def from_values(cls, dialect: object, behavior: object, format_name: object) -> RuleSetInputSelection:
-        for field_name, value in (("type", dialect), ("behavior", behavior), ("format", format_name)):
-            if not isinstance(value, str) or not value:
-                raise ConfigError(f"Ruleset {field_name!r} must be a non-empty string")
-        if dialect not in SUPPORTED_RULESET_DIALECTS:
-            raise ConfigError(f"Unsupported ruleset input type: {dialect!r}")
-        return cls(dialect=dialect, behavior=behavior, format=format_name)
-
-    @classmethod
-    def from_config(cls, config: dict[str, object]) -> RuleSetInputSelection:
-        return cls.from_values(
-            config.get("type", "mihomo"),
-            config.get("behavior", "classical"),
-            config.get("format", "text"),
-        )
-
 
 class RuleSetInputCodec(Protocol):
     def parse(self, *, name: str, content: bytes, context: DialectContext) -> RuleSetParseResult: ...
@@ -117,32 +101,53 @@ class _FunctionCodec:
         return self._parse(name, content, context)
 
 
+def _text_lines(content: bytes, name: str) -> list[str]:
+    return decode_ruleset_utf8(content, name).splitlines()
+
+
 def _classical_codec(parser: ClassicalRuleParser, format_name: str) -> RuleSetInputCodec:
+    load_lines = _load_yaml_payload if format_name == "yaml" else _text_lines
+
     def parse(name: str, content: bytes, context: DialectContext) -> RuleSetParseResult:
-        lines = _load_yaml_payload(content, name) if format_name == "yaml" else decode_ruleset_utf8(content, name).splitlines()
-        return parser.parse_headless(name=name, lines=list(enumerate(lines, start=1)), source_context=context)
+        return parser.parse_headless(
+            name=name, lines=list(enumerate(load_lines(content, name), start=1)), source_context=context
+        )
 
     return _FunctionCodec(parse)
 
 
 def _scalar_codec(behavior: str, format_name: str) -> RuleSetInputCodec:
+    load_values: Callable[[bytes, str], list[str]] = {
+        "mrs": lambda content, _name: decode_mrs(content, behavior),
+        "yaml": _load_yaml_payload,
+        "text": _text_lines,
+    }[format_name]
+    parse_item: Callable[[str, str, str, int], RuleExpression] = (
+        _parse_domain if behavior == "domain" else lambda value, _dialect, src, ln: _parse_ipcidr(value, src, ln)
+    )
+    allow_comments = format_name == "text"
+
     def parse(name: str, content: bytes, context: DialectContext) -> RuleSetParseResult:
-        if format_name == "mrs":
-            values = decode_mrs(content, behavior)
-        elif format_name == "yaml":
-            values = _load_yaml_payload(content, name)
-        else:
-            values = decode_ruleset_utf8(content, name).splitlines()
         return _parse_scalar_values(
-            name=name, values=list(enumerate(values, start=1)),
-            context=context, behavior=behavior, allow_comments=format_name == "text",
+            name=name,
+            values=list(enumerate(load_values(content, name), start=1)),
+            context=context,
+            behavior=behavior,
+            parse_item=parse_item,
+            allow_comments=allow_comments,
         )
 
     return _FunctionCodec(parse)
 
 
 def _parse_scalar_values(
-    *, name: str, values: list[tuple[int, str]], context: DialectContext, behavior: str, allow_comments: bool = True,
+    *,
+    name: str,
+    values: list[tuple[int, str]],
+    context: DialectContext,
+    behavior: str,
+    parse_item: Callable[[str, str, str, int], RuleExpression],
+    allow_comments: bool = True,
 ) -> RuleSetParseResult:
     entries: list[RuleSetEntry] = []
     for line_no, raw_value in values:
@@ -157,11 +162,7 @@ def _parse_scalar_values(
             prefix_len = 2 if value.startswith("//") else 1
             entries.append(RuleComment(f"# {value[prefix_len:].strip()}".rstrip(), line_no))
             continue
-        entries.append(
-            _parse_domain(value, context.dialect, name, line_no)
-            if behavior == "domain"
-            else _parse_ipcidr(value, name, line_no)
-        )
+        entries.append(parse_item(value, context.dialect, name, line_no))
     if not entries:
         raise ConfigError(f"Ruleset {name!r} contains no rules or comments")
     return RuleSetParseResult(
@@ -169,22 +170,28 @@ def _parse_scalar_values(
     )
 
 
+def _single_line(value: str) -> str:
+    if any(c in LINE_BREAKS for c in value):
+        raise ValueError("must be a single line")
+    return value
+
+
+class _YamlPayloadDoc(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    payload: list[Annotated[StrictStr, AfterValidator(_single_line)]] = Field(min_length=1)
+
+
 def _load_yaml_payload(content: bytes, name: str) -> list[str]:
     try:
         document = yaml.load(decode_ruleset_utf8(content, name), Loader=_UniqueKeySafeLoader)
     except yaml.YAMLError as exc:
         raise ConfigError(f"Ruleset {name!r} is not valid YAML") from exc
-    if not isinstance(document, dict) or set(document) != {"payload"}:
-        raise ConfigError(f"Ruleset {name!r} YAML must contain exactly one 'payload' field")
-    payload = document["payload"]
-    if not isinstance(payload, list) or not payload:
-        raise ConfigError(f"Ruleset {name!r} YAML payload must be a non-empty list")
-    if any(not isinstance(v, str) for v in payload):
-        raise ConfigError(f"Ruleset {name!r} YAML payload items must be strings")
-    for idx, value in enumerate(payload, start=1):
-        if any(c in LINE_BREAKS for c in value):
-            raise ConfigError(f"Ruleset {name!r} YAML payload item {idx} must be a single line")
-    return payload
+    try:
+        return _YamlPayloadDoc.model_validate(document).payload
+    except ValidationError as exc:
+        first = exc.errors()[0]
+        raise ConfigError(f"Ruleset {name!r} invalid YAML payload: {first['msg']}") from None
 
 
 def _parse_domain(value: str, dialect: str, source: str, line_no: int) -> RuleExpression:
@@ -202,8 +209,6 @@ def _parse_domain(value: str, dialect: str, source: str, line_no: int) -> RuleEx
         rule_type = "DOMAIN-REGEX"
     else:
         rule_type, matcher = "DOMAIN", value
-    if not matcher:
-        raise ConfigError(f"Invalid ruleset {source!r} at line {line_no}: empty domain entry")
     return Predicate(rule_type=rule_type, matcher=matcher, source_line=line_no)
 
 

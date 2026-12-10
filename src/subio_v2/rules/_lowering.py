@@ -6,7 +6,7 @@ import ipaddress
 
 from subio_v2.core.dialect import DialectContext
 from subio_v2.core.errors import ConfigError
-from subio_v2.core.rule_model import LogicalExpression, Predicate, RuleExpression
+from subio_v2.core.rule_model import LogicalExpression, Predicate
 
 LINE_BREAKS = frozenset("\r\n\v\f\x1c\x1d\x1e\x85\u2028\u2029")
 
@@ -48,15 +48,12 @@ def canonical_process_matcher(matcher: str) -> tuple[str, str]:
 
 
 def canonical_source_form(
-    expression: RuleExpression,
+    expression: Predicate,
     source_context: DialectContext,
     *,
     allow_cross_dialect_aliases: bool = False,
 ) -> tuple[str, str]:
     """Lower source-dialect rule names/matchers into canonical Mihomo-compatible form."""
-    if isinstance(expression, LogicalExpression):
-        return expression.operator, ""
-
     rule_type = expression.rule_type
     matcher = expression.matcher
 
@@ -84,16 +81,11 @@ def canonical_source_form(
 
 
 def lower_src_ip_option(
-    expression: RuleExpression,
     rule_type: str,
     options: tuple[str, ...],
 ) -> tuple[str, tuple[str, ...]]:
     """Lower Mihomo IP-CIDR/IP-CIDR6 + src into Stash/Surge SRC-IP."""
-    if (
-        isinstance(expression, Predicate)
-        and rule_type in {"IP-CIDR", "IP-CIDR6"}
-        and "src" in options
-    ):
+    if rule_type in {"IP-CIDR", "IP-CIDR6"} and "src" in options:
         return (
             "SRC-IP",
             tuple(option for option in options if option not in {"src", "no-resolve"}),

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import bisect
 import ipaddress
 import struct
 
@@ -75,15 +76,12 @@ def decode_mrs(content: bytes, behavior: str) -> list[str]:
             total += len(chunk)
             if total > MAX_MRS_OUTPUT_SIZE:
                 raise ConfigError("MRS decompressed output exceeds the size limit")
-            if chunk:
-                chunks.append(chunk)
+            chunks.append(chunk)
         if not decompressor.eof or decompressor.unused_data:
             raise ConfigError("Invalid MRS zstd stream: incomplete or trailing data")
         payload = b"".join(chunks)
     except zstandard.ZstdError as exc:
         raise ConfigError(f"Invalid MRS zstd stream: {exc}") from exc
-    if len(payload) > MAX_MRS_OUTPUT_SIZE:
-        raise ConfigError("MRS decompressed output exceeds the size limit")
 
     reader = _Reader(payload)
     if reader.read(4) != MRS_MAGIC:
@@ -100,14 +98,10 @@ def decode_mrs(content: bytes, behavior: str) -> list[str]:
         raise ConfigError("Invalid MRS extra data length")
     reader.read(extra_length)
 
-    if behavior == "domain":
-        rules = _decode_domain_set(reader, count)
-        if len(rules) != count:
-            raise ConfigError("MRS domain rule count does not match its payload")
-    else:
-        rules = _decode_ipcidr_set(reader, count)
-        if len(rules) != count:
-            raise ConfigError("MRS IP CIDR rule count does not match its payload")
+    decoder = _decode_domain_set if behavior == "domain" else _decode_ipcidr_set
+    rules = decoder(reader, count)
+    if len(rules) != count:
+        raise ConfigError(f"MRS {behavior} rule count does not match its payload")
 
     if reader.remaining:
         raise ConfigError("Unexpected trailing data in MRS payload")
@@ -159,9 +153,7 @@ def _decode_domain_set(reader: _Reader, count: int) -> list[str]:
             if len(keys) > max_keys:
                 raise ConfigError("MRS domain rule count exceeds the limit")
 
-        while True:
-            if label_bitmap.bit(bitmap_index):
-                return
+        while not label_bitmap.bit(bitmap_index):
             label_index = bitmap_index - node_id
             if label_index < 0 or label_index >= len(labels):
                 raise ConfigError("Invalid MRS domain trie label index")
@@ -194,7 +186,7 @@ def _decode_ipcidr_set(reader: _Reader, count: int) -> list[str]:
         last = ipaddress.IPv6Address(reader.read(16))
         if first.ipv4_mapped is not None and last.ipv4_mapped is not None:
             first, last = first.ipv4_mapped, last.ipv4_mapped
-        if first.version != last.version or int(first) > int(last):
+        if int(first) > int(last):
             raise ConfigError("Invalid MRS IP address range")
         for prefix in ipaddress.summarize_address_range(first, last):
             if len(prefixes) >= min(count, MAX_MRS_ITEMS):
@@ -236,16 +228,7 @@ class _Bitmap:
         if ordinal < 0 or ordinal >= self._ones_prefix[-1]:
             raise ConfigError("Invalid MRS bitmap ordinal")
 
-        low = 0
-        high = len(self.words)
-        while low < high:
-            middle = (low + high) // 2
-            if self._ones_prefix[middle + 1] <= ordinal:
-                low = middle + 1
-            else:
-                high = middle
-
-        word_index = low
+        word_index = bisect.bisect_right(self._ones_prefix, ordinal) - 1
         remaining = ordinal - self._ones_prefix[word_index]
         word = self.words[word_index]
         while remaining:

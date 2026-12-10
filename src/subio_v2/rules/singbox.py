@@ -4,7 +4,21 @@ import ipaddress
 import json
 import re
 from dataclasses import dataclass, replace
-from typing import Any, Callable
+from typing import Annotated, Any, Callable, Literal
+
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StrictInt,
+    StrictStr,
+    ValidationError,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 
 from subio_v2.core.dialect import DialectContext
 from subio_v2.core.errors import ConfigError
@@ -109,15 +123,109 @@ def render_singbox_ruleset(
     return RuleRenderResult(content=json.dumps(rules, ensure_ascii=False, indent=2), issues=tuple(issues))
 
 
+def _coerce_items(value: Any, info: ValidationInfo) -> list[Any]:
+    if isinstance(value, list):
+        if not value:
+            path = info.context["path"]
+            raise _UnsupportedRule(
+                f"{path}.{info.field_name}",
+                f"Sing-box Source {path}.{info.field_name} must not be an empty array",
+            )
+        return value
+    return [value]
+
+
+_NonEmptyStr = Annotated[StrictStr, Field(min_length=1)]
+_StrItems = Annotated[tuple[_NonEmptyStr, ...], BeforeValidator(_coerce_items)]
+_PortItems = Annotated[tuple[Annotated[StrictInt, Field(ge=0, le=65535)], ...], BeforeValidator(_coerce_items)]
+
+
+class _SingboxSourceDoc(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    version: StrictInt
+    rules: list[dict[str, Any]]
+
+    @field_validator("version", mode="before")
+    @classmethod
+    def _valid_version(cls, value: Any) -> int:
+        if type(value) is not int or value not in range(1, 6):
+            raise ValueError("Source version must be an integer from 1 to 5")
+        return value
+
+
+class _LogicalRuleInput(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    type: Literal["logical"]
+    mode: StrictStr
+    rules: list[dict[str, Any]]
+    invert: StrictBool = False
+
+    @model_validator(mode="before")
+    @classmethod
+    def _check_fields(cls, data: Any, info: ValidationInfo) -> Any:
+        if isinstance(data, dict):
+            _reject_unknown_fields(data, _LOGICAL_FIELDS, info.context["path"])
+        return data
+
+    @field_validator("mode", mode="before")
+    @classmethod
+    def _valid_mode(cls, value: Any, info: ValidationInfo) -> str:
+        if not isinstance(value, str) or value not in {"and", "or"}:
+            raise ValueError(f"{info.context['path']}.mode must be 'and' or 'or'")
+        return value
+
+
+class _DefaultRuleInput(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    type: StrictStr = "default"
+    invert: StrictBool = False
+    domain: _StrItems = ()
+    domain_suffix: _StrItems = ()
+    domain_keyword: _StrItems = ()
+    domain_regex: _StrItems = ()
+    ip_cidr: _StrItems = ()
+    source_ip_cidr: _StrItems = ()
+    port: _PortItems = ()
+    port_range: _StrItems = ()
+    source_port: _PortItems = ()
+    source_port_range: _StrItems = ()
+    network: _StrItems = ()
+    process_name: _StrItems = ()
+    process_path: _StrItems = ()
+    process_path_regex: _StrItems = ()
+
+    @model_validator(mode="before")
+    @classmethod
+    def _check_fields(cls, data: Any, info: ValidationInfo) -> Any:
+        if isinstance(data, dict):
+            path = info.context["path"]
+            _reject_unknown_fields(data, _DEFAULT_FIELDS, path)
+            for field in sorted(_UNREPRESENTABLE_FIELDS):
+                if field in data:
+                    raise _UnsupportedRule(
+                        f"{path}.{field}",
+                        f"Sing-box Source field {field!r} cannot be represented by the rule IR",
+                    )
+        return data
+
+
+def _raise_rule_config_error(prefix: str, exc: ValidationError) -> None:
+    first = exc.errors()[0]
+    msg = first["msg"].removeprefix("Value error, ")
+    loc = ".".join(str(p) for p in first["loc"])
+    raise ConfigError(f"{prefix} ({loc}): {msg}" if loc else f"{prefix}: {msg}") from None
+
+
 def parse_singbox_source(*, name: str, content: bytes, context: DialectContext) -> RuleSetParseResult:
     """Decode official sing-box Source JSON without broadening rule matches."""
     document = _load_source_document(content, name)
     entries: list[RuleExpression] = []
     issues: list[ConversionIssue] = []
-    for index, rule in enumerate(document["rules"], start=1):
+    for index, rule in enumerate(document.rules, start=1):
         path = f"rule {index}"
-        if not isinstance(rule, dict):
-            raise ConfigError(f"Ruleset {name!r} {path} must be a JSON object")
         try:
             entries.append(_parse_rule(rule, path, source_line=index))
         except _UnsupportedRule as exc:
@@ -141,7 +249,7 @@ def _unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return result
 
 
-def _load_source_document(content: bytes, name: str) -> dict[str, Any]:
+def _load_source_document(content: bytes, name: str) -> _SingboxSourceDoc:
     text = decode_ruleset_utf8(content, name)
     try:
         document = json.loads(
@@ -154,16 +262,11 @@ def _load_source_document(content: bytes, name: str) -> dict[str, Any]:
     except (json.JSONDecodeError, ValueError, RecursionError) as exc:
         raise ConfigError(f"Ruleset {name!r} is not valid JSON") from exc
 
-    if not isinstance(document, dict):
-        raise ConfigError(f"Ruleset {name!r} Source root must be a JSON object")
-    if set(document) != {"version", "rules"}:
-        raise ConfigError(f"Ruleset {name!r} Source root must contain exactly 'version' and 'rules'")
-    version = document["version"]
-    if type(version) is not int or version not in range(1, 6):
-        raise ConfigError(f"Ruleset {name!r} Source version must be an integer from 1 to 5")
-    if not isinstance(document["rules"], list):
-        raise ConfigError(f"Ruleset {name!r} Source rules must be a JSON array")
-    return document
+    try:
+        return _SingboxSourceDoc.model_validate(document)
+    except ValidationError as exc:
+        _raise_rule_config_error(f"Ruleset {name!r} Source", exc)
+        raise  # pragma: no cover
 
 
 def _parse_rule(rule: dict[str, Any], path: str, *, source_line: int, logic_depth: int = 0) -> RuleExpression:
@@ -183,57 +286,55 @@ def _parse_logical_rule(
     logic_depth += 1
     if logic_depth > MAX_LOGIC_DEPTH:
         raise ConfigError(f"Sing-box Source {path} logical nesting exceeds {MAX_LOGIC_DEPTH} levels")
-    _reject_unknown_fields(rule, _LOGICAL_FIELDS, path)
-    if "mode" not in rule or "rules" not in rule:
-        raise ConfigError(f"Sing-box Source {path} logical rule requires 'mode' and 'rules'")
-    mode = rule["mode"]
-    if not isinstance(mode, str) or mode not in {"and", "or"}:
-        raise ConfigError(f"Sing-box Source {path}.mode must be 'and' or 'or'")
-    invert = _read_invert(rule, path)
-    children = rule["rules"]
-    if not isinstance(children, list):
-        raise ConfigError(f"Sing-box Source {path}.rules must be a JSON array")
-    if not children:
+    try:
+        parsed = _LogicalRuleInput.model_validate(rule, context={"path": path})
+    except ValidationError as exc:
+        _raise_rule_config_error(f"Sing-box Source {path}", exc)
+        raise  # pragma: no cover
+    if not parsed.rules:
         raise _UnsupportedRule(f"{path}.rules", f"Sing-box Source {path} logical rule has no conditions")
 
-    operands: list[RuleExpression] = []
-    for index, child in enumerate(children, start=1):
-        child_path = f"{path}.rules[{index}]"
-        if not isinstance(child, dict):
-            raise ConfigError(f"Sing-box Source {child_path} must be a JSON object")
-        operands.append(_parse_rule(child, child_path, source_line=source_line, logic_depth=logic_depth))
-    expression = operands[0] if len(operands) == 1 else LogicalExpression(mode.upper(), tuple(operands), source_line=source_line)
-    return _apply_invert(expression, invert, source_line)
+    operands = [
+        _parse_rule(child, f"{path}.rules[{index}]", source_line=source_line, logic_depth=logic_depth)
+        for index, child in enumerate(parsed.rules, start=1)
+    ]
+    expression = operands[0] if len(operands) == 1 else LogicalExpression(parsed.mode.upper(), tuple(operands), source_line=source_line)
+    return _apply_invert(expression, parsed.invert, source_line)
 
 
 def _parse_default_rule(rule: dict[str, Any], path: str, *, source_line: int) -> RuleExpression:
-    _reject_unknown_fields(rule, _DEFAULT_FIELDS, path)
-    for field in sorted(_UNREPRESENTABLE_FIELDS):
-        if field in rule:
-            raise _UnsupportedRule(f"{path}.{field}", f"Sing-box Source field {field!r} cannot be represented by the rule IR")
-    invert = _read_invert(rule, path)
+    try:
+        parsed = _DefaultRuleInput.model_validate(rule, context={"path": path})
+    except ValidationError as exc:
+        _raise_rule_config_error(f"Sing-box Source {path}", exc)
+        raise  # pragma: no cover
     groups: list[RuleExpression] = []
 
     destination: list[RuleExpression] = [
-        *_string_predicates(rule, "domain", "DOMAIN", path, source_line),
-        *_domain_suffix_predicates(rule, path, source_line),
-        *_string_predicates(rule, "domain_keyword", "DOMAIN-KEYWORD", path, source_line),
-        *_regex_predicates(rule, "domain_regex", "DOMAIN-REGEX", path, source_line),
-        *_ip_predicates(rule, "ip_cidr", False, path, source_line),
+        *(Predicate("DOMAIN", v, source_line=source_line) for v in parsed.domain),
+        *_domain_suffix_predicates(parsed.domain_suffix, path, source_line),
+        *(Predicate("DOMAIN-KEYWORD", v, source_line=source_line) for v in parsed.domain_keyword),
+        *_regex_predicates(parsed.domain_regex, isinstance(rule.get("domain_regex"), list), "domain_regex", "DOMAIN-REGEX", path, source_line),
+        *_ip_predicates(parsed.ip_cidr, "ip_cidr", False, path, source_line),
     ]
     _append_group(groups, destination, "OR", source_line)
-    _append_group(groups, _port_predicates(rule, "port", "port_range", "DST-PORT", path, source_line), "OR", source_line)
-    _append_group(groups, _port_predicates(rule, "source_port", "source_port_range", "SRC-PORT", path, source_line), "OR", source_line)
-    _append_group(groups, _network_predicates(rule, path, source_line), "OR", source_line)
-    _append_group(groups, _ip_predicates(rule, "source_ip_cidr", True, path, source_line), "OR", source_line)
-    for field, rule_type in (("process_name", "PROCESS-NAME"), ("process_path", "PROCESS-PATH")):
-        _append_group(groups, _string_predicates(rule, field, rule_type, path, source_line), "OR", source_line)
-    _append_group(groups, _regex_predicates(rule, "process_path_regex", "PROCESS-PATH-REGEX", path, source_line), "OR", source_line)
+    _append_group(groups, _port_predicates(parsed.port, parsed.port_range, "port_range", "DST-PORT", path, source_line), "OR", source_line)
+    _append_group(groups, _port_predicates(parsed.source_port, parsed.source_port_range, "source_port_range", "SRC-PORT", path, source_line), "OR", source_line)
+    _append_group(groups, _network_predicates(parsed.network, path, source_line), "OR", source_line)
+    _append_group(groups, _ip_predicates(parsed.source_ip_cidr, "source_ip_cidr", True, path, source_line), "OR", source_line)
+    _append_group(groups, [Predicate("PROCESS-NAME", v, source_line=source_line) for v in parsed.process_name], "OR", source_line)
+    _append_group(groups, [Predicate("PROCESS-PATH", v, source_line=source_line) for v in parsed.process_path], "OR", source_line)
+    _append_group(
+        groups,
+        _regex_predicates(parsed.process_path_regex, isinstance(rule.get("process_path_regex"), list), "process_path_regex", "PROCESS-PATH-REGEX", path, source_line),
+        "OR",
+        source_line,
+    )
 
     if not groups:
         raise _UnsupportedRule(path, f"Sing-box Source {path} has no supported match conditions")
     expression = groups[0] if len(groups) == 1 else LogicalExpression("AND", tuple(groups), source_line=source_line)
-    return _apply_invert(expression, invert, source_line)
+    return _apply_invert(expression, parsed.invert, source_line)
 
 
 def _reject_unknown_fields(rule: dict[str, Any], allowed: frozenset[str], path: str) -> None:
@@ -242,38 +343,9 @@ def _reject_unknown_fields(rule: dict[str, Any], allowed: frozenset[str], path: 
         raise _UnsupportedRule(f"{path}.{unknown[0]}", f"Sing-box Source {path} contains unknown field {unknown[0]!r}")
 
 
-def _read_invert(rule: dict[str, Any], path: str) -> bool:
-    value = rule.get("invert", False)
-    if not isinstance(value, bool):
-        raise ConfigError(f"Sing-box Source {path}.invert must be a boolean")
-    return value
-
-
-def _field_values(rule: dict[str, Any], field: str, path: str) -> list[Any]:
-    if field not in rule:
-        return []
-    value = rule[field]
-    if isinstance(value, list):
-        if not value:
-            raise _UnsupportedRule(f"{path}.{field}", f"Sing-box Source {path}.{field} must not be an empty array")
-        return value
-    return [value]
-
-
-def _string_values(rule: dict[str, Any], field: str, path: str) -> tuple[str, ...]:
-    values = _field_values(rule, field, path)
-    if any(not isinstance(item, str) or not item for item in values):
-        raise ConfigError(f"Sing-box Source {path}.{field} must be a string or an array of non-empty strings")
-    return tuple(values)
-
-
-def _string_predicates(rule: dict[str, Any], field: str, rule_type: str, path: str, source_line: int) -> list[Predicate]:
-    return [Predicate(rule_type, v, source_line=source_line) for v in _string_values(rule, field, path)]
-
-
-def _domain_suffix_predicates(rule: dict[str, Any], path: str, source_line: int) -> list[RuleExpression]:
+def _domain_suffix_predicates(values: tuple[str, ...], path: str, source_line: int) -> list[RuleExpression]:
     predicates: list[RuleExpression] = []
-    for value in _string_values(rule, "domain_suffix", path):
+    for value in values:
         if value.startswith("..") or value == ".":
             raise _UnsupportedRule(f"{path}.domain_suffix", "Sing-box Source leading-dot domain suffix must name a domain")
         if value.startswith("."):
@@ -283,10 +355,11 @@ def _domain_suffix_predicates(rule: dict[str, Any], path: str, source_line: int)
     return predicates
 
 
-def _regex_predicates(rule: dict[str, Any], field: str, rule_type: str, path: str, source_line: int) -> list[Predicate]:
+def _regex_predicates(
+    values: tuple[str, ...], is_list: bool, field: str, rule_type: str, path: str, source_line: int,
+) -> list[Predicate]:
     predicates: list[Predicate] = []
-    is_list = isinstance(rule.get(field), list)
-    for index, value in enumerate(_string_values(rule, field, path), start=1):
+    for index, value in enumerate(values, start=1):
         value_path = f"{path}.{field}[{index}]" if is_list else f"{path}.{field}"
         try:
             _validate_re2_subset_impl(value, value_path)
@@ -296,9 +369,9 @@ def _regex_predicates(rule: dict[str, Any], field: str, rule_type: str, path: st
     return predicates
 
 
-def _ip_predicates(rule: dict[str, Any], field: str, source: bool, path: str, source_line: int) -> list[Predicate]:
+def _ip_predicates(values: tuple[str, ...], field: str, source: bool, path: str, source_line: int) -> list[Predicate]:
     predicates: list[Predicate] = []
-    for value in _string_values(rule, field, path):
+    for value in values:
         try:
             network = ipaddress.ip_network(value, strict=False)
         except ValueError as exc:
@@ -309,15 +382,11 @@ def _ip_predicates(rule: dict[str, Any], field: str, source: bool, path: str, so
 
 
 def _port_predicates(
-    rule: dict[str, Any], value_field: str, range_field: str, rule_type: str, path: str, source_line: int,
+    ports: tuple[int, ...], ranges: tuple[str, ...], range_field: str, rule_type: str, path: str, source_line: int,
 ) -> list[Predicate]:
-    ports = _field_values(rule, value_field, path)
-    if any(type(item) is not int or not 0 <= item <= 65535 for item in ports):
-        raise ConfigError(f"Sing-box Source {path}.{value_field} must be a port or an array of ports")
     return [
         *(Predicate(rule_type, str(v), source_line=source_line) for v in ports),
-        *(Predicate(rule_type, _normalize_port_range(v, path, range_field), source_line=source_line)
-          for v in _string_values(rule, range_field, path)),
+        *(Predicate(rule_type, _normalize_port_range(v, path, range_field), source_line=source_line) for v in ranges),
     ]
 
 
@@ -332,9 +401,9 @@ def _normalize_port_range(value: str, path: str, field: str) -> str:
     return f"{start}-{end}"
 
 
-def _network_predicates(rule: dict[str, Any], path: str, source_line: int) -> list[Predicate]:
+def _network_predicates(values: tuple[str, ...], path: str, source_line: int) -> list[Predicate]:
     predicates: list[Predicate] = []
-    for value in _string_values(rule, "network", path):
+    for value in values:
         if value not in {"tcp", "udp", "icmp"}:
             raise ConfigError(f"Sing-box Source {path}.network contains an invalid network")
         if value == "icmp":
@@ -391,10 +460,7 @@ def _encode_source_predicate(predicate: Predicate, source_context: DialectContex
     rule_type, matcher = _canonical_source_form(normalized, source_context)
     options = predicate.options
     if source_context.dialect == "mihomo" and rule_type in {"IP-CIDR", "IP-CIDR6"} and "src" in options:
-        co_options = tuple(o for o in options if o != "src")
-        if co_options:
-            raise _UnsupportedTargetRule("ruleset.unsupported-target-option", f"Unsupported rule option {co_options[0]!r} for sing-box")
-        rule_type, options = "SRC-IP-CIDR", ()
+        rule_type, options = "SRC-IP-CIDR", tuple(o for o in options if o != "src")
     if options:
         raise _UnsupportedTargetRule("ruleset.unsupported-target-option", f"Unsupported rule option {options[0]!r} for sing-box")
     if rule_type in {"MATCH", "FINAL"}:
@@ -426,7 +492,7 @@ def _encode_source_predicate(predicate: Predicate, source_context: DialectContex
 
 def _encode_source_port(matcher: str, *, source: bool) -> dict[str, Any]:
     parts = [part.strip() for part in matcher.split(",")]
-    if not parts or any(not part for part in parts):
+    if any(not part for part in parts):
         raise _UnsupportedTargetRule("ruleset.unsupported-target-rule", f"Unsupported port matcher {matcher!r} for sing-box")
     rules = [_encode_source_port_part(part, source=source) for part in parts]
     return rules[0] if len(rules) == 1 else {"type": "logical", "mode": "or", "rules": rules}
@@ -440,29 +506,23 @@ def _encode_source_port_part(value: str, *, source: bool) -> dict[str, Any]:
     if (match := _HYPHEN_PORT_RE.fullmatch(value)) is not None:
         start, end = int(match.group(1)), int(match.group(2))
         if 0 <= start <= end <= 65535:
-            start_text = "" if start == 0 else str(start)
-            end_text = "" if end == 65535 else str(end)
-            if not start_text and not end_text:
-                start_text, end_text = "0", "65535"
-            return {range_field: f"{start_text}:{end_text}"}
+            formatted = "0:65535" if (start, end) == (0, 65535) else f"{start or ''}:{'' if end == 65535 else end}"
+            return {range_field: formatted}
     raise _UnsupportedTargetRule("ruleset.unsupported-target-rule", f"Unsupported port matcher {value!r} for sing-box")
 
 
 def _leading_dot_domain_suffix(expression: LogicalExpression) -> str | None:
-    if expression.operator.upper() != "AND" or len(expression.operands) != 2:
-        return None
-    suffix, negated = expression.operands
-    if (
-        isinstance(suffix, Predicate)
-        and suffix.rule_type == "DOMAIN-SUFFIX"
-        and not suffix.options
-        and suffix.matcher
-        and isinstance(negated, LogicalExpression)
-        and not negated.options
-        and negated.operator.upper() == "NOT"
-        and len(negated.operands) == 1
-    ):
-        domain = negated.operands[0]
-        if isinstance(domain, Predicate) and domain.rule_type == "DOMAIN" and not domain.options and domain.matcher == suffix.matcher:
-            return suffix.matcher
+    match expression:
+        case LogicalExpression(
+            operator=op,
+            operands=(
+                Predicate(rule_type="DOMAIN-SUFFIX", matcher=suffix, options=()),
+                LogicalExpression(
+                    operator=neg_op,
+                    operands=(Predicate(rule_type="DOMAIN", matcher=domain, options=()),),
+                    options=(),
+                ),
+            ),
+        ) if op.upper() == "AND" and neg_op.upper() == "NOT" and suffix and domain == suffix:
+            return suffix
     return None

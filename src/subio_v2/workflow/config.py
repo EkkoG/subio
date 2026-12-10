@@ -9,7 +9,6 @@ from typing import Annotated, Any, Literal
 from pydantic import (
     AfterValidator,
     BaseModel,
-    BeforeValidator,
     ConfigDict,
     Field,
     StrictBool,
@@ -264,25 +263,6 @@ class RemoteConfig(_ConfigModel):
     cache: RemoteCacheConfig = Field(default_factory=RemoteCacheConfig)
 
 
-class _RulesetEntry(_ConfigModel):
-    name: NonEmptyStr
-    url: NonBlankStr
-    type: StrictStr = "mihomo"
-    behavior: StrictStr = "classical"
-    format: StrictStr = "text"
-    user_agent: NonBlankStr | None = None
-
-
-def _coerce_ruleset(value: Any) -> RuleSetConfig:
-    if isinstance(value, RuleSetConfig):
-        return value
-    entry = _RulesetEntry.model_validate(value)
-    return RuleSetConfig(
-        name=entry.name, url=entry.url, dialect=entry.type,
-        behavior=entry.behavior, format=entry.format, user_agent=entry.user_agent,
-    )
-
-
 def _validate_and_freeze_selectors(value: Mapping[str, SelectorSpec]) -> Mapping[str, SelectorSpec]:
     for name, spec in value.items():
         for key in ("name_regex", "exclude_name_regex"):
@@ -296,9 +276,7 @@ class RunConfig(_ConfigModel):
     providers: tuple[ProviderConfig, ...] = Field(default=(), alias="provider")
     artifacts: tuple[ArtifactConfig, ...] = Field(default=(), alias="artifact")
     uploaders: tuple[UploaderConfig, ...] = Field(default=(), alias="uploader")
-    rulesets: tuple[Annotated[RuleSetConfig, BeforeValidator(_coerce_ruleset)], ...] = Field(
-        default=(), alias="ruleset"
-    )
+    rulesets: tuple[RuleSetConfig, ...] = Field(default=(), alias="ruleset")
     selectors: Annotated[Mapping[NonEmptyStr, SelectorSpec], AfterValidator(_validate_and_freeze_selectors)] = Field(
         default_factory=lambda: MappingProxyType({})
     )

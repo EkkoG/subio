@@ -119,7 +119,7 @@ def parse_argument_names(args: str) -> tuple[str, ...]:
     if not isinstance(args, str):
         raise ValueError("Invalid ruleset arguments: expected a comma-separated string")
     parts = tuple(part.strip() for part in args.split(","))
-    if not parts or any(not part for part in parts):
+    if any(not part for part in parts):
         raise ValueError("Invalid ruleset arguments: argument names cannot be empty")
     seen: set[str] = set()
     for name in parts:
@@ -258,8 +258,6 @@ class ClassicalRuleParser:
             if line.startswith(prefix):
                 return RuleComment(content=f"# {line[len(prefix):].strip()}".rstrip(), source_line=ctx.line_number)
         line = self._strip_inline_comment(line)
-        if not line:
-            return None
         if line.startswith("- "):
             ctx.fail("YAML list syntax is not valid text format")
         try:
@@ -284,7 +282,7 @@ class ClassicalRuleParser:
     def _parse_tokens(
         self, tokens: tuple[str, ...], ctx: _ParseCtx, *, subrule: bool, logic_depth: int,
     ) -> tuple[RuleExpression | None, object | None]:
-        if not tokens or not tokens[0]:
+        if not tokens[0]:
             ctx.fail("missing rule type")
 
         rule_type = _decode_token(tokens[0]).upper()
@@ -357,9 +355,7 @@ class ClassicalRuleParser:
                 child_tokens = split_rule_tokens(child, decode=False)
             except ValueError as exc:
                 ctx.fail(str(exc))
-            expression, binding = self._parse_tokens(child_tokens, child_ctx, subrule=True, logic_depth=next_depth)
-            if binding is not None:
-                ctx.fail("logical sub-rules cannot bind a policy")
+            expression, _ = self._parse_tokens(child_tokens, child_ctx, subrule=True, logic_depth=next_depth)
             if expression is None:
                 return None, None
             operands.append(expression)
