@@ -69,5 +69,6 @@ CODECS = (
             "reuse_versions": {4, 5, 6},
             "versions": {1, 2, 3, 4, 5, 6},
         },
+        supported_fields=("psk", "version", "reuse", "udp_port", "mode", "obfs", "obfs_host", "obfs_uri", "obfs_opts"),
     ),
 )

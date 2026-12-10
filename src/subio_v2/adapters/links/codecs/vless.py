@@ -1,12 +1,13 @@
 import urllib.parse
 
 from subio_v2.adapters.checks import (
+    TlsMode,
     check_allowed_option,
-    check_reality,
     check_transport,
     vless_security_requirements,
 )
 from subio_v2.adapters.links.codecs._base import (
+    LINK_TLS_FIELDS,
     LinkCodec,
     add_tls_params,
     add_transport_params,
@@ -88,13 +89,17 @@ def check(node: Node, proto_caps: dict, platform: str) -> list[IssueDraft]:
         vless_security_requirements(node)
         + check_transport(node, proto_caps, platform)
         + check_allowed_option(node.flow, proto_caps, "flows", label="Flow", field="flow", platform=platform, plural="flows")
-        + check_reality(node, proto_caps, platform)
     )
 
 
 CODEC = LinkCodec(
     Protocol.VLESS, frozenset({"dae", "v2rayn"}), build,
     schemes=frozenset({"vless"}), parse=parse, check=check,
+    supported_fields=frozenset({"uuid", "flow"}),
+    equivalent_defaults={"packet_encoding": frozenset({None, "xudp"})},
+    tls_mode=TlsMode.OPTIONAL,
+    supported_tls_fields=LINK_TLS_FIELDS | frozenset({"client_fingerprint", "reality_opts"}),
+    supports_transport=True,
     target_constraints={
         "dae": {"transports": {"tcp", "ws", "h2", "grpc"}, "features": {"reality"}, "flows": {"xtls-rprx-vision"}},
         "v2rayn": {"transports": {"tcp", "ws", "grpc", "h2", "http"}, "features": {"reality"}, "flows": {"xtls-rprx-vision"}},

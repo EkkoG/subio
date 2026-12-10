@@ -1,11 +1,9 @@
 from __future__ import annotations
 
-from subio_v2.adapters.checks import check_unsupported_fields
 from subio_v2.adapters.clash_family.codecs._base import StructuredClashProtocolCodec
 from subio_v2.adapters.clash_family.codecs._dialects import stash_fields
 from subio_v2.adapters.clash_family.codecs._fields import EmitPolicy, scalar_field, smux_group, tls_group
-from subio_v2.core.nodes import Node, Protocol
-from subio_v2.core.results import IssueDraft, IssueSeverity
+from subio_v2.core.nodes import Protocol
 
 
 class TrustTunnelCodec(StructuredClashProtocolCodec):
@@ -17,6 +15,23 @@ class TrustTunnelCodec(StructuredClashProtocolCodec):
         "username", "password", "quic", tls=True,
         exclude=("udp", "tfo", "dialer-proxy", "interface-name", "tls"),
     )
+    dropped_warning_fields = {
+        "stash": frozenset({
+            "health_check", "congestion_controller", "cwnd", "bbr_profile",
+            "max_connections", "min_streams", "max_streams",
+        }),
+    }
+    error_codes_by_target = {
+        "mihomo": {
+            "headers": "conversion.unconsumed-source-field",
+            "websocket": "conversion.unconsumed-source-field",
+        },
+        "stash": {
+            "headers": "conversion.unsupported-protocol-variant",
+            "websocket": "conversion.unsupported-protocol-variant",
+        },
+    }
+    stash_warn_smux = True
     fields = (
         scalar_field("username", default="", emit_policy=EmitPolicy.ALWAYS),
         scalar_field("password", default="", emit_policy=EmitPolicy.ALWAYS),
@@ -35,36 +50,6 @@ class TrustTunnelCodec(StructuredClashProtocolCodec):
     def normalize_stash(self, data: dict[str, object]) -> dict[str, object]:
         data.setdefault("udp", False)
         return data
-
-    def check(self, node: Node, proto_caps: dict, platform: str) -> list[IssueDraft]:
-        surge_code = (
-            "conversion.unsupported-protocol-variant"
-            if platform == "stash"
-            else "conversion.unconsumed-source-field"
-        )
-        warnings = check_unsupported_fields(
-            node,
-            ("headers", "websocket"),
-            message_template="Trust Tunnel field '{field}' is Surge-only",
-            severity=IssueSeverity.ERROR,
-            code=surge_code,
-        )
-        if platform == "stash":
-            warnings.extend(check_unsupported_fields(
-                node,
-                (
-                    "health_check",
-                    "congestion_controller",
-                    "cwnd",
-                    "bbr_profile",
-                    "max_connections",
-                    "min_streams",
-                    "max_streams",
-                    ("smux", node.smux.enabled),
-                ),
-                message_template="Trust Tunnel field '{field}' is Mihomo-only",
-            ))
-        return warnings
 
 
 CODEC = TrustTunnelCodec()

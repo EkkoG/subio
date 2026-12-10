@@ -10,7 +10,7 @@ from subio_v2.adapters.clash_family.codecs._dialects import (
 )
 from subio_v2.adapters.clash_family.codecs._fields import EmitPolicy, scalar_field, smux_group
 from subio_v2.core.nodes import Node, Protocol, ShadowsocksNode
-from subio_v2.core.results import IssueDraft, IssueSeverity
+from subio_v2.core.results import IssueDraft
 
 _STASH_PLUGIN_FIELDS = {
     "obfs": frozenset({"mode", "host"}),
@@ -68,22 +68,10 @@ class ShadowsocksCodec(StructuredClashProtocolCodec):
 
     def check(self, node: Node, proto_caps: dict, platform: str) -> list[IssueDraft]:
         assert isinstance(node, ShadowsocksNode)
-        warnings: list[IssueDraft] = []
-        if node.udp_port is not None:
-            warnings.append(IssueDraft(
-                IssueSeverity.ERROR,
-                "This target cannot preserve a separate UDP port",
-                "udp_port",
-                code="conversion.unsupported-platform-field",
-            ))
-        warnings.extend(check_cipher(node.cipher, proto_caps, platform, with_suggestion=True))
-        warnings.extend(
-            check_allowed_option(
-                node.plugin, proto_caps, "plugins",
-                label="Plugin", field="plugin", platform=platform, plural="plugins",
-            )
+        return check_cipher(node.cipher, proto_caps, platform, with_suggestion=True) + check_allowed_option(
+            node.plugin, proto_caps, "plugins",
+            label="Plugin", field="plugin", platform=platform, plural="plugins",
         )
-        return warnings
 
 
 CODEC = ShadowsocksCodec()

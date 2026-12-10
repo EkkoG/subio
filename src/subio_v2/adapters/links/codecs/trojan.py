@@ -1,7 +1,8 @@
 import urllib.parse
 
-from subio_v2.adapters.checks import check_reality, check_transport
+from subio_v2.adapters.checks import TlsMode, check_transport
 from subio_v2.adapters.links.codecs._base import (
+    LINK_TLS_FIELDS,
     LinkCodec,
     add_tls_params,
     add_transport_params,
@@ -13,7 +14,6 @@ from subio_v2.adapters.links.codecs._base import (
     parse_single_query,
 )
 from subio_v2.core.nodes import Node, Protocol, TrojanNode
-from subio_v2.core.results import IssueDraft, IssueSeverity
 
 
 def build(node: Node) -> str:
@@ -57,22 +57,13 @@ def parse(line: str) -> Node | None:
         return None
 
 
-def check(node: Node, proto_caps: dict, platform: str) -> list[IssueDraft]:
-    assert isinstance(node, TrojanNode)
-    warnings: list[IssueDraft] = []
-    if not node.tls.enabled:
-        warnings.append(IssueDraft(
-            IssueSeverity.ERROR, "Trojan links require TLS", "tls.enabled",
-            code="conversion.unsupported-platform-field",
-        ))
-    warnings.extend(check_transport(node, proto_caps, platform))
-    warnings.extend(check_reality(node, proto_caps, platform, protocol_label="Trojan"))
-    return warnings
-
-
 CODEC = LinkCodec(
     Protocol.TROJAN, frozenset({"dae", "v2rayn"}), build,
-    schemes=frozenset({"trojan"}), parse=parse, check=check,
+    schemes=frozenset({"trojan"}), parse=parse, check=check_transport,
+    supported_fields=frozenset({"password"}),
+    tls_mode=TlsMode.REQUIRED,
+    supported_tls_fields=LINK_TLS_FIELDS,
+    supports_transport=True,
     target_constraints={
         "dae": {"transports": {"tcp", "ws", "grpc"}},
         "v2rayn": {"transports": {"tcp", "ws", "h2", "grpc"}},

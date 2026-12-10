@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from subio_v2.adapters.checks import check_cipher, check_reality, check_smux, check_transport
+from subio_v2.adapters.checks import check_cipher, check_transport
 from subio_v2.adapters.clash_family.codecs._base import StructuredClashProtocolCodec
 from subio_v2.adapters.clash_family.codecs._dialects import (
     VMESS_CIPHERS,
@@ -61,8 +61,6 @@ class VmessCodec(StructuredClashProtocolCodec):
         return [
             *check_cipher(node.cipher, proto_caps, platform),
             *check_transport(node, proto_caps, platform, allow_mihomo_unknown=True),
-            *check_smux(node, proto_caps, platform),
-            *check_reality(node, proto_caps, platform, protocol_label="VMess"),
         ]
 
 

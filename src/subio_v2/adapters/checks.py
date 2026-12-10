@@ -1,7 +1,12 @@
-"""Shared checks composed by concrete target contracts."""
+"""Shared checks and declarative positive field projection composed by target contracts."""
 
-from collections.abc import Iterable, Mapping
-from typing import Any
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass, fields, is_dataclass
+from enum import StrEnum
+from types import MappingProxyType
+from typing import Any, Literal
 
 from subio_v2.core.nodes import (
     GRPC_MODES,
@@ -9,22 +14,214 @@ from subio_v2.core.nodes import (
     HttpVariant,
     Network,
     Node,
+    SmuxSettings,
     SnellNode,
     SurgePolicyOptions,
+    TLSSettings,
+    TransportSettings,
     TUICNode,
 )
 from subio_v2.core.results import IssueDraft, IssueSeverity
 
+_LIFECYCLE_AND_SPECIAL_FIELDS = frozenset({
+    "name", "type", "original_name", "extra", "source_extensions",
+    "source_provider", "source_context", "udp",
+})
+_TRANSPORT_PROJECTION_ATTRS = (
+    "path", "headers", "host", "method", "grpc_service_name",
+    "xhttp_mode", "max_early_data", "early_data_header_name",
+)
+
+
+def _field_names(obj: Any) -> tuple[str, ...]:
+    cls = obj if isinstance(obj, type) else type(obj)
+    if hasattr(cls, "model_fields"):
+        return tuple(cls.model_fields)
+    if is_dataclass(cls):
+        return tuple(f.name for f in fields(cls))
+    return ()
+
+
+class UdpMode(StrEnum):
+    BOTH = "both"
+    TRUE_ONLY = "true_only"
+    FALSE_ONLY = "false_only"
+    WARN_AUTOMATIC = "warn_automatic"
+    IGNORE = "ignore"
+
+
+class TlsMode(StrEnum):
+    NONE = "none"
+    OPTIONAL = "optional"
+    REQUIRED = "required"
+
+
+@dataclass(frozen=True)
+class FieldProjection:
+    supported_fields: frozenset[str] = frozenset()
+    dropped_warning_fields: frozenset[str] = frozenset()
+    grouped_ignored_fields: frozenset[str] = frozenset()
+    common_policy_fields: frozenset[str] = frozenset({"tfo", "mptcp", "dialer_proxy"})
+    equivalent_defaults: Mapping[str, frozenset[Any]] = MappingProxyType({})
+    error_codes: Mapping[str, str] = MappingProxyType({})
+    udp_mode: UdpMode = UdpMode.BOTH
+    udp_error_code: str = "conversion.unsupported-platform-field"
+    tls_mode: TlsMode = TlsMode.NONE
+    supported_tls_fields: frozenset[str] = frozenset()
+    warn_tls_fields: frozenset[str] = frozenset()
+    require_tls_enabled_for_subfields: bool = False
+    allow_matching_server_sni: bool = False
+    supports_transport: bool = False
+    supported_transport_fields: frozenset[str] = frozenset()
+    smux_mode: Literal["supported", "error", "warn_unconsumed", "ignore"] = "error"
+
+
+def _is_non_default_transport_attr(transport: TransportSettings, attr: str) -> bool:
+    value = getattr(transport, attr)
+    if attr == "method":
+        return value not in {None, "GET"}
+    if attr in {"headers", "host"}:
+        return bool(value)
+    return value is not None
+
+
+def project_node_fields(node: Node, proj: FieldProjection, target: str) -> list[IssueDraft]:
+    """Compare a node's active semantic fields against a target's positive projection."""
+    default = type(node)(name="__default__")
+    skip = _LIFECYCLE_AND_SPECIAL_FIELDS | proj.common_policy_fields | proj.supported_fields
+    issues: list[IssueDraft] = []
+    ignored: list[str] = []
+
+    for name in _field_names(node):
+        if name in skip:
+            continue
+        default_value = getattr(default, name)
+        if isinstance(default_value, (TLSSettings, TransportSettings, SmuxSettings)):
+            continue
+        value = getattr(node, name)
+        if name == "shadow_tls":
+            active = node.shadow_tls.enabled
+        elif name == "surge_options":
+            active = value != SurgePolicyOptions()
+        elif name == "keystore_id":
+            active = bool(value) and not ("private_key" in proj.supported_fields and bool(getattr(node, "private_key", None)))
+        elif name in proj.equivalent_defaults:
+            try:
+                active = value not in proj.equivalent_defaults[name]
+            except TypeError:
+                active = True
+        else:
+            active = value != default_value
+
+        if not active:
+            continue
+        if name in proj.grouped_ignored_fields:
+            ignored.append(name)
+        elif name in proj.dropped_warning_fields:
+            issues.append(IssueDraft(
+                IssueSeverity.WARNING, f"Field '{name}' is not supported by {target}",
+                name, code="conversion.unconsumed-source-field",
+            ))
+        else:
+            issues.append(IssueDraft(
+                IssueSeverity.ERROR, f"Node field cannot be represented by {target}: {name}",
+                name, code=proj.error_codes.get(name, "conversion.unsupported-platform-field"),
+            ))
+
+    if type(node.udp) is not bool:
+        issues.append(IssueDraft(IssueSeverity.ERROR, f"Node field cannot be represented by {target}: udp", "udp", code=proj.udp_error_code))
+    elif proj.udp_mode == UdpMode.TRUE_ONLY and not node.udp:
+        issues.append(IssueDraft(IssueSeverity.ERROR, f"Node field cannot be represented by {target}: udp", "udp", code=proj.udp_error_code))
+    elif proj.udp_mode == UdpMode.FALSE_ONLY and node.udp:
+        issues.append(IssueDraft(IssueSeverity.ERROR, f"Node field cannot be represented by {target}: udp", "udp", code=proj.udp_error_code))
+    elif proj.udp_mode == UdpMode.WARN_AUTOMATIC and not node.udp:
+        issues.append(IssueDraft(
+            IssueSeverity.WARNING,
+            "Surge VLESS enables XUDP automatically; UDP cannot be disabled per node",
+            "udp", code="conversion.automatic-udp",
+        ))
+
+    if isinstance(default_tls := getattr(default, "tls", None), TLSSettings):
+        tls = getattr(node, "tls", None)
+        if not isinstance(tls, TLSSettings) or (proj.tls_mode == TlsMode.NONE and tls != default_tls):
+            issues.append(IssueDraft(
+                IssueSeverity.ERROR, f"Node field cannot be represented by {target}: tls",
+                "tls", code="conversion.unsupported-platform-field",
+            ))
+        elif proj.tls_mode != TlsMode.NONE:
+            if proj.tls_mode == TlsMode.REQUIRED and not tls.enabled:
+                issues.append(IssueDraft(
+                    IssueSeverity.ERROR, f"TLS must be enabled on {target}",
+                    "tls.enabled", code="conversion.unsupported-platform-field",
+                ))
+            allowed_tls = frozenset() if (proj.require_tls_enabled_for_subfields and not tls.enabled) else proj.supported_tls_fields
+            for attr in _field_names(tls):
+                if attr == "enabled" or not getattr(tls, attr):
+                    continue
+                if attr == "server_name" and proj.allow_matching_server_sni and tls.server_name == node.server:
+                    continue
+                if attr in proj.warn_tls_fields:
+                    issues.append(IssueDraft(
+                        IssueSeverity.WARNING, f"TLS field '{attr}' is ignored by {target}",
+                        f"tls.{attr}", code="conversion.unsupported-platform-field",
+                    ))
+                elif attr not in allowed_tls:
+                    issues.append(IssueDraft(
+                        IssueSeverity.ERROR, f"TLS field cannot be represented by {target}: tls.{attr}",
+                        f"tls.{attr}", code="conversion.unsupported-platform-field",
+                    ))
+
+    if isinstance(getattr(default, "transport", None), TransportSettings):
+        transport = getattr(node, "transport", None)
+        if not isinstance(transport, TransportSettings):
+            issues.append(IssueDraft(
+                IssueSeverity.ERROR, f"Node field cannot be represented by {target}: transport",
+                "transport", code="conversion.unsupported-platform-field",
+            ))
+        else:
+            active_tr = [attr for attr in _TRANSPORT_PROJECTION_ATTRS if _is_non_default_transport_attr(transport, attr)]
+            if not proj.supports_transport:
+                if transport.network_value != "tcp" or active_tr:
+                    issues.append(IssueDraft(
+                        IssueSeverity.ERROR, f"Node field cannot be represented by {target}: transport",
+                        "transport", code="conversion.unsupported-platform-field",
+                    ))
+            else:
+                issues.extend(
+                    IssueDraft(
+                        IssueSeverity.ERROR, f"Transport field cannot be represented by {target}: transport.{attr}",
+                        f"transport.{attr}", code="conversion.unsupported-platform-field",
+                    )
+                    for attr in active_tr
+                    if attr not in proj.supported_transport_fields
+                )
+
+    if isinstance(smux := getattr(node, "smux", None), SmuxSettings) and smux.enabled:
+        if proj.smux_mode == "error":
+            issues.append(IssueDraft(
+                IssueSeverity.ERROR, f"Node field cannot be represented by {target}: smux",
+                "smux", code=proj.error_codes.get("smux", "conversion.unsupported-platform-field"),
+            ))
+        elif proj.smux_mode == "warn_unconsumed":
+            issues.append(IssueDraft(
+                IssueSeverity.WARNING, f"Field 'smux' is not supported by {target}",
+                "smux", code="conversion.unconsumed-source-field",
+            ))
+
+    if ignored:
+        issues.extend(ignored_fields(ignored, target))
+    return issues
+
 
 def extension_semantic_fields(extension: Mapping[str, Any]) -> tuple[str, ...]:
     """Return source-only semantic fields without exposing attachment metadata."""
-    fields = {str(f) for f in extension.get("semantic_fields", []) if isinstance(f, str) and f}
+    ext_fields = {str(f) for f in extension.get("semantic_fields", []) if isinstance(f, str) and f}
     if isinstance(params := extension.get("parameters", []), list):
-        fields.update(
+        ext_fields.update(
             item[0] for item in params
             if isinstance(item, (list, tuple)) and item and isinstance(item[0], str) and item[0]
         )
-    return tuple(sorted(fields))
+    return tuple(sorted(ext_fields))
 
 
 def grpc_parameters(node: Node, *, unsupported_target: str | None = None) -> list[IssueDraft]:
@@ -70,40 +267,8 @@ def network_features(node: Node, policy, target: str) -> list[IssueDraft]:
     ]
 
 
-def foreign_surge_options(node: Node) -> list[str]:
-    fields = []
-    if node.surge_options != SurgePolicyOptions():
-        fields.append("surge_options")
-    if node.shadow_tls.enabled:
-        fields.append("shadow_tls")
-    if getattr(node, "vmess_aead", False):
-        fields.append("vmess_aead")
-    if getattr(node, "always_use_connect", None) is not None:
-        fields.append("always_use_connect")
-    if getattr(node, "obfs_uri", None):
-        fields.append("obfs_uri")
-    return fields
-
-
 def unsupported_grpc_parameters(node: Node, target: str) -> list[IssueDraft]:
     return grpc_parameters(node, unsupported_target=target)
-
-
-def check_unsupported_fields(
-    node: Node,
-    fields: Iterable[str | tuple[str, Any]],
-    *,
-    message_template: str,
-    severity: IssueSeverity = IssueSeverity.WARNING,
-    code: str = "conversion.unconsumed-source-field",
-    include_false: frozenset[str] = frozenset(),
-) -> list[IssueDraft]:
-    issues: list[IssueDraft] = []
-    for entry in fields:
-        field, value = entry if isinstance(entry, tuple) else (entry, getattr(node, entry, None))
-        if value is not None and (field in include_false or value is not False):
-            issues.append(IssueDraft(severity, message_template.format(field=field), field, code=code))
-    return issues
 
 
 def check_http(node: HttpNode, proto_caps: dict, platform: str) -> list[IssueDraft]:
@@ -129,10 +294,10 @@ def wireguard_peer_keepalive(node: Node) -> list[IssueDraft]:
     )]
 
 
-def ignored_fields(fields: list[str], target: str) -> list[IssueDraft]:
-    if not fields:
+def ignored_fields(field_list: list[str], target: str) -> list[IssueDraft]:
+    if not field_list:
         return []
-    sorted_fields = sorted(fields)
+    sorted_fields = sorted(field_list)
     names = ", ".join(sorted_fields)
     noun = "field" if len(sorted_fields) == 1 else "fields"
     return [IssueDraft(
@@ -179,21 +344,6 @@ def check_transport(
     )]
 
 
-def check_reality(
-    node: Node, proto_caps: dict, platform: str, *, protocol_label: str | None = None,
-) -> list[IssueDraft]:
-    if not node.tls.reality_opts or "reality" in proto_caps.get("features", set()):
-        return []
-    msg = f"Reality is not supported for {protocol_label} on {platform}" if protocol_label else f"Reality is not supported by {platform}"
-    return [IssueDraft(IssueSeverity.ERROR, msg, "reality")]
-
-
-def check_smux(node: Node, proto_caps: dict, platform: str) -> list[IssueDraft]:
-    if not node.smux.enabled or "smux" in proto_caps.get("features", set()):
-        return []
-    return [IssueDraft(IssueSeverity.WARNING, f"SMUX is not supported by {platform} (ignored)", "smux")]
-
-
 def check_allowed_option(
     value: str | None, proto_caps: dict, caps_key: str, *, label: str, field: str, platform: str, plural: str,
 ) -> list[IssueDraft]:
@@ -207,7 +357,7 @@ def check_allowed_option(
 
 
 def check_snell_options(
-    node: SnellNode, proto_caps: dict, platform: str, *, check_default_version: bool = True, disallow_udp_port: bool = False,
+    node: SnellNode, proto_caps: dict, platform: str, *, check_default_version: bool = True,
 ) -> list[IssueDraft]:
     warnings: list[IssueDraft] = []
     version = node.version if node.version is not None else 1
@@ -228,11 +378,6 @@ def check_snell_options(
             warnings.append(IssueDraft(IssueSeverity.ERROR, f"Snell version {version} does not support obfs on {platform}", "obfs"))
     if node.reuse is not None and (reuse_versions := proto_caps.get("reuse_versions", set())) and version not in reuse_versions:
         warnings.append(IssueDraft(IssueSeverity.ERROR, f"Snell version {version} does not support reuse on {platform}", "reuse"))
-    if disallow_udp_port and node.udp_port is not None:
-        warnings.append(IssueDraft(
-            IssueSeverity.ERROR, f"Snell udp-port is not supported by {platform}",
-            "udp_port", code="conversion.unconsumed-source-field",
-        ))
     return warnings
 
 

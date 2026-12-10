@@ -7,10 +7,18 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any
 
+from subio_v2.adapters.checks import FieldProjection, TlsMode, UdpMode
 from subio_v2.core.nodes import Network, Node, Protocol, TLSSettings, TransportSettings
-from subio_v2.core.results import IssueDraft, IssueSeverity
+from subio_v2.core.results import IssueDraft
 
 LinkParser = Callable[[str], Node | None]
+
+LINK_TLS_FIELDS = frozenset({"server_name", "alpn", "skip_cert_verify"})
+LINK_TRANSPORT_FIELDS = frozenset({"path", "headers", "host", "grpc_service_name"})
+_LINK_IGNORED_FIELDS = frozenset({
+    "surge_options", "shadow_tls", "vmess_aead", "always_use_connect",
+    "obfs_uri", "interface_name", "users", "routing_mark",
+})
 
 
 @dataclass(frozen=True)
@@ -18,10 +26,32 @@ class LinkCodec:
     protocol: Protocol
     targets: frozenset[str]
     build: Callable[[Node], str]
-    check: Callable[[Node, Mapping[str, Any], str], list[IssueDraft]]
+    check: Callable[[Node, Mapping[str, Any], str], list[IssueDraft]] = lambda _n, _c, _p: []
     schemes: frozenset[str] = frozenset()
     parse: LinkParser | None = None
     target_constraints: Mapping[str, Mapping[str, Any]] = field(default_factory=lambda: MappingProxyType({}))
+    supported_fields: frozenset[str] = frozenset()
+    equivalent_defaults: Mapping[str, frozenset[Any]] = field(default_factory=lambda: MappingProxyType({}))
+    udp_mode: UdpMode = UdpMode.TRUE_ONLY
+    tls_mode: TlsMode = TlsMode.NONE
+    supported_tls_fields: frozenset[str] = frozenset()
+    allow_matching_server_sni: bool = False
+    supports_transport: bool = False
+    supported_transport_fields: frozenset[str] = LINK_TRANSPORT_FIELDS
+
+    @property
+    def projection(self) -> FieldProjection:
+        return FieldProjection(
+            supported_fields=frozenset({"server", "port"}) | self.supported_fields,
+            grouped_ignored_fields=_LINK_IGNORED_FIELDS,
+            equivalent_defaults={"ip_version": frozenset({None, "dual"}), **self.equivalent_defaults},
+            udp_mode=self.udp_mode,
+            tls_mode=self.tls_mode,
+            supported_tls_fields=self.supported_tls_fields,
+            allow_matching_server_sni=self.allow_matching_server_sni,
+            supports_transport=self.supports_transport,
+            supported_transport_fields=self.supported_transport_fields,
+        )
 
 
 def quote_name(name: str) -> str:
@@ -106,14 +136,6 @@ def decode_base64_unpadded(value: str, *, urlsafe: bool = False, validate: bool 
 
 def parse_link_name(url: urllib.parse.ParseResult, server: str | None, port: int | None) -> str:
     return urllib.parse.unquote(url.fragment) if url.fragment else f"{server}:{port}"
-
-
-def check_no_port_hopping(node: Node) -> list[IssueDraft]:
-    return [
-        IssueDraft(IssueSeverity.ERROR, "This link cannot preserve port hopping", attr, code="conversion.unsupported-platform-field")
-        for attr in ("ports", "hop_interval")
-        if getattr(node, attr) is not None
-    ]
 
 
 def parse_single_query(raw_query: str) -> dict[str, str] | None:

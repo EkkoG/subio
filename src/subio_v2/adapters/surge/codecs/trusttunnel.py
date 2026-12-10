@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from subio_v2.adapters.checks import check_unsupported_fields
+from subio_v2.adapters.checks import TlsMode, UdpMode
 from subio_v2.adapters.surge.codecs._base import SurgeUdpBehavior, _spec
 from subio_v2.adapters.surge.codecs._shared import (
     _parameter_bool,
@@ -11,8 +11,6 @@ from subio_v2.adapters.surge.codecs._shared import (
 from subio_v2.adapters.surge.syntax import SurgeProxyRecord
 from subio_v2.core.nodes import Node, Protocol, TrustTunnelNode
 from subio_v2.core.results import IssueDraft, IssueSeverity
-
-_MIHOMO_ONLY_FIELDS = ("health_check", "congestion_controller", "cwnd", "bbr_profile", "max_connections", "min_streams")
 
 
 def parse_trusttunnel(record: SurgeProxyRecord) -> TrustTunnelNode:
@@ -35,15 +33,9 @@ def parse_trusttunnel(record: SurgeProxyRecord) -> TrustTunnelNode:
 
 def check_trusttunnel(node: Node, _proto_caps: dict) -> list[IssueDraft]:
     assert isinstance(node, TrustTunnelNode)
-    warnings: list[IssueDraft] = []
     if node.max_streams is not None and (type(node.max_streams) is not int or node.max_streams <= 0):
-        warnings.append(IssueDraft(IssueSeverity.ERROR, "Trust Tunnel max_streams must be a positive integer", "max_streams", code="conversion.invalid-value"))
-    if node.udp:
-        warnings.append(IssueDraft(IssueSeverity.ERROR, "Surge Trust Tunnel does not support UDP", "udp", code="conversion.unsupported-protocol-variant"))
-    warnings.extend(check_unsupported_fields(
-        node, _MIHOMO_ONLY_FIELDS, message_template="Trust Tunnel field '{field}' is Mihomo-only",
-    ))
-    return warnings
+        return [IssueDraft(IssueSeverity.ERROR, "Trust Tunnel max_streams must be a positive integer", "max_streams", code="conversion.invalid-value")]
+    return []
 
 
 def emit_trust_tunnel(node: Node, _: dict[int, str]) -> list[str]:
@@ -65,5 +57,10 @@ CODECS = (
         "trust-tunnel", protocol=Protocol.TRUSTTUNNEL, check=check_trusttunnel,
         udp=SurgeUdpBehavior.UNSUPPORTED, parser=parse_trusttunnel, emitter=emit_trust_tunnel,
         consumed=("username", "password", "headers", "max-streams", "h3", "ws"),
+        supported_fields=("username", "password", "headers", "max_streams", "quic", "websocket"),
+        dropped_warning_fields=("health_check", "congestion_controller", "cwnd", "bbr_profile", "max_connections", "min_streams"),
+        udp_mode=UdpMode.FALSE_ONLY,
+        udp_error_code="conversion.unsupported-protocol-variant",
+        tls_mode=TlsMode.REQUIRED,
     ),
 )

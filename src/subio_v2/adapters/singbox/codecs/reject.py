@@ -22,10 +22,8 @@ def _parse_reject(data: dict[str, Any]) -> dict[str, Any]:
 
 
 def _check_reject(node: Node) -> list[str]:
-    unsupported = []
-    if isinstance(node, RejectNode) and node.mode != RejectMode.REJECT:
-        unsupported.append("mode")
-    return unsupported
+    assert isinstance(node, RejectNode)
+    return ["mode"] if node.mode != RejectMode.REJECT else []
 
 
 CODEC = SingBoxOutboundCodec(

@@ -3,7 +3,6 @@ from __future__ import annotations
 from subio_v2.adapters.surge.codecs._base import SurgeUdpBehavior, _spec
 from subio_v2.adapters.surge.codecs._shared import SurgeProtocolParseContext, _server_str, _SurgeEmissionError
 from subio_v2.core.nodes import Node, Protocol, SSHNode
-from subio_v2.core.results import IssueDraft, IssueSeverity
 
 
 def parse_ssh(context: SurgeProtocolParseContext) -> Node:
@@ -18,15 +17,6 @@ def parse_ssh(context: SurgeProtocolParseContext) -> Node:
         ] or None,
         udp=False,
     )
-
-
-def check_ssh(node: Node, _proto_caps: dict) -> list[IssueDraft]:
-    assert isinstance(node, SSHNode)
-    return [
-        IssueDraft(IssueSeverity.ERROR, "Surge cannot preserve this SSH setting", attr, code="conversion.unsupported-platform-field")
-        for attr in ("host_key", "host_key_algorithms", "private_key_passphrase")
-        if getattr(node, attr)
-    ]
 
 
 def emit_ssh(node: Node, node_keystore_map: dict[int, str]) -> list[str]:
@@ -52,9 +42,10 @@ def emit_ssh(node: Node, node_keystore_map: dict[int, str]) -> list[str]:
 
 CODECS = (
     _spec(
-        "ssh", protocol=Protocol.SSH, check=check_ssh, udp=SurgeUdpBehavior.UNSUPPORTED,
+        "ssh", protocol=Protocol.SSH, udp=SurgeUdpBehavior.UNSUPPORTED,
         parser=parse_ssh, emitter=emit_ssh,
         consumed=("username", "password", "private-key", "idle-timeout", "server-fingerprint"),
         multi=("server-fingerprint",), constraints={"auth_methods": {"password", "private_key"}},
+        supported_fields=("username", "password", "private_key", "keystore_id", "idle_timeout", "server_fingerprints"),
     ),
 )

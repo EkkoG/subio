@@ -15,11 +15,6 @@ from subio_v2.core.results import IssueDraft, IssueSeverity
 def check_wireguard(node: Node, constraints: dict) -> list[IssueDraft]:
     assert isinstance(node, WireguardNode)
     issues: list[IssueDraft] = []
-    if node.amnezia_wg_option:
-        issues.append(IssueDraft(IssueSeverity.ERROR,
-                           "Surge cannot represent AmneziaWG options",
-                           "amnezia_wg_option",
-                           code="conversion.unsupported-platform-field"))
     if isinstance(node.interface_ip, list):
         issues.append(IssueDraft(IssueSeverity.ERROR,
                            "Surge WireGuard self-ip must be a single address",
@@ -47,5 +42,11 @@ CODECS = (
         udp=SurgeUdpBehavior.AUTOMATIC,
         emitter=emit_wireguard,
         consumed=("section-name",),
+        supported_fields=(
+            "private_key", "public_key", "preshared_key", "interface_ip", "interface_ipv6",
+            "allowed_ips", "reserved", "mtu", "persistent_keepalive", "peers",
+            "remote_dns_resolve", "dns_servers",
+        ),
+        dropped_warning_fields=("workers", "refresh_server_ip_interval"),
     ),
 )

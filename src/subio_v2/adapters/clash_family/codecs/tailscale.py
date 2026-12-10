@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from typing import Any, Dict
 
-from subio_v2.adapters.checks import check_unsupported_fields
 from subio_v2.adapters.clash_family.codecs._base import StructuredClashProtocolCodec
 from subio_v2.adapters.clash_family.codecs._dialects import stash_fields
 from subio_v2.adapters.clash_family.codecs._fields import EmitPolicy, scalar_field, smux_group
@@ -10,13 +9,9 @@ from subio_v2.core.nodes import Node, Protocol, TailscaleNode
 from subio_v2.core.results import IssueDraft, IssueSeverity
 from subio_v2.protocols.validators import TAILSCALE_NONPORTABLE_EXIT_NODES
 
-_SURGE_ONLY_FIELDS = (
+_SURGE_ONLY_FIELDS = frozenset({
     "derp_only", "auto_add_magic_dns_rule", "idle_keepalive", "prefer_ipv6", "dns_servers", "mtu",
-)
-_STASH_UNSUPPORTED_FIELDS = (
-    "state_dir", "accept_routes", "exit_node_allow_lan_access",
-    *_SURGE_ONLY_FIELDS, "routing_mark",
-)
+})
 
 
 class TailscaleCodec(StructuredClashProtocolCodec):
@@ -31,6 +26,16 @@ class TailscaleCodec(StructuredClashProtocolCodec):
         "name", "type", "auth-key", "hostname", "control-url", "ephemeral", "exit-node",
         endpoint=False,
     )
+    extra_supported_fields = {"stash": frozenset({"exit_node_auto_fallback"})}
+    dropped_warning_fields = {
+        "mihomo": _SURGE_ONLY_FIELDS,
+        "stash": _SURGE_ONLY_FIELDS | frozenset({"state_dir", "accept_routes", "exit_node_allow_lan_access", "routing_mark"}),
+    }
+    error_codes = {
+        "interactive_login": "conversion.unsupported-auth-profile",
+        "exit_node_auto_fallback": "conversion.unsupported-protocol-variant",
+    }
+    stash_warn_smux = True
     fields = (
         scalar_field("hostname"),
         scalar_field("auth-key"),
@@ -59,56 +64,30 @@ class TailscaleCodec(StructuredClashProtocolCodec):
 
     def check(self, node: Node, proto_caps: dict, platform: str) -> list[IssueDraft]:
         assert isinstance(node, TailscaleNode)
-        warnings: list[IssueDraft] = []
-        label = "Stash" if platform == "stash" else "Mihomo"
-        if node.interactive_login:
-            warnings.append(IssueDraft(
-                IssueSeverity.ERROR,
-                f"Surge interactive-login references local identity state and cannot be converted to {label}",
-                "interactive_login",
-                code="conversion.unsupported-auth-profile",
-            ))
         if platform == "mihomo":
-            if node.exit_node_auto_fallback:
-                warnings.append(IssueDraft(
-                    IssueSeverity.ERROR,
-                    "Stash automatic exit-node fallback cannot be represented by Mihomo",
-                    "exit_node_auto_fallback",
-                    code="conversion.unsupported-protocol-variant",
-                ))
             if node.exit_node == "auto":
-                warnings.append(IssueDraft(
+                return [IssueDraft(
                     IssueSeverity.ERROR,
                     "Surge exit-node 'auto' only selects an unambiguous candidate and cannot be represented by Mihomo auto:any",
                     "exit_node",
                     code="conversion.unsupported-protocol-variant",
-                ))
-            unconsumed: tuple[str | tuple[str, Any], ...] = _SURGE_ONLY_FIELDS
-            msg_template = "Tailscale field '{field}' is Surge-only"
-        else:
-            if node.exit_node in TAILSCALE_NONPORTABLE_EXIT_NODES:
-                warnings.append(IssueDraft(
-                    IssueSeverity.ERROR,
-                    f"Tailscale exit-node selector '{node.exit_node}' has no equivalent Stash selection semantics",
-                    "exit_node",
-                    code="conversion.unsupported-protocol-variant",
-                ))
-            elif node.exit_node is None and not node.exit_node_auto_fallback:
-                warnings.append(IssueDraft(
-                    IssueSeverity.ERROR,
-                    "Omitting exit-node enables automatic selection in Stash, which differs from the source node",
-                    "exit_node_auto_fallback",
-                    code="conversion.unsupported-protocol-variant",
-                ))
-            unconsumed = (*_STASH_UNSUPPORTED_FIELDS, ("smux", node.smux.enabled))
-            msg_template = "Tailscale field '{field}' is not supported by Stash"
-        warnings.extend(check_unsupported_fields(
-            node,
-            unconsumed,
-            message_template=msg_template,
-            include_false=frozenset({"auto_add_magic_dns_rule"}),
-        ))
-        return warnings
+                )]
+            return []
+        if node.exit_node in TAILSCALE_NONPORTABLE_EXIT_NODES:
+            return [IssueDraft(
+                IssueSeverity.ERROR,
+                f"Tailscale exit-node selector '{node.exit_node}' has no equivalent Stash selection semantics",
+                "exit_node",
+                code="conversion.unsupported-protocol-variant",
+            )]
+        if node.exit_node is None and not node.exit_node_auto_fallback:
+            return [IssueDraft(
+                IssueSeverity.ERROR,
+                "Omitting exit-node enables automatic selection in Stash, which differs from the source node",
+                "exit_node_auto_fallback",
+                code="conversion.unsupported-protocol-variant",
+            )]
+        return []
 
 
 CODEC = TailscaleCodec()

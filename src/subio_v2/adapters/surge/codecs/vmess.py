@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-from subio_v2.adapters.checks import check_cipher, check_reality, check_transport
+from subio_v2.adapters.checks import TlsMode, check_cipher, check_transport
 from subio_v2.adapters.surge.codecs._base import SurgeUdpBehavior, _spec
 from subio_v2.adapters.surge.codecs._shared import SurgeProtocolParseContext, _emit_ws_transport, _server_str
 from subio_v2.adapters.surge.validation import SURGE_VMESS_CIPHERS
 from subio_v2.core.nodes import Node, Protocol, VmessNode
-from subio_v2.core.results import IssueDraft, IssueSeverity
+from subio_v2.core.results import IssueDraft
 
 
 def parse_vmess(context: SurgeProtocolParseContext) -> Node:
@@ -20,22 +20,7 @@ def parse_vmess(context: SurgeProtocolParseContext) -> Node:
 
 def check_vmess(node: Node, proto_caps: dict) -> list[IssueDraft]:
     assert isinstance(node, VmessNode)
-    issues = (
-        check_cipher(node.cipher, proto_caps, "surge")
-        + check_transport(node, proto_caps, "surge")
-        + check_reality(node, proto_caps, "surge", protocol_label="VMess")
-    )
-    if node.packet_encoding is not None:
-        issues.append(IssueDraft(
-            IssueSeverity.ERROR, "Surge cannot preserve this setting", "packet_encoding",
-            code="conversion.unsupported-platform-field",
-        ))
-    if node.global_padding:
-        issues.append(IssueDraft(
-            IssueSeverity.ERROR, "Surge cannot preserve this setting", "global_padding",
-            code="conversion.unsupported-platform-field",
-        ))
-    return issues
+    return check_cipher(node.cipher, proto_caps, "surge") + check_transport(node, proto_caps, "surge")
 
 
 def emit_vmess(node: Node, _: dict[int, str]) -> list[str]:
@@ -55,5 +40,9 @@ CODECS = (
         parser=parse_vmess, emitter=emit_vmess,
         consumed=("username", "encrypt-method", "vmess-aead", "tls", "ws", "ws-path", "ws-headers"),
         constraints={"ciphers": {"auto", *SURGE_VMESS_CIPHERS}, "transports": {"tcp", "ws"}},
+        supported_fields=("uuid", "alter_id", "cipher", "vmess_aead"),
+        tls_mode=TlsMode.OPTIONAL,
+        supports_transport=True,
+        supported_transport_fields=("path", "headers"),
     ),
 )

@@ -3,10 +3,10 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Collection, Mapping
 import copy
-from dataclasses import fields
 from types import MappingProxyType
-from typing import Any, Dict
+from typing import Any, Dict, Literal
 
+from subio_v2.adapters.checks import FieldProjection, TlsMode
 from subio_v2.adapters.clash_family.codecs._fields import ClashFieldSpec
 from subio_v2.adapters.clash_family.fields import (
     assign_extra,
@@ -15,10 +15,19 @@ from subio_v2.adapters.clash_family.fields import (
     parse_base_fields,
 )
 from subio_v2.core.dialect import DialectContext
-from subio_v2.core.nodes import BaseNode, Node, Protocol, TLSSettings
-from subio_v2.core.results import IssueDraft, IssueSeverity
+from subio_v2.core.nodes import BaseNode, Node, Protocol
+from subio_v2.core.results import IssueDraft
 from subio_v2.protocols import get_definition
 from subio_v2.protocols.spec import ProtocolSpec
+
+_CLASH_BASE_FIELDS = frozenset({"server", "port", "ip_version", "interface_name", "users", "routing_mark"})
+_CLASH_IGNORED_FIELDS = frozenset({
+    "surge_options", "shadow_tls", "vmess_aead", "always_use_connect", "obfs_uri",
+})
+_CLASH_TRANSPORT_ATTRS = frozenset({
+    "path", "headers", "host", "method", "grpc_service_name",
+    "max_early_data", "early_data_header_name",
+})
 
 
 class ClashProtocolCodec(ABC):
@@ -101,41 +110,94 @@ class ClashProtocolCodec(ABC):
 
 
 class StructuredClashProtocolCodec(ClashProtocolCodec):
-    """Codec whose handled, parse, and emit behavior share one field spec."""
+    """Codec whose handled, parse, emit, and field projection share one field spec."""
 
     fields: tuple[ClashFieldSpec, ...] = ()
     has_endpoint: bool = True
     default_udp: bool = True
+    extra_supported_fields: Mapping[str, frozenset[str]] = MappingProxyType({})
+    unsupported_fields: Mapping[str, frozenset[str]] = MappingProxyType({})
+    dropped_warning_fields: Mapping[str, frozenset[str]] = MappingProxyType({})
+    equivalent_defaults: Mapping[str, frozenset[Any]] = MappingProxyType({})
+    error_codes: Mapping[str, str] = MappingProxyType({})
+    error_codes_by_target: Mapping[str, Mapping[str, str]] = MappingProxyType({})
+    stash_warn_smux: bool = False
 
-    def check_tls_fields(
-        self,
-        node: Node,
-        target: str,
-        finalize_tls: Callable[[dict[str, Any], Node], Mapping[str, Any]],
-    ) -> list[IssueDraft]:
-        issues = []
-        tls = getattr(node, "tls", None)
-        if not isinstance(tls, TLSSettings):
-            return issues
-        for spec in self.fields:
-            if spec.node_attrs != frozenset({"tls"}):
-                continue
-            encoded = {"type": self.clash_type}
-            spec.emit_into(encoded, node, None)
-            represented = spec.parse_kwargs(finalize_tls(encoded, node))["tls"]
-            # Read back the final dialect fields through their owning codec.
-            for item in fields(tls):
-                if item.name in {"enabled", "sni_disabled"}:
-                    continue
-                value = getattr(tls, item.name)
-                if value and value != getattr(represented, item.name):
-                    issues.append(IssueDraft(
-                        IssueSeverity.ERROR,
-                        f"TLS field cannot be represented by {target}",
-                        f"tls.{item.name}",
-                        code="conversion.unsupported-platform-field",
-                    ))
-        return issues
+    def projection_for_target(self, target: str) -> FieldProjection:
+        field_attrs = frozenset(
+            attr
+            for spec in self.fields
+            if spec.tls_keys is None and spec.transport_keys is None and spec.node_attrs != frozenset({"smux"})
+            for attr in spec.node_attrs
+        )
+        extra = self.extra_supported_fields.get(target, frozenset()) | self.extra_supported_fields.get("*", frozenset())
+        unsupported = self.unsupported_fields.get(target, frozenset())
+        dropped = self.dropped_warning_fields.get(target, frozenset())
+        features = self.constraints_for_target(target).get("features", set())
+
+        tls_spec = next((spec for spec in self.fields if spec.tls_keys is not None), None)
+        if tls_spec is None or tls_spec.tls_keys is None:
+            tls_mode = TlsMode.NONE
+            supported_tls: frozenset[str] = frozenset()
+        else:
+            tls_mode = TlsMode.REQUIRED if tls_spec.tls_required else TlsMode.OPTIONAL
+            sni_key = "servername" if self.clash_type in {"vmess", "vless"} else "sni"
+            stash_allowed = self.fields_for_dialect("stash") if target == "stash" else frozenset()
+            stash_key_map = {
+                "fingerprint": "server-cert-fingerprint",
+                "servername": "sni",
+                **{dst: src for src, dst in self.stash_aliases.items()},
+            }
+            supported_tls = frozenset(
+                attr
+                for attr, key in (
+                    ("server_name", sni_key),
+                    ("alpn", "alpn"),
+                    ("skip_cert_verify", "skip-cert-verify"),
+                    ("certificate_sha256", "fingerprint"),
+                    ("client_fingerprint", "client-fingerprint"),
+                    ("verify_name", "name-cert-verify"),
+                    ("reality_opts", "reality-opts"),
+                    ("ech_opts", "ech-opts"),
+                    ("certificate", "certificate"),
+                    ("private_key", "private-key"),
+                )
+                if key in tls_spec.tls_keys
+                and (attr != "reality_opts" or "reality" in features)
+                and (attr != "ech_opts" or target == "mihomo")
+                and (
+                    target != "stash"
+                    or (
+                        key not in {"certificate", "name-cert-verify"}
+                        and stash_key_map.get(key, key) in stash_allowed
+                    )
+                )
+            )
+
+        tr_spec = next((spec for spec in self.fields if spec.transport_keys is not None), None)
+        tr_fields = (
+            _CLASH_TRANSPORT_ATTRS | (frozenset({"xhttp_mode"}) if "xhttp-opts" in (tr_spec.transport_keys or ()) else frozenset())
+            if tr_spec is not None
+            else frozenset()
+        )
+        smux_mode: Literal["supported", "error", "warn_unconsumed", "ignore"] = (
+            "supported"
+            if "smux" in features
+            else ("warn_unconsumed" if target == "stash" and self.stash_warn_smux else "ignore")
+        )
+        return FieldProjection(
+            supported_fields=(_CLASH_BASE_FIELDS | field_attrs | extra) - unsupported - dropped,
+            dropped_warning_fields=dropped,
+            grouped_ignored_fields=_CLASH_IGNORED_FIELDS,
+            equivalent_defaults={"obfs_uri": frozenset({None, ""}), **self.equivalent_defaults},
+            error_codes={**self.error_codes, **self.error_codes_by_target.get(target, {})},
+            tls_mode=tls_mode,
+            supported_tls_fields=supported_tls,
+            require_tls_enabled_for_subfields=True,
+            supports_transport=tr_spec is not None,
+            supported_transport_fields=tr_fields,
+            smux_mode=smux_mode,
+        )
 
     @property
     def consumed_keys(self) -> frozenset[str]:

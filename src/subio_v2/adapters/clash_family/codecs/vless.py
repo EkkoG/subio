@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from subio_v2.adapters.checks import check_allowed_option, check_reality, check_transport
+from subio_v2.adapters.checks import check_allowed_option, check_transport
 from subio_v2.adapters.clash_family.codecs._base import StructuredClashProtocolCodec
 from subio_v2.adapters.clash_family.codecs._dialects import stash_fields
 from subio_v2.adapters.clash_family.codecs._fields import (
@@ -53,7 +53,6 @@ class VlessCodec(StructuredClashProtocolCodec):
                 node.flow, proto_caps, "flows",
                 label="Flow", field="flow", platform=platform, plural="flows",
             ),
-            *check_reality(node, proto_caps, platform),
         ]
 
 

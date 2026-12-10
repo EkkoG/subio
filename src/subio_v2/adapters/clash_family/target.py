@@ -1,15 +1,14 @@
 """Clash-family contracts own validation and final dialect encoding."""
 
 import subio_v2.adapters.clash_family.codecs as clash_registry
-from subio_v2.adapters.clash_family.codecs._base import StructuredClashProtocolCodec
 from subio_v2.adapters.checks import (
-    foreign_surge_options,
-    ignored_fields,
     network_features,
+    project_node_fields,
     unsupported_grpc_parameters,
 )
+from subio_v2.adapters.clash_family.codecs._base import StructuredClashProtocolCodec
 from subio_v2.adapters.clash_family.dialect import post_descriptor_emit
-from subio_v2.adapters.clash_family.stash import normalize_stash_common, post_stash_emit
+from subio_v2.adapters.clash_family.stash import post_stash_emit
 from subio_v2.adapters.contracts import NodeTargetCodec, TargetAdapter
 from subio_v2.core.dialect import DialectContext
 from subio_v2.core.nodes import Node, Protocol
@@ -21,6 +20,11 @@ def make_target(target: str, policy) -> TargetAdapter:
 
     def bind(protocol_codec):
         constraints = protocol_codec.constraints_for_target(target)
+        projection = (
+            protocol_codec.projection_for_target(target)
+            if isinstance(protocol_codec, StructuredClashProtocolCodec)
+            else None
+        )
 
         def finalize(output, node: Node):
             output, dropped = post_descriptor_emit(
@@ -38,47 +42,31 @@ def make_target(target: str, policy) -> TargetAdapter:
         def encode(node: Node, _):
             return finalize(protocol_codec.emit_clash(node, context), node)
 
-        protocol_check = protocol_codec.checker_for_target(target)
-
-        def finalize_tls(data, node: Node):
-            output, _ = finalize(data, node)
-            return normalize_stash_common(output) if target == "stash" else output
-
-        def check(node: Node):
-            issues = protocol_check(node)
-            if isinstance(protocol_codec, StructuredClashProtocolCodec):
-                issues.extend(protocol_codec.check_tls_fields(
-                    node, target, finalize_tls,
-                ))
+        def common(node: Node) -> list[IssueDraft]:
+            issues = (
+                project_node_fields(node, projection, target)
+                if projection is not None
+                else []
+            ) + network_features(node, policy, target)
+            if target == "stash" and node.dialer_proxy and node.interface_name:
+                issues.append(
+                    IssueDraft(
+                        IssueSeverity.ERROR,
+                        "Stash dialer-proxy cannot be combined with interface-name",
+                        "dialer_proxy",
+                        code="conversion.unsupported-field-combination",
+                    )
+                )
             return issues
 
         return NodeTargetCodec(
             protocol_codec.protocol,
-            check,
+            protocol_codec.checker_for_target(target),
             encode,
             constraints,
             precheck=lambda node: unsupported_grpc_parameters(node, target),
             check_common=common,
         )
-
-    def common(node: Node) -> list[IssueDraft]:
-        issues = ignored_fields(foreign_surge_options(node), target) + network_features(
-            node, policy, target
-        )
-        if getattr(getattr(node, "tls", None), "sni_disabled", False):
-            issues.append(IssueDraft(IssueSeverity.ERROR,
-                "This target cannot preserve the SNI disable setting", "tls.sni_disabled",
-                code="conversion.unsupported-platform-field"))
-        if target == "stash" and node.dialer_proxy and node.interface_name:
-            issues.append(
-                IssueDraft(
-                    IssueSeverity.ERROR,
-                    "Stash dialer-proxy cannot be combined with interface-name",
-                    "dialer_proxy",
-                    code="conversion.unsupported-field-combination",
-                )
-            )
-        return issues
 
     return TargetAdapter(
         context,

@@ -1,19 +1,9 @@
 from __future__ import annotations
 
-from subio_v2.adapters.surge.codecs._base import (
-    SurgeUdpBehavior,
-    _spec,
-)
-from subio_v2.adapters.surge.codecs._shared import (
-    SurgeProtocolParseContext,
-    _server_str,
-)
-from subio_v2.core.nodes import (
-    AnyTLSNode,
-    Node,
-    Protocol,
-)
-from subio_v2.core.results import IssueDraft, IssueSeverity
+from subio_v2.adapters.checks import TlsMode
+from subio_v2.adapters.surge.codecs._base import SurgeUdpBehavior, _spec
+from subio_v2.adapters.surge.codecs._shared import SurgeProtocolParseContext, _server_str
+from subio_v2.core.nodes import AnyTLSNode, Node, Protocol
 
 
 def parse_anytls(context: SurgeProtocolParseContext) -> Node:
@@ -37,14 +27,6 @@ def emit_anytls(node: Node, _: dict[int, str]) -> list[str]:
     return parts
 
 
-def check(node: Node, _: dict) -> list[IssueDraft]:
-    return [IssueDraft(
-        IssueSeverity.ERROR, "Surge cannot preserve this AnyTLS session field", attr,
-        code="conversion.unsupported-platform-field",
-    ) for attr in ("min_idle_session", "idle_session_timeout", "idle_session_check_interval")
-        if getattr(node, attr) is not None]
-
-
 CODECS = (
     _spec(
         "anytls",
@@ -52,7 +34,8 @@ CODECS = (
         udp=SurgeUdpBehavior.AUTOMATIC,
         parser=parse_anytls,
         emitter=emit_anytls,
-        check=check,
         consumed=("password", "reuse"),
+        supported_fields=("password", "reuse"),
+        tls_mode=TlsMode.REQUIRED,
     ),
 )

@@ -1,6 +1,6 @@
+from subio_v2.adapters.checks import TlsMode, UdpMode
 from subio_v2.adapters.links.codecs._base import LinkCodec, build_uri, format_userinfo
 from subio_v2.core.nodes import HttpNode, HttpVariant, Node, Protocol
-from subio_v2.core.results import IssueDraft, IssueSeverity
 
 
 def build(node: Node) -> str:
@@ -12,38 +12,14 @@ def build(node: Node) -> str:
     )
 
 
-def check(node: Node, _constraints: dict, target: str) -> list[IssueDraft]:
-    assert isinstance(node, HttpNode)
-    issues: list[IssueDraft] = []
-    if node.variant == HttpVariant.H2_CONNECT:
-        issues.append(IssueDraft(IssueSeverity.ERROR, f"HTTP/2 CONNECT is not supported by {target}", "variant"))
-    elif node.tls.enabled:
-        tls = node.tls
-        unsupported = [
-            label
-            for present, label in (
-                (bool(tls.server_name and tls.server_name != node.server), "sni"),
-                (tls.skip_cert_verify, "skip-cert-verify"),
-                (bool(tls.alpn), "alpn"),
-                (bool(tls.reality_opts), "reality-opts"),
-            )
-            if present
-        ]
-        if unsupported:
-            issues.append(IssueDraft(
-                IssueSeverity.ERROR,
-                f"HTTP TLS options cannot be represented by {target}: {', '.join(unsupported)}",
-                unsupported[0],
-            ))
-    if node.headers:
-        issues.append(IssueDraft(
-            IssueSeverity.ERROR, "HTTP links cannot preserve required headers",
-            "headers", code="conversion.unsupported-platform-field",
-        ))
-    return issues
-
-
 CODEC = LinkCodec(
-    Protocol.HTTP, frozenset({"dae"}), build, check=check,
+    Protocol.HTTP,
+    frozenset({"dae"}),
+    build,
     target_constraints={"dae": {"features": {"tls"}}},
+    supported_fields=frozenset({"username", "password"}),
+    equivalent_defaults={"variant": frozenset({HttpVariant.AUTO, HttpVariant.HTTP, HttpVariant.HTTPS})},
+    udp_mode=UdpMode.BOTH,
+    tls_mode=TlsMode.OPTIONAL,
+    allow_matching_server_sni=True,
 )

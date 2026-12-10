@@ -40,6 +40,7 @@ CODECS = (
             constraints={
                 "modes": {"reject", "reject-drop", "reject-no-drop", "reject-tinygif"}
             },
+            supported_fields=("mode",),
         )
         for keyword in (
             "reject",

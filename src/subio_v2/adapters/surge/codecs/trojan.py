@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-from subio_v2.adapters.checks import check_reality, check_transport
+from subio_v2.adapters.checks import TlsMode, check_transport
 from subio_v2.adapters.surge.codecs._base import SurgeUdpBehavior, _spec
 from subio_v2.adapters.surge.codecs._shared import SurgeProtocolParseContext, _emit_ws_transport, _server_str
 from subio_v2.core.nodes import Node, Protocol, TrojanNode
-from subio_v2.core.results import IssueDraft, IssueSeverity
+from subio_v2.core.results import IssueDraft
 
 
 def parse_trojan(context: SurgeProtocolParseContext) -> Node:
@@ -17,10 +17,7 @@ def parse_trojan(context: SurgeProtocolParseContext) -> Node:
 
 def check_trojan(node: Node, proto_caps: dict) -> list[IssueDraft]:
     assert isinstance(node, TrojanNode)
-    warnings: list[IssueDraft] = []
-    if not node.tls.enabled:
-        warnings.append(IssueDraft(IssueSeverity.ERROR, "Surge Trojan requires TLS", "tls.enabled", code="conversion.unsupported-platform-field"))
-    return warnings + check_transport(node, proto_caps, "surge") + check_reality(node, proto_caps, "surge", protocol_label="Trojan")
+    return check_transport(node, proto_caps, "surge")
 
 
 def emit_trojan(node: Node, _: dict[int, str]) -> list[str]:
@@ -35,5 +32,9 @@ CODECS = (
         "trojan", protocol=Protocol.TROJAN, check=check_trojan, udp=SurgeUdpBehavior.AUTOMATIC,
         parser=parse_trojan, emitter=emit_trojan,
         consumed=("password", "ws", "ws-path", "ws-headers"), constraints={"transports": {"tcp", "ws"}},
+        supported_fields=("password",),
+        tls_mode=TlsMode.REQUIRED,
+        supports_transport=True,
+        supported_transport_fields=("path", "headers"),
     ),
 )

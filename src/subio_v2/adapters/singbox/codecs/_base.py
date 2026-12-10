@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import fields, replace
 from typing import Any
 
+from subio_v2.adapters.checks import FieldProjection, TlsMode, UdpMode, project_node_fields
 from subio_v2.adapters.singbox.codecs._fields import (
     _COMMON_KEYS,
     _ENDPOINT_COMMON_NODE_FIELDS,
@@ -18,7 +18,7 @@ from subio_v2.adapters.singbox.codecs._fields import (
     _optional_string,
     _parse_network,
 )
-from subio_v2.core.nodes import BaseNode, Node, Protocol, TLSSettings, TransportSettings
+from subio_v2.core.nodes import BaseNode, Node, Protocol
 from subio_v2.core.results import IssueDraft, IssueSeverity
 from subio_v2.core.validation import validate_node
 from subio_v2.protocols import get_definition
@@ -26,10 +26,8 @@ from subio_v2.protocols import get_definition
 _ENDPOINT_KEYS = frozenset({"server", "server_port"})
 _COMMON_NODE_FIELDS = _ENDPOINT_COMMON_NODE_FIELDS | frozenset({"server", "port"})
 _MINIMAL_NODE_FIELDS = frozenset({"name", "type"}) | _LIFECYCLE_FIELDS
-_ADVANCED_TLS_ATTRS = (
-    "client_fingerprint", "reality_opts", "ech_opts", "certificate",
-    "private_key", "verify_name", "certificate_sha256", "client_cert_ref",
-)
+_SINGBOX_TLS_FIELDS = frozenset({"server_name", "alpn", "skip_cert_verify", "sni_disabled"})
+_COMMON_POLICY_FIELDS = frozenset({"tfo", "mptcp", "dialer_proxy"})
 
 
 class _SingBoxCodecBase:
@@ -38,33 +36,16 @@ class _SingBoxCodecBase:
     node_class: type[BaseNode]
     allowed_keys: frozenset[str]
     allowed_node_fields: frozenset[str]
+    projection: FieldProjection
     _issue_target: str = "sing-box"
 
-    def _unsupported_non_default_fields(self, node: BaseNode, *, normalize_tcp_method: bool = False) -> list[str]:
-        default = self.node_class(name="__singbox_default__")
-        unsupported = []
-        for item in fields(node):
-            if item.name in self.allowed_node_fields:
-                continue
-            value = getattr(node, item.name)
-            if (
-                normalize_tcp_method
-                and isinstance(value, TransportSettings)
-                and value.network_value == "tcp"
-                and value.method is None
-            ):
-                value = replace(value, method="GET")
-            if value != getattr(default, item.name):
-                unsupported.append(item.name)
-        return unsupported
-
     @staticmethod
-    def _check_common_option_types(node: BaseNode, *, include_udp: bool) -> list[str]:
+    def _check_common_option_types(node: BaseNode) -> list[str]:
         unsupported: list[str] = []
         if node.routing_mark is not None and not _is_uint32(node.routing_mark):
             unsupported.append("routing_mark")
         unsupported.extend(_check_opt_strings(node, ("dialer_proxy", "interface_name")))
-        unsupported.extend(_check_bools(node, ("udp", "tfo", "mptcp") if include_udp else ("tfo", "mptcp")))
+        unsupported.extend(_check_bools(node, ("tfo", "mptcp")))
         return unsupported
 
     def _build_issues(self, unsupported: list[str]) -> list[IssueDraft]:
@@ -124,6 +105,14 @@ class SingBoxOutboundCodec(_SingBoxCodecBase):
         self.allowed_keys = base_keys | protocol_keys | (_ENDPOINT_KEYS if endpoint else frozenset())
         base_fields = _COMMON_NODE_FIELDS if common_options else _MINIMAL_NODE_FIELDS
         self.allowed_node_fields = base_fields | allowed_node_fields
+        has_tls = "tls" in self.allowed_node_fields
+        self.projection = FieldProjection(
+            supported_fields=self.allowed_node_fields - {"tls", "udp"},
+            common_policy_fields=_COMMON_POLICY_FIELDS if common_options else frozenset(),
+            udp_mode=UdpMode.FALSE_ONLY if tcp_only else (UdpMode.BOTH if network else UdpMode.TRUE_ONLY),
+            tls_mode=(TlsMode.REQUIRED if force_tls else TlsMode.OPTIONAL) if has_tls else TlsMode.NONE,
+            supported_tls_fields=_SINGBOX_TLS_FIELDS if has_tls else frozenset(),
+        )
 
     def parse(self, data: dict[str, Any]) -> Node:
         udp = False if self.tcp_only else (_parse_network(data) if self.network else True)
@@ -136,17 +125,13 @@ class SingBoxOutboundCodec(_SingBoxCodecBase):
         return self.node_class(**kwargs)
 
     def check(self, node: Node) -> list[IssueDraft]:
-        unsupported = self._unsupported_non_default_fields(node, normalize_tcp_method=True)
-        if (self.tcp_only and node.udp) or (not self.tcp_only and not self.network and not node.udp):
-            unsupported.append("udp")
-        if isinstance(tls := getattr(node, "tls", None), TLSSettings):
-            unsupported.extend(f"tls.{name}" for name in _ADVANCED_TLS_ATTRS if getattr(tls, name))
-            if self.force_tls and not tls.enabled:
-                unsupported.append("tls.enabled")
+        issues = project_node_fields(node, self.projection, self._issue_target)
+        extra = list(self.check_fields(node))
         if self.common_options:
-            unsupported.extend(self._check_common_option_types(node, include_udp=True))
-        unsupported.extend(self.check_fields(node))
-        return self._build_issues(unsupported)
+            extra.extend(self._check_common_option_types(node))
+        seen = {issue.field for issue in issues}
+        issues.extend(i for i in self._build_issues(extra) if i.field not in seen)
+        return issues
 
     def encode(self, node: Node) -> dict[str, Any]:
         out = self._require_valid_node(node)
@@ -164,13 +149,20 @@ class SingBoxEndpointCodec(_SingBoxCodecBase):
     expected_udp: bool
     _issue_target = "sing-box endpoint"
 
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        cls.projection = FieldProjection(
+            supported_fields=cls.allowed_node_fields - {"udp"},
+            common_policy_fields=_COMMON_POLICY_FIELDS,
+            udp_mode=UdpMode.TRUE_ONLY if cls.expected_udp else UdpMode.FALSE_ONLY,
+        )
+
     def check(self, node: Node) -> list[IssueDraft]:
-        unsupported = self._unsupported_non_default_fields(node)
-        unsupported.extend(self._check_common_option_types(node, include_udp=False))
-        if node.udp is not self.expected_udp:
-            unsupported.append("udp")
-        unsupported.extend(self._check_protocol(node))
-        return self._build_issues(unsupported)
+        issues = project_node_fields(node, self.projection, self._issue_target)
+        extra = [*self._check_common_option_types(node), *self._check_protocol(node)]
+        seen = {issue.field for issue in issues}
+        issues.extend(i for i in self._build_issues(extra) if i.field not in seen)
+        return issues
 
     def _check_protocol(self, node: Node) -> list[str]:
         return []

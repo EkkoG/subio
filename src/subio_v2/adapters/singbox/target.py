@@ -1,11 +1,6 @@
 """Bind sing-box node contracts without changing document tag ownership."""
 
-from subio_v2.adapters.checks import (
-    foreign_surge_options,
-    ignored_fields,
-    network_features,
-    unsupported_grpc_parameters,
-)
+from subio_v2.adapters.checks import network_features, unsupported_grpc_parameters
 from subio_v2.adapters.contracts import NodeTargetCodec, TargetAdapter
 from subio_v2.adapters.singbox.codecs import SINGBOX_ENDPOINT_CODECS, SINGBOX_OUTBOUND_CODECS
 from subio_v2.core.dialect import DialectContext
@@ -17,10 +12,7 @@ def make_target(policy) -> TargetAdapter:
         return unsupported_grpc_parameters(node, "sing-box")
 
     def common(node: Node):
-        fields = foreign_surge_options(node)
-        if node.users:
-            fields.append("users")
-        return ignored_fields(fields, "sing-box") + network_features(node, policy, "sing-box")
+        return network_features(node, policy, "sing-box")
 
     def bind(codec, section):
         return NodeTargetCodec(

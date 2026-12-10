@@ -18,6 +18,7 @@ class TUICCodec(StructuredClashProtocolCodec):
         "version", "uuid", "password", "token", "ports", "hop-interval", tls=True,
     )
     target_constraints = {target: {"versions": {4, 5}} for target in ("mihomo", "stash")}
+    extra_supported_fields = {"*": frozenset({"version"})}
     fields = (
         scalar_field("token", emit_policy=EmitPolicy.TRUTHY),
         scalar_field("uuid", emit_policy=EmitPolicy.TRUTHY),

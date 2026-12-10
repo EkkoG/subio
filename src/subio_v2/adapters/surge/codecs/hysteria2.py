@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from subio_v2.adapters.checks import check_hysteria2 as _check_hysteria2
+from subio_v2.adapters.checks import TlsMode, check_hysteria2 as _check_hysteria2
 from subio_v2.adapters.surge.codecs._base import SurgeUdpBehavior, _spec
 from subio_v2.adapters.surge.codecs._shared import SurgeProtocolParseContext, _server_str
 from subio_v2.core.nodes import Hysteria2Node, Node, Protocol
@@ -66,5 +66,7 @@ CODECS = (
             ("obfs-password", "salamander-password/gecko-password"),
         ),
         constraints={"features": {"obfs"}, "obfs_modes": {"salamander", "gecko"}},
+        supported_fields=("password", "ports", "hop_interval", "up", "down", "obfs", "obfs_password"),
+        tls_mode=TlsMode.REQUIRED,
     ),
 )

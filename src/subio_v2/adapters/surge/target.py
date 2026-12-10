@@ -1,19 +1,18 @@
 """Surge contracts bind validation to the actual policy emitter."""
 
 from subio_v2.adapters.checks import (
-    ignored_fields,
     network_features,
+    project_node_fields,
     unsupported_grpc_parameters,
 )
 from subio_v2.adapters.contracts import NodeTargetCodec, TargetAdapter
 from subio_v2.adapters.surge.codecs import SURGE_PROTOCOL_CODECS
-from subio_v2.adapters.surge.codecs._base import SurgeUdpBehavior
 from subio_v2.adapters.surge.validation import (
     SURGE_RESERVED_POLICY_NAMES,
     validate_surge_common,
 )
 from subio_v2.core.dialect import DialectContext
-from subio_v2.core.nodes import Node, Protocol, TransportSettings
+from subio_v2.core.nodes import Node, Protocol
 from subio_v2.core.results import IssueDraft, IssueSeverity
 
 
@@ -28,6 +27,11 @@ def make_target(policy) -> TargetAdapter:
         def check(node):
             return codec.check(node, codec.target_constraints)
 
+        def common(node: Node) -> list[IssueDraft]:
+            return project_node_fields(node, codec.projection_for(node), "surge") + network_features(
+                node, policy, "surge"
+            )
+
         return NodeTargetCodec(
             codec.protocol,
             check,
@@ -35,46 +39,6 @@ def make_target(policy) -> TargetAdapter:
             codec.target_constraints,
             precheck=precheck,
             check_common=common,
-        )
-
-    def common(node: Node) -> list[IssueDraft]:
-        issues = []
-        fields = []
-        if getattr(getattr(node, "smux", None), "enabled", False):
-            fields.append("smux")
-        transport = getattr(node, "transport", None)
-        if isinstance(transport, TransportSettings):
-            if transport.method not in {None, "GET"}:
-                fields.append("transport.method")
-            for attr in ("max_early_data", "early_data_header_name"):
-                if getattr(transport, attr) is not None:
-                    fields.append(f"transport.{attr}")
-        codec = SURGE_PROTOCOL_CODECS[node.type]
-        automatic_udp = codec.udp_behavior == SurgeUdpBehavior.AUTOMATIC or (
-            codec.udp_behavior == SurgeUdpBehavior.VERSIONED and (node.version or 1) >= 3
-        )
-        if automatic_udp and node.type != Protocol.VLESS and node.udp is False:
-            fields.append("udp")
-        issues.extend(IssueDraft(
-            IssueSeverity.ERROR, "Surge cannot preserve this setting", field,
-            code="conversion.unsupported-platform-field",
-        ) for field in fields)
-        tls = getattr(node, "tls", None)
-        tls_attrs = ("certificate", "private_key", "ech_opts")
-        if node.type != Protocol.VLESS:
-            tls_attrs = (*tls_attrs, "client_fingerprint")
-        issues.extend(
-            IssueDraft(IssueSeverity.ERROR, "Surge cannot preserve this TLS setting",
-                       f"tls.{attr}", code="conversion.unsupported-platform-field")
-            for attr in tls_attrs
-            if getattr(tls, attr, None)
-        )
-        return (
-            issues
-            + ignored_fields(
-                ["routing_mark"] if node.routing_mark is not None else [], "surge"
-            )
-            + network_features(node, policy, "surge")
         )
 
     return TargetAdapter(

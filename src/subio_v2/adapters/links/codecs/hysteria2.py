@@ -1,9 +1,9 @@
-from subio_v2.adapters.checks import check_hysteria2
+from subio_v2.adapters.checks import TlsMode, check_hysteria2
 from subio_v2.adapters.links.codecs._base import (
+    LINK_TLS_FIELDS,
     LinkCodec,
     add_tls_params,
     build_uri,
-    check_no_port_hopping,
     format_token_userinfo,
 )
 from subio_v2.core.nodes import Hysteria2Node, Node, Protocol
@@ -30,12 +30,16 @@ def build(node: Node) -> str:
 
 def check(node: Node, constraints: dict, target: str) -> list[IssueDraft]:
     assert isinstance(node, Hysteria2Node)
-    return check_no_port_hopping(node) + check_hysteria2(
-        node, constraints, target, check_port_hopping=False
-    )
+    return check_hysteria2(node, constraints, target, check_port_hopping=False)
 
 
 CODEC = LinkCodec(
-    Protocol.HYSTERIA2, frozenset({"dae"}), build, check=check,
+    Protocol.HYSTERIA2,
+    frozenset({"dae"}),
+    build,
+    check=check,
     target_constraints={"dae": {"features": {"obfs"}}},
+    supported_fields=frozenset({"password", "obfs", "obfs_password", "up", "down"}),
+    tls_mode=TlsMode.REQUIRED,
+    supported_tls_fields=LINK_TLS_FIELDS,
 )

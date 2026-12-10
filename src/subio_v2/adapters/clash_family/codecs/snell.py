@@ -47,6 +47,7 @@ class SnellCodec(StructuredClashProtocolCodec):
         "mihomo": {"versions": {1, 2, 3, 4, 5}, "reuse_versions": {4, 5}, "obfs_modes": {"http", "tls"}},
         "stash": {"versions": {3, 4}, "reuse_versions": {4}, "obfs_modes": {"http", "tls"}},
     }
+    error_codes = {"udp_port": "conversion.unconsumed-source-field"}
     fields = (
         scalar_field("psk", default="", emit_policy=EmitPolicy.ALWAYS),
         scalar_field("version"),
@@ -73,7 +74,7 @@ class SnellCodec(StructuredClashProtocolCodec):
 
     def check(self, node: Node, proto_caps: dict, platform: str) -> list[IssueDraft]:
         assert isinstance(node, SnellNode)
-        return check_snell_options(node, proto_caps, platform, disallow_udp_port=True)
+        return check_snell_options(node, proto_caps, platform)
 
 
 CODEC = SnellCodec()

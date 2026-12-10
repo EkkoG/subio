@@ -90,5 +90,6 @@ CODECS = (
         udp=SurgeUdpBehavior.EXPLICIT, parser=parse_shadowsocks, emitter=emit_shadowsocks,
         consumed=("encrypt-method", "password", "udp-relay", "udp-port", "obfs", "obfs-host", "obfs-uri"),
         constraints={"ciphers": _SS_CIPHERS, "plugins": {"obfs"}},
+        supported_fields=("cipher", "password", "udp_port", "plugin", "plugin_opts", "obfs_uri"),
     ),
 )

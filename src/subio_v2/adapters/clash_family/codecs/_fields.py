@@ -40,6 +40,9 @@ class ClashFieldSpec:
     node_attrs: frozenset[str]
     parse_kwargs: FieldParser
     emit_into: FieldEmitter
+    tls_keys: frozenset[str] | None = None
+    tls_required: bool = False
+    transport_keys: frozenset[str] | None = None
 
 
 def scalar_field(
@@ -150,11 +153,13 @@ def tls_group(
         emit_tls(encoded, getattr(node, "tls"))
         out.update({key: value for key, value in encoded.items() if key in consumed_keys})
 
-    return field_group(
-        consumed_keys=consumed_keys,
-        node_attrs=("tls",),
+    return ClashFieldSpec(
+        consumed_keys=frozenset(consumed_keys),
+        node_attrs=frozenset({"tls"}),
         parse_kwargs=parse_kwargs,
         emit_into=emit_into,
+        tls_keys=frozenset(consumed_keys),
+        tls_required=bool(default_enabled or force_enabled),
     )
 
 
@@ -165,9 +170,9 @@ def transport_group(
 ) -> ClashFieldSpec:
     if exclude:
         consumed_keys = tuple(key for key in consumed_keys if key not in exclude)
-    return field_group(
-        consumed_keys=consumed_keys,
-        node_attrs=("transport",),
+    return ClashFieldSpec(
+        consumed_keys=frozenset(consumed_keys),
+        node_attrs=frozenset({"transport"}),
         parse_kwargs=lambda data: {
             "transport": parse_transport(
                 {key: data[key] for key in consumed_keys if key in data}
@@ -176,6 +181,7 @@ def transport_group(
         emit_into=lambda out, node, ctx=None: emit_transport(
             out, getattr(node, "transport"), include_extra=_same_dialect(node, ctx)
         ),
+        transport_keys=frozenset(consumed_keys),
     )
 
 

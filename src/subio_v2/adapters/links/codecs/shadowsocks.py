@@ -11,7 +11,7 @@ from subio_v2.adapters.links.codecs._base import (
     quote_name,
 )
 from subio_v2.core.nodes import Node, Protocol, ShadowsocksNode
-from subio_v2.core.results import IssueDraft, IssueSeverity
+from subio_v2.core.results import IssueDraft
 
 _SS_CIPHERS = frozenset({
     "2022-blake3-aes-128-gcm", "2022-blake3-aes-256-gcm", "2022-blake3-chacha20-poly1305",
@@ -85,22 +85,15 @@ def parse(line: str) -> Node | None:
 
 def check(node: Node, proto_caps: dict, platform: str) -> list[IssueDraft]:
     assert isinstance(node, ShadowsocksNode)
-    warnings: list[IssueDraft] = []
-    if node.udp_port is not None:
-        warnings.append(IssueDraft(
-            IssueSeverity.ERROR, "This target cannot preserve a separate UDP port",
-            "udp_port", code="conversion.unsupported-platform-field",
-        ))
-    warnings.extend(check_cipher(node.cipher, proto_caps, platform, with_suggestion=True))
-    warnings.extend(check_allowed_option(
+    return check_cipher(node.cipher, proto_caps, platform, with_suggestion=True) + check_allowed_option(
         node.plugin, proto_caps, "plugins", label="Plugin", field="plugin", platform=platform, plural="plugins",
-    ))
-    return warnings
+    )
 
 
 CODEC = LinkCodec(
     Protocol.SHADOWSOCKS, frozenset({"dae", "v2rayn"}), build,
     schemes=frozenset({"ss"}), parse=parse, check=check,
+    supported_fields=frozenset({"cipher", "password", "plugin", "plugin_opts"}),
     target_constraints={
         "dae": {"ciphers": _SS_CIPHERS, "plugins": {"obfs", "shadow-tls"}},
         "v2rayn": {"ciphers": _SS_CIPHERS, "plugins": {"obfs", "v2ray-plugin"}},

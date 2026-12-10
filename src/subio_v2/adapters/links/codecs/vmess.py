@@ -1,7 +1,7 @@
 import base64
 import json
 
-from subio_v2.adapters.checks import check_cipher, check_reality, check_transport
+from subio_v2.adapters.checks import TlsMode, check_cipher, check_transport
 from subio_v2.adapters.links.codecs._base import (
     LinkCodec,
     add_transport_params,
@@ -10,7 +10,7 @@ from subio_v2.adapters.links.codecs._base import (
     parse_query_transport,
 )
 from subio_v2.core.nodes import Node, Protocol, TLSSettings, VmessNode
-from subio_v2.core.results import IssueDraft, IssueSeverity
+from subio_v2.core.results import IssueDraft
 
 _VMESS_CIPHERS = {"auto", "aes-128-gcm", "chacha20-poly1305", "none", "zero"}
 
@@ -59,23 +59,16 @@ def parse(line: str) -> Node | None:
 
 def check(node: Node, proto_caps: dict, platform: str) -> list[IssueDraft]:
     assert isinstance(node, VmessNode)
-    warnings: list[IssueDraft] = []
-    if node.tls.skip_cert_verify:
-        warnings.append(IssueDraft(
-            IssueSeverity.ERROR, "VMess links cannot preserve skipped certificate verification",
-            "tls.skip_cert_verify", code="conversion.unsupported-platform-field",
-        ))
-    return (
-        warnings
-        + check_cipher(node.cipher, proto_caps, platform)
-        + check_transport(node, proto_caps, platform)
-        + check_reality(node, proto_caps, platform, protocol_label="VMess")
-    )
+    return check_cipher(node.cipher, proto_caps, platform) + check_transport(node, proto_caps, platform)
 
 
 CODEC = LinkCodec(
     Protocol.VMESS, frozenset({"dae", "v2rayn"}), build,
     schemes=frozenset({"vmess"}), parse=parse, check=check,
+    supported_fields=frozenset({"uuid", "alter_id", "cipher"}),
+    tls_mode=TlsMode.OPTIONAL,
+    supported_tls_fields=frozenset({"server_name", "alpn"}),
+    supports_transport=True,
     target_constraints={
         "dae": {"ciphers": _VMESS_CIPHERS, "transports": {"tcp", "ws", "h2", "grpc"}},
         "v2rayn": {"ciphers": _VMESS_CIPHERS, "transports": {"tcp", "ws", "h2", "grpc", "http"}},

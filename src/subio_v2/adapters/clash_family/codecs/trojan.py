@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from subio_v2.adapters.checks import check_reality, check_smux, check_transport
+from subio_v2.adapters.checks import check_transport
 from subio_v2.adapters.clash_family.codecs._base import StructuredClashProtocolCodec
 from subio_v2.adapters.clash_family.codecs._dialects import stash_fields
 from subio_v2.adapters.clash_family.codecs._fields import (
@@ -11,7 +11,7 @@ from subio_v2.adapters.clash_family.codecs._fields import (
     transport_group,
 )
 from subio_v2.core.nodes import Node, Protocol, TrojanNode
-from subio_v2.core.results import IssueDraft, IssueSeverity
+from subio_v2.core.results import IssueDraft
 
 
 class TrojanCodec(StructuredClashProtocolCodec):
@@ -36,18 +36,7 @@ class TrojanCodec(StructuredClashProtocolCodec):
 
     def check(self, node: Node, proto_caps: dict, platform: str) -> list[IssueDraft]:
         assert isinstance(node, TrojanNode)
-        warnings: list[IssueDraft] = []
-        if not node.tls.enabled:
-            warnings.append(IssueDraft(
-                IssueSeverity.ERROR,
-                "Trojan requires TLS on this target",
-                "tls.enabled",
-                code="conversion.unsupported-platform-field",
-            ))
-        warnings.extend(check_transport(node, proto_caps, platform, allow_mihomo_unknown=True))
-        warnings.extend(check_smux(node, proto_caps, platform))
-        warnings.extend(check_reality(node, proto_caps, platform, protocol_label="Trojan"))
-        return warnings
+        return check_transport(node, proto_caps, platform, allow_mihomo_unknown=True)
 
 
 CODEC = TrojanCodec()

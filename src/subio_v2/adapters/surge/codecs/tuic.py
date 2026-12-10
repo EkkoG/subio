@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from subio_v2.adapters.checks import check_tuic_version
+from subio_v2.adapters.checks import TlsMode, check_tuic_version
 from subio_v2.adapters.surge.codecs._base import SurgeUdpBehavior, _spec
 from subio_v2.adapters.surge.codecs._shared import SurgeProtocolParseContext, _server_str
 from subio_v2.core.nodes import Node, Protocol, TUICNode
@@ -53,6 +53,8 @@ CODECS = tuple(
         parser=parse_tuic, emitter=emit_tuic,
         consumed=(*auth_keys, "port-hopping", "port-hopping-interval"),
         constraints={"versions": {4, 5}},
+        supported_fields=("token", "password", "uuid", "version", "ports", "hop_interval"),
+        tls_mode=TlsMode.REQUIRED,
     )
     for kw, auth_keys in (("tuic", ("token", "version")), ("tuic-v5", ("uuid", "password")))
 )

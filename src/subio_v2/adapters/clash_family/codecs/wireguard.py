@@ -10,7 +10,7 @@ from subio_v2.adapters.clash_family.codecs._fields import EmitPolicy, scalar_fie
 from subio_v2.adapters.clash_family.errors import ClashParseError
 from subio_v2.core.dialect import DialectContext
 from subio_v2.core.nodes import Node, Protocol, WireguardNode, WireguardPeer
-from subio_v2.core.results import IssueDraft, IssueSeverity
+from subio_v2.core.results import IssueDraft
 
 _PEER_KEYS = {
     "server", "port", "public-key", "pre-shared-key", "preshared-key", "reserved", "allowed-ips",
@@ -73,6 +73,7 @@ class WireguardCodec(StructuredClashProtocolCodec):
         "ip", "ipv6", "private-key", "public-key", "preshared-key",
         "dns", "mtu", "reserved", "keepalive",
     )
+    unsupported_fields = {"stash": frozenset({"peers"})}
     fields = (
         scalar_field("private-key", default="", emit_policy=EmitPolicy.ALWAYS),
         scalar_field("public-key", default="", emit_policy=EmitPolicy.TRUTHY),
@@ -129,15 +130,7 @@ class WireguardCodec(StructuredClashProtocolCodec):
         out["udp"] = True
 
     def check(self, node: Node, proto_caps: dict, platform: str) -> list[IssueDraft]:
-        issues = wireguard_peer_keepalive(node)
-        if platform == "stash" and isinstance(node, WireguardNode) and node.peers:
-            issues.append(IssueDraft(
-                IssueSeverity.ERROR,
-                "WireGuard peers cannot be represented by Stash",
-                "peers",
-                code="conversion.unsupported-platform-field",
-            ))
-        return issues
+        return wireguard_peer_keepalive(node)
 
 
 CODEC = WireguardCodec()

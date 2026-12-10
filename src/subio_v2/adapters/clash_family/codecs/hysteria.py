@@ -3,8 +3,7 @@ from __future__ import annotations
 from subio_v2.adapters.clash_family.codecs._base import StructuredClashProtocolCodec
 from subio_v2.adapters.clash_family.codecs._dialects import stash_fields
 from subio_v2.adapters.clash_family.codecs._fields import EmitPolicy, scalar_field, smux_group, tls_group
-from subio_v2.core.nodes import HysteriaNode, Node, Protocol
-from subio_v2.core.results import IssueDraft, IssueSeverity
+from subio_v2.core.nodes import Node, Protocol
 
 
 class HysteriaCodec(StructuredClashProtocolCodec):
@@ -37,11 +36,6 @@ class HysteriaCodec(StructuredClashProtocolCodec):
         from subio_v2.adapters.clash_family.stash import convert_mbps_fields
 
         return convert_mbps_fields(data, (("up", "up-speed"), ("down", "down-speed")))
-
-    def check(self, node: Node, proto_caps: dict, platform: str) -> list[IssueDraft]:
-        if isinstance(node, HysteriaNode) and node.obfs and "obfs" not in proto_caps.get("features", set()):
-            return [IssueDraft(IssueSeverity.ERROR, f"Obfs is not supported for Hysteria on {platform}", "obfs")]
-        return []
 
 
 CODEC = HysteriaCodec()

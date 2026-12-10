@@ -1,14 +1,13 @@
-from subio_v2.adapters.checks import check_tuic_version
+from subio_v2.adapters.checks import TlsMode, check_tuic_version
 from subio_v2.adapters.links.codecs._base import (
+    LINK_TLS_FIELDS,
     LinkCodec,
     add_tls_params,
     build_uri,
-    check_no_port_hopping,
     format_token_userinfo,
     format_userinfo,
 )
 from subio_v2.core.nodes import Node, Protocol, TUICNode
-from subio_v2.core.results import IssueDraft
 
 
 def build(node: Node) -> str:
@@ -23,12 +22,13 @@ def build(node: Node) -> str:
     return build_uri("tuic", node.server, node.port, node.name, userinfo=userinfo, params=params)
 
 
-def check(node: Node, proto_caps: dict, platform: str) -> list[IssueDraft]:
-    assert isinstance(node, TUICNode)
-    return check_no_port_hopping(node) + check_tuic_version(node, proto_caps, platform)
-
-
 CODEC = LinkCodec(
-    Protocol.TUIC, frozenset({"dae"}), build, check=check,
+    Protocol.TUIC,
+    frozenset({"dae"}),
+    build,
+    check=check_tuic_version,
     target_constraints={"dae": {"versions": {5}}},
+    supported_fields=frozenset({"token", "password", "uuid", "version"}),
+    tls_mode=TlsMode.REQUIRED,
+    supported_tls_fields=LINK_TLS_FIELDS,
 )

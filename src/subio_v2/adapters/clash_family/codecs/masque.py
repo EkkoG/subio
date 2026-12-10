@@ -3,7 +3,6 @@ from __future__ import annotations
 from collections.abc import Mapping, MutableMapping
 from typing import Any
 
-from subio_v2.adapters.checks import check_unsupported_fields
 from subio_v2.adapters.clash_family.codecs._base import StructuredClashProtocolCodec
 from subio_v2.adapters.clash_family.codecs._dialects import stash_fields
 from subio_v2.adapters.clash_family.codecs._fields import (
@@ -46,6 +45,16 @@ class MasqueCodec(StructuredClashProtocolCodec):
         "network", "sni", "connect-uri", "mtu", "keepalive",
         exclude=("udp", "tfo", "dialer-proxy", "interface-name"),
     )
+    unsupported_fields = {
+        "mihomo": frozenset({"ports", "hop_interval"}),
+        "stash": frozenset({"ports", "hop_interval"}),
+    }
+    dropped_warning_fields = {
+        "stash": frozenset({
+            "remote_dns_resolve", "congestion_controller", "cwnd", "bbr_profile", "handshake_timeout",
+        }),
+    }
+    stash_warn_smux = True
     fields = (
         scalar_field("uri", "connect_uri"),
         scalar_field("ports"),
@@ -83,16 +92,7 @@ class MasqueCodec(StructuredClashProtocolCodec):
 
     def check(self, node: Node, proto_caps: dict, platform: str) -> list[IssueDraft]:
         assert isinstance(node, MasqueNode)
-        warnings: list[IssueDraft] = [
-            IssueDraft(
-                IssueSeverity.ERROR,
-                f"MASQUE port hopping cannot be represented by {platform}",
-                attr,
-                code="conversion.unsupported-platform-field",
-            )
-            for attr in ("ports", "hop_interval")
-            if getattr(node, attr) is not None
-        ]
+        warnings: list[IssueDraft] = []
         if node.mode == MasqueMode.H3_L4_PROXY and node.transport != "h3":
             warnings.append(IssueDraft(
                 IssueSeverity.ERROR, "MASQUE h3-l4proxy requires h3 transport", "transport",
@@ -108,23 +108,10 @@ class MasqueCodec(StructuredClashProtocolCodec):
                 "mode", code="conversion.unsupported-protocol-variant",
             ))
             return warnings
-        if platform == "stash":
-            if node.transport not in {"h2", "h3"}:
-                warnings.append(IssueDraft(
-                    IssueSeverity.ERROR, f"MASQUE transport '{node.transport}' is not supported by {platform}",
-                    "transport", code="conversion.unsupported-protocol-variant",
-                ))
-            warnings.extend(check_unsupported_fields(
-                node,
-                (
-                    "remote_dns_resolve",
-                    "congestion_controller",
-                    "cwnd",
-                    "bbr_profile",
-                    "handshake_timeout",
-                    ("smux", node.smux.enabled),
-                ),
-                message_template="MASQUE field '{field}' is Mihomo-only",
+        if platform == "stash" and node.transport not in {"h2", "h3"}:
+            warnings.append(IssueDraft(
+                IssueSeverity.ERROR, f"MASQUE transport '{node.transport}' is not supported by {platform}",
+                "transport", code="conversion.unsupported-protocol-variant",
             ))
         return warnings
 

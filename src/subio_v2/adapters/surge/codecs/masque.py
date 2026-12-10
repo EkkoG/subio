@@ -1,17 +1,11 @@
 from __future__ import annotations
 
-from subio_v2.adapters.checks import check_unsupported_fields
+from subio_v2.adapters.checks import TlsMode
 from subio_v2.adapters.surge.codecs._base import SurgeUdpBehavior, _spec
 from subio_v2.adapters.surge.codecs._shared import _server_str, _surge_tls, _validate_opaque_endpoint
 from subio_v2.adapters.surge.syntax import SurgeProxyRecord
 from subio_v2.core.nodes import MasqueMode, MasqueNode, Node, Protocol
 from subio_v2.core.results import IssueDraft, IssueSeverity
-
-_UNSUPPORTED_FIELDS = (
-    "connect_uri", "private_key", "public_key", "interface_ip", "interface_ipv6",
-    "mtu", "remote_dns_resolve", "dns_servers", "congestion_controller",
-    "cwnd", "bbr_profile", "handshake_timeout",
-)
 
 
 def parse_masque(record: SurgeProxyRecord) -> MasqueNode:
@@ -34,25 +28,9 @@ def parse_masque(record: SurgeProxyRecord) -> MasqueNode:
 
 
 def check_masque(node: Node, _constraints) -> list[IssueDraft]:
-    if node.mode != MasqueMode.FORWARD_PROXY:
-        return [IssueDraft(
-            IssueSeverity.ERROR, f"MASQUE mode '{node.mode.value}' is not supported by surge",
-            "mode", code="conversion.unsupported-protocol-variant",
-        )]
-    issues = check_unsupported_fields(
-        node,
-        _UNSUPPORTED_FIELDS,
-        message_template="Surge MASQUE cannot represent '{field}'",
-        severity=IssueSeverity.ERROR,
-        code="conversion.unsupported-platform-field",
-    )
+    issues: list[IssueDraft] = []
     if node.hop_interval is not None and (type(node.hop_interval) is not int or node.hop_interval <= 0):
         issues.append(IssueDraft(IssueSeverity.ERROR, "MASQUE hop_interval must be a positive integer", "hop_interval", code="conversion.invalid-value"))
-    if node.transport != "h3":
-        issues.append(IssueDraft(
-            IssueSeverity.ERROR, f"MASQUE transport '{node.transport}' is not supported by surge",
-            "transport", code="conversion.unsupported-protocol-variant",
-        ))
     if node.dialer_proxy and node.ports:
         issues.append(IssueDraft(
             IssueSeverity.ERROR, "MASQUE port hopping cannot be combined with underlying-proxy",
@@ -79,5 +57,11 @@ CODECS = (
         "masque", protocol=Protocol.MASQUE, check=check_masque,
         udp=SurgeUdpBehavior.AUTOMATIC, parser=parse_masque, emitter=emit_masque,
         consumed=("username", "password", "port-hopping", "port-hopping-interval"),
+        supported_fields=("username", "password", "ports", "hop_interval"),
+        error_codes={
+            "mode": "conversion.unsupported-protocol-variant",
+            "transport": "conversion.unsupported-protocol-variant",
+        },
+        tls_mode=TlsMode.REQUIRED,
     ),
 )

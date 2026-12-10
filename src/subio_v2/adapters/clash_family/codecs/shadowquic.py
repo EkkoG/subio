@@ -7,8 +7,7 @@ from subio_v2.adapters.clash_family.codecs._fields import (
     smux_group,
     tls_group,
 )
-from subio_v2.core.nodes import Node, Protocol, ShadowQUICNode
-from subio_v2.core.results import IssueDraft, IssueSeverity
+from subio_v2.core.nodes import Protocol
 
 
 class ShadowQUICCodec(StructuredClashProtocolCodec):
@@ -34,16 +33,6 @@ class ShadowQUICCodec(StructuredClashProtocolCodec):
         scalar_field("max-open-streams"),
         smux_group(),
     )
-
-    def check(self, node: Node, proto_caps: dict, platform: str) -> list[IssueDraft]:
-        if isinstance(node, ShadowQUICNode) and not node.tls.enabled:
-            return [IssueDraft(
-                IssueSeverity.ERROR,
-                "ShadowQUIC cannot preserve this TLS setting",
-                "tls.enabled",
-                code="conversion.unsupported-platform-field",
-            )]
-        return []
 
 
 CODEC = ShadowQUICCodec()

@@ -5,7 +5,7 @@ import binascii
 import re
 from collections.abc import Mapping
 
-from subio_v2.adapters.checks import grpc_parameters
+from subio_v2.adapters.checks import TlsMode, UdpMode, grpc_parameters
 from subio_v2.adapters.surge.codecs._base import SurgeUdpBehavior, _spec
 from subio_v2.adapters.surge.codecs._shared import (
     SurgeProtocolParseContext,
@@ -18,7 +18,7 @@ from subio_v2.adapters.surge.validation import (
     validate_surge_common,
 )
 from subio_v2.core.nodes import Network, Node, Protocol, TransportSettings, VlessNode
-from subio_v2.core.results import IssueDraft, IssueSeverity
+from subio_v2.core.results import IssueDraft
 
 _REALITY_SHORT_ID_RE = re.compile(r"[0-9a-fA-F]{0,16}")
 _SNI_LABEL_RE = re.compile(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?")
@@ -100,29 +100,15 @@ def validate_vless(node: VlessNode) -> list[IssueDraft]:
         issues.append(_error("VLESS gRPC requires TLS or REALITY", "tls.enabled"))
     if node.flow is not None and (node.flow not in _VLESS_FLOWS or network != "tcp" or not tls.enabled):
         issues.append(_error("VLESS Vision requires TCP with TLS or REALITY and a supported flow", "flow"))
-    if node.packet_encoding not in {None, "xudp"}:
-        issues.append(_error("Surge VLESS only supports XUDP packet encoding", "packet_encoding"))
 
     for attr in ("path", "headers", "host", "xhttp_mode"):
         if getattr(transport, attr) is not None and not (network == "ws" and attr in {"path", "headers"}):
             issues.append(_error("Surge VLESS cannot preserve this transport field", f"transport.{attr}"))
     if transport.path is not None and not isinstance(transport.path, str):
         issues.append(_error("VLESS WebSocket path must be a string", "transport.path"))
-    if node.udp is False:
-        issues.append(IssueDraft(
-            IssueSeverity.WARNING,
-            "Surge VLESS enables XUDP automatically; UDP cannot be disabled per node",
-            "udp", code="conversion.automatic-udp",
-        ))
     issues.extend(grpc_parameters(node))
     if transport.grpc_service_name is not None and network != "grpc":
         issues.append(_error("gRPC parameters require the gRPC transport", "transport.grpc_service_name"))
-    if tls.client_fingerprint:
-        issues.append(IssueDraft(
-            IssueSeverity.WARNING,
-            "Surge uses its own TLS fingerprint (client-fingerprint ignored)",
-            "tls.client_fingerprint", code="conversion.unsupported-platform-field",
-        ))
     if not tls.enabled:
         for attr in ("alpn", "skip_cert_verify", "client_fingerprint", "verify_name", "certificate_sha256", "client_cert_ref"):
             if getattr(tls, attr):
@@ -183,5 +169,13 @@ CODECS = (
             "features": {"reality"},
             "flows": set(_VLESS_FLOWS),
         },
+        supported_fields=("uuid", "flow"),
+        equivalent_defaults={"packet_encoding": frozenset({None, "xudp"})},
+        udp_mode=UdpMode.WARN_AUTOMATIC,
+        tls_mode=TlsMode.OPTIONAL,
+        extra_tls_fields=("reality_opts",),
+        warn_tls_fields=("client_fingerprint",),
+        supports_transport=True,
+        supported_transport_fields=("path", "headers", "grpc_service_name"),
     ),
 )

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from subio_v2.adapters.checks import check_http as _check_http
+from subio_v2.adapters.checks import TlsMode, check_http as _check_http
 from subio_v2.adapters.surge.codecs._base import SurgeUdpBehavior, _spec
 from subio_v2.adapters.surge.codecs._shared import (
     SurgeProtocolParseContext,
@@ -78,6 +78,8 @@ CODECS = (
             udp=SurgeUdpBehavior.UNSUPPORTED, parser=parse_http, emitter=emit_http,
             consumed=("username", "password", "headers", "always-use-connect"),
             constraints=_HTTP_CONSTRAINTS,
+            supported_fields=("username", "password", "headers", "variant", "always_use_connect", "max_streams"),
+            tls_mode=TlsMode.OPTIONAL,
         )
         for kw in ("http", "https")
     ),
@@ -86,5 +88,7 @@ CODECS = (
         udp=SurgeUdpBehavior.EXPLICIT, parser=parse_http, emitter=emit_http,
         consumed=("username", "password", "headers", "max-streams", "udp-relay"),
         constraints=_HTTP_CONSTRAINTS,
+        supported_fields=("username", "password", "headers", "variant", "always_use_connect", "max_streams"),
+        tls_mode=TlsMode.OPTIONAL,
     ),
 )

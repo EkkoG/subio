@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from subio_v2.adapters.checks import TlsMode
 from subio_v2.adapters.surge.codecs._base import SurgeUdpBehavior, _spec
 from subio_v2.adapters.surge.codecs._shared import SurgeProtocolParseContext, _server_str
 from subio_v2.core.nodes import Node, Protocol, Socks5Node
@@ -31,6 +32,8 @@ CODECS = tuple(
         kw, protocol=Protocol.SOCKS5, udp=SurgeUdpBehavior.EXPLICIT,
         parser=parse_socks5, emitter=emit_socks5,
         consumed=("username", "password", "udp-relay"), constraints={"features": {"tls"}},
+        supported_fields=("username", "password"),
+        tls_mode=TlsMode.OPTIONAL,
     )
     for kw in ("socks5", "socks5-tls")
 )
