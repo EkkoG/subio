@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
-import tempfile
 from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
@@ -15,7 +13,8 @@ from subio_v2.core.errors import ArtifactGenerationError
 from subio_v2.infrastructure.files import (
     atomic_write_bytes,
     filename_aliases,
-    set_private_permissions,
+    sha256_file,
+    stage_private_temp_file,
     validate_safe_filename,
 )
 from subio_v2.workflow.artifacts import ArtifactDraft, ArtifactSummary
@@ -53,14 +52,6 @@ def read_manifest(dist_dir: Path) -> dict[str, Any] | None:
     return data
 
 
-def _config_digest(config_path: str) -> str:
-    hasher = hashlib.sha256()
-    with open(config_path, "rb") as source:
-        for chunk in iter(lambda: source.read(1024 * 1024), b""):
-            hasher.update(chunk)
-    return hasher.hexdigest()
-
-
 def _provider_summary_entry(summary: ProviderSummary) -> dict[str, Any]:
     return {
         "content_sha256": summary.content_sha256,
@@ -77,7 +68,7 @@ def build_manifest(
     return {
         "version": MANIFEST_VERSION,
         "generated_at": datetime.now(UTC).isoformat(),
-        "config_sha256": _config_digest(config_path),
+        "config_sha256": sha256_file(config_path),
         "providers": {
             name: _provider_summary_entry(summary)
             for name, summary in (provider_summaries or {}).items()
@@ -193,15 +184,10 @@ class ArtifactPublisher:
                     raise ArtifactGenerationError(
                         f"Artifact path escapes dist directory: {filename!r}"
                     )
-                fd, temp_name = tempfile.mkstemp(
-                    prefix=".subio-artifact-", suffix=".tmp", dir=dist_dir
+                temp_name = stage_private_temp_file(
+                    dist_dir, content.encode("utf-8"), prefix=".subio-artifact-"
                 )
                 prepared.append((temp_name, target))
-                with os.fdopen(fd, "w", encoding="utf-8") as output:
-                    set_private_permissions(output.fileno(), temp_name)
-                    output.write(content)
-                    output.flush()
-                    os.fsync(output.fileno())
 
             for temp_name, target in prepared:
                 os.replace(temp_name, target)

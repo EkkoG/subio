@@ -12,7 +12,12 @@ from subio_v2.core.errors import UploadError
 from subio_v2.infrastructure.files import filename_aliases, validate_safe_filename
 from subio_v2.infrastructure.logging import format_duration, logger
 from subio_v2.workflow.artifacts import ArtifactUploadRequest
-from subio_v2.workflow.config import ArtifactConfig, UploadConfig, UploaderConfig
+from subio_v2.workflow.config import (
+    ArtifactConfig,
+    UploadConfig,
+    UploaderConfig,
+    resolve_output_name,
+)
 
 _GIST_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 _ASKPASS_SCRIPT = (
@@ -73,8 +78,8 @@ class GistBatchUploader:
             raise UploadError(f"Invalid Gist ID: {gist_id!r}")
 
         file_name = upload_item.file_name or artifact_config.name
-        if username and isinstance(file_name, str):
-            file_name = file_name.replace("{user}", username)
+        if isinstance(file_name, str):
+            file_name = resolve_output_name(file_name, username)
         if not isinstance(file_name, str) or not file_name:
             raise UploadError("Upload filename is missing")
 

@@ -19,7 +19,7 @@ from subio_v2.infrastructure.files import validate_safe_filename
 from subio_v2.infrastructure.logging import format_bytes, logger
 from subio_v2.protocols.user_overrides import get_nodes_for_user
 from subio_v2.rules.runtime import RuleSetStore
-from subio_v2.workflow.config import ArtifactConfig, RunConfig
+from subio_v2.workflow.config import ArtifactConfig, RunConfig, resolve_output_name
 from subio_v2.workflow.parameters import normalize_parameters
 from subio_v2.workflow.providers import PreparedProvider, ProviderSummary, filter_nodes
 from subio_v2.workflow.selectors import SelectorEngine, resolve_duplicate_names
@@ -99,21 +99,17 @@ class ArtifactGenerationService:
         upload_requests: list[ArtifactUploadRequest] = []
         summaries: list[ArtifactSummary] = []
         filenames: set[str] = set()
-        work_items = [
-            (cfg, output_name, username)
-            for cfg in self.config.artifacts
-            for output_name, username in cfg.output_names()
-        ]
-        for cfg, _, username in work_items:
-            draft, artifact_issues, upload_request, summary = self._generate_one(cfg, username)
-            if draft.filename in filenames:
-                raise ArtifactGenerationError(f"Multiple artifacts would overwrite 'dist/{draft.filename}'")
-            filenames.add(draft.filename)
-            drafts.append(draft)
-            issues.extend(artifact_issues)
-            if upload_request is not None:
-                upload_requests.append(upload_request)
-            summaries.append(summary)
+        for cfg in self.config.artifacts:
+            for _, username in cfg.output_names():
+                draft, artifact_issues, upload_request, summary = self._generate_one(cfg, username)
+                if draft.filename in filenames:
+                    raise ArtifactGenerationError(f"Multiple artifacts would overwrite 'dist/{draft.filename}'")
+                filenames.add(draft.filename)
+                drafts.append(draft)
+                issues.extend(artifact_issues)
+                if upload_request is not None:
+                    upload_requests.append(upload_request)
+                summaries.append(summary)
         return ArtifactGenerationResult(tuple(drafts), tuple(issues), tuple(upload_requests), tuple(summaries))
 
     def generate_one(self, artifact_config: ArtifactConfig, username: str | None = None) -> ArtifactGenerationResult:
@@ -149,7 +145,7 @@ class ArtifactGenerationService:
             nodes = self.selector_engine.select(nodes, artifact_config.selector)
 
         display_name = f"{name} (user: {username})" if username else name
-        actual_filename = name.replace("{user}", username) if username else name
+        actual_filename = resolve_output_name(name, username)
         nodes, preflight_issues = self._preflight_nodes(
             nodes, artifact_type, artifact_config.on_duplicate_name, name, username, known_node_names
         )
@@ -289,7 +285,7 @@ class ArtifactGenerationService:
     def _stage(
         self, filename: str, content: str, artifact_config: ArtifactConfig, username: str | None,
     ) -> ArtifactDraft:
-        actual_filename = filename.replace("{user}", username) if username else filename
+        actual_filename = resolve_output_name(filename, username)
         try:
             validate_safe_filename(actual_filename)
         except ValueError as exc:

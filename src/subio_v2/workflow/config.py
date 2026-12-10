@@ -1,15 +1,11 @@
 from __future__ import annotations
 
-import json
 import os
 import re
 from collections.abc import Mapping
 from types import MappingProxyType
 from typing import Annotated, Any, Literal
 
-import json5
-import toml
-import yaml
 from pydantic import (
     AfterValidator,
     BaseModel,
@@ -27,10 +23,14 @@ from subio_v2.adapters.catalog import get_format, resolve_format
 from subio_v2.core.errors import ConfigError, ConfigParseError
 from subio_v2.core.rule_model import RuleSetConfig
 from subio_v2.infrastructure import age
-from subio_v2.infrastructure.files import validate_safe_filename
-from subio_v2.infrastructure.logging import logger
+from subio_v2.infrastructure.files import (
+    STRUCTURED_EXTENSIONS,
+    decode_structured_document,
+    validate_safe_filename,
+)
+from subio_v2.infrastructure.logging import exception_location, logger
 from subio_v2.workflow.parameters import ParameterSpec, parse_parameter_specs
-from subio_v2.workflow.selectors import SelectorSpec, validate_selector_graph
+from subio_v2.workflow.selectors import SelectorSpec, compile_regex, validate_selector_specs
 
 _TOP_LEVEL_KEYS = frozenset({
     "provider", "artifact", "uploader", "ruleset", "selectors", "remote",
@@ -85,6 +85,11 @@ def _record_unique(section: str, name: str, pos: int, seen: dict[str, int]) -> N
     seen[name] = pos
 
 
+def resolve_output_name(template: str, username: str | None) -> str:
+    """Expand an artifact/upload filename template for an optional user."""
+    return template.replace("{user}", username) if username is not None else template
+
+
 class _ConfigModel(BaseModel):
     model_config = ConfigDict(frozen=True, populate_by_name=True, arbitrary_types_allowed=True)
 
@@ -97,10 +102,7 @@ class FilterConfig(_ConfigModel):
     @classmethod
     def _valid_regex(cls, value: str | None) -> str | None:
         if value:
-            try:
-                re.compile(value)
-            except (re.error, OverflowError, RecursionError) as exc:
-                raise ValueError("not a valid regex") from exc
+            compile_regex(value)
         return value
 
 
@@ -113,7 +115,7 @@ class RenameRule(_ConfigModel):
     def _valid_regex_rule(self) -> RenameRule:
         if self.regex:
             try:
-                re.compile(self.old).sub(self.new, "")
+                compile_regex(self.old, "invalid regex or replacement").sub(self.new, "")
             except (re.error, IndexError, OverflowError, RecursionError) as exc:
                 raise ValueError("invalid regex or replacement") from exc
         return self
@@ -193,10 +195,7 @@ class ArtifactConfig(_ConfigModel):
 
     def output_names(self) -> tuple[tuple[str, str | None], ...]:
         """Pair each configured output filename with its fixed user context."""
-        return tuple(
-            (self.name.replace("{user}", user) if user is not None else self.name, user)
-            for user in self.users or (self.user,)
-        )
+        return tuple((resolve_output_name(self.name, user), user) for user in self.users or (self.user,))
 
     @model_validator(mode="before")
     @classmethod
@@ -204,7 +203,7 @@ class ArtifactConfig(_ConfigModel):
         if not isinstance(data, Mapping):
             raise ValueError("Entries in 'artifact' must be objects")
         _reject_null_keys(data, ("options", "params", "providers", "users", "upload", "age_public_key"))
-        if data.get("type") == "sing-box-ruleset":
+        if data.get("type") == "sing-box-ruleset" or data.get("artifact_type") == "sing-box-ruleset":
             raise ValueError("type 'sing-box-ruleset' was removed; use type 'sing-box' with a JSON template")
         if "ruleset" in data:
             raise ValueError("Artifact ruleset is not supported; use a template ruleset callable")
@@ -214,8 +213,6 @@ class ArtifactConfig(_ConfigModel):
 
     @model_validator(mode="after")
     def _check_semantics(self) -> ArtifactConfig:
-        if self.artifact_type == "sing-box-ruleset":
-            raise ValueError("type 'sing-box-ruleset' was removed; use type 'sing-box' with a JSON template")
         if (spec := get_format(self.artifact_type)) is not None and spec.emitter_factory is None:
             raise ValueError(f"unsupported output type '{self.artifact_type}'")
         if self.artifact_type == "sing-box" and not self.template:
@@ -303,7 +300,7 @@ def _parse_selectors(value: Any) -> Mapping[str, SelectorSpec]:
         if not isinstance(name, str) or not name:
             raise ConfigError("Selector names must be non-empty strings")
         selectors[name] = SelectorSpec.from_mapping(entry, name=name)
-    validate_selector_graph({n: (*s.all_of, *s.any_of, *s.not_of) for n, s in selectors.items()})
+    validate_selector_specs(selectors)
     return MappingProxyType(selectors)
 
 
@@ -328,9 +325,10 @@ class RunConfig(_ConfigModel):
     def from_mapping(cls, data: Mapping[str, Any]) -> RunConfig:
         if not isinstance(data, Mapping):
             raise ConfigError("Config root must be an object")
-        for key in (*_NON_NULL_SECTIONS, "age_secret_key", "age_public_key"):
-            if key in data and data[key] is None:
-                raise ConfigError(f"Config section '{key}' must not be null")
+        try:
+            _reject_null_keys(data, (*_NON_NULL_SECTIONS, "age_secret_key", "age_public_key"))
+        except ValueError as exc:
+            raise ConfigError(f"Config section {exc}") from None
 
         try:
             raw_providers = data.get("provider", [])
@@ -435,34 +433,15 @@ class ConfigLoader:
             raise ConfigError(f"Error reading config file: {exc}") from exc
 
         ext = os.path.splitext(path)[1].lower()
-        parsers = {".toml": toml.loads, ".yaml": yaml.safe_load, ".yml": yaml.safe_load, ".json": json.loads, ".json5": json5.loads}
         try:
-            data = parsers[ext](content) if ext in parsers else ConfigLoader._parse_auto(content)
-        except ConfigError:
-            raise
+            data, _ = decode_structured_document(content, ext=ext, require_mapping=True)
         except Exception as exc:
-            line, column = getattr(exc, "lineno", None), getattr(exc, "colno", None)
-            if isinstance(exc, yaml.MarkedYAMLError) and exc.problem_mark is not None:
-                line, column = exc.problem_mark.line + 1, exc.problem_mark.column + 1
+            if ext not in STRUCTURED_EXTENSIONS and isinstance(exc, ValueError):
+                raise ConfigError("Unknown config format (tried toml, json, json5, yaml)") from None
+            line, column = exception_location(exc)
             loc = (f"; line={line}" if line is not None else "") + (f"; column={column}" if column is not None else "")
             raise ConfigParseError(f"Config syntax error ({type(exc).__name__}){loc}", line=line, column=column) from exc
 
         if not isinstance(data, dict):
             raise ConfigError("Config root must be an object")
         return RunConfig.from_mapping(data)
-
-    @staticmethod
-    def _parse_auto(content: str) -> dict[str, Any]:
-        for parser, errors in (
-            (toml.loads, (toml.TomlDecodeError,)),
-            (json.loads, (json.JSONDecodeError,)),
-            (json5.loads, (ValueError,)),
-            (yaml.safe_load, (yaml.YAMLError,)),
-        ):
-            try:
-                data = parser(content)
-            except errors:
-                continue
-            if isinstance(data, dict):
-                return data
-        raise ConfigError("Unknown config format (tried toml, json, json5, yaml)")

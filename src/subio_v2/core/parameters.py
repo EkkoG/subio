@@ -5,7 +5,9 @@ from collections.abc import Mapping
 from typing import Any
 
 ParameterValue = str | int | bool
-_TOKEN = re.compile(r"{{\s*params\.([A-Za-z_][A-Za-z0-9_]{0,63})\s*}}")
+PARAMETER_NAME_RE_STR = r"[A-Za-z_][A-Za-z0-9_]{0,63}"
+PARAMETER_NAME_PATTERN = re.compile(rf"{PARAMETER_NAME_RE_STR}\Z", re.ASCII)
+_TOKEN = re.compile(rf"{{\{{\s*params\.({PARAMETER_NAME_RE_STR})\s*\}}}}")
 _PARAMS_START = re.compile(r"{{\s*params\b")
 
 

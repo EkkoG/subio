@@ -10,11 +10,11 @@ from typing import TYPE_CHECKING
 
 from subio_v2.core.errors import ConfigError
 from subio_v2.core.parameters import ParameterValue
-from subio_v2.infrastructure.logging import Logger
-from subio_v2.infrastructure.remote import RunRemoteLoader
-from subio_v2.rules.runtime import RuleSetStore, load_rulesets, load_snippets, merge_stores
+from subio_v2.infrastructure.logging import Logger, exception_location, iter_exception_chain
+from subio_v2.rules.runtime import RuleSetStore, load_rulesets, load_snippets
 from subio_v2.workflow.artifacts import ArtifactGenerationResult, ArtifactGenerationService
-from subio_v2.workflow.config import RunConfig
+from subio_v2.workflow.config import ArtifactConfig, RunConfig
+from subio_v2.workflow.engine import create_remote_loader, load_workspace_rulesets
 from subio_v2.workflow.providers import PreparedProvider, ProviderLoaderService, ProviderLoadResult
 from subio_v2.workflow.template import PreparedTemplates, resolve_template_dir
 
@@ -35,6 +35,29 @@ class PreparationFailure:
 class PreparedRenderResult:
     provider_result: ProviderLoadResult
     artifact_result: ArtifactGenerationResult
+
+
+def _clone_isolated_config(
+    config: RunConfig,
+    artifact: ArtifactConfig,
+    *,
+    artifact_updates: Mapping[str, object] | None = None,
+    filter_providers: bool = False,
+) -> tuple[RunConfig, ArtifactConfig]:
+    cloned_artifact = artifact.model_copy(
+        update={
+            "options": MappingProxyType(copy.deepcopy(dict(artifact.options))),
+            **(artifact_updates or {}),
+        }
+    )
+    config_updates: dict[str, object] = {
+        "artifacts": (cloned_artifact,),
+        "uploaders": (),
+        "options": MappingProxyType(copy.deepcopy(dict(config.options))),
+    }
+    if filter_providers:
+        config_updates["providers"] = tuple(p for p in config.providers if p.name in artifact.providers)
+    return config.model_copy(update=config_updates), cloned_artifact
 
 
 @dataclass(frozen=True)
@@ -58,20 +81,8 @@ class PreparedArtifact:
         if selected is None:
             raise ConfigError("Unknown subscription filename")
         parameters = MappingProxyType(dict(parameters))
-        request_artifact = artifact.model_copy(
-            update={
-                "users": (),
-                "user": selected[1],
-                "upload": (),
-                "options": MappingProxyType(copy.deepcopy(dict(artifact.options))),
-            }
-        )
-        config = self._config.model_copy(
-            update={
-                "artifacts": (request_artifact,),
-                "uploaders": (),
-                "options": MappingProxyType(copy.deepcopy(dict(self._config.options))),
-            }
+        config, request_artifact = _clone_isolated_config(
+            self._config, artifact, artifact_updates={"users": (), "user": selected[1], "upload": ()}
         )
         providers = ProviderLoadResult({}, {})
         for prepared in self._providers:
@@ -137,21 +148,15 @@ class PreparedRound:
 def service_error_detail(exc: BaseException) -> str:
     """Describe failures without formatting exceptions or their source text."""
     parts: list[str] = []
-    seen: set[int] = set()
-    current: BaseException | None = exc
-    while current is not None and id(current) not in seen and len(parts) < 8:
-        seen.add(id(current))
+    for current in iter_exception_chain(exc, include_context=True, max_depth=8):
         detail = type(current).__name__
-        line, column = getattr(current, "lineno", None), getattr(current, "colno", None)
-        if (mark := getattr(current, "problem_mark", None)) is not None:
-            line, column = mark.line + 1, mark.column + 1
-        if type(line) is int and line > 0:
-            detail += f" at line {line}" + (f", column {column}" if type(column) is int and column > 0 else "")
+        line, column = exception_location(current)
+        if line is not None and line > 0:
+            detail += f" at line {line}" + (f", column {column}" if column is not None and column > 0 else "")
         status = getattr(getattr(current, "response", None), "status_code", None)
         if type(status) is int and 100 <= status <= 599:
             detail += f" (HTTP {status})"
         parts.append(detail)
-        current = current.__cause__ or current.__context__
     return " -> ".join(parts)
 
 
@@ -163,22 +168,20 @@ def prepare_resources(
         if service_logger:
             getattr(service_logger, level)(msg)
 
-    loader = RunRemoteLoader(
-        timeout=config.remote.timeout_seconds,
-        max_bytes=config.remote.max_bytes,
-        cache_enabled=False,
-        stale_if_error=False,
-    )
+    loader = create_remote_loader(config.remote, use_cache=False)
     candidates: dict[str, PreparedArtifact] = {}
     failures: dict[str, PreparationFailure] = {}
     try:
         resolved_config = os.path.abspath(config_path)
-        config_dir, config_basename = os.path.dirname(resolved_config), os.path.basename(resolved_config)
+        config_basename = os.path.basename(resolved_config)
         _log("debug", "Preparing shared rulesets and snippets")
         try:
-            rulesets = merge_stores(
-                load_snippets(os.path.join(config_dir, "snippet")),
-                load_rulesets(config.rulesets, loader=loader),
+            rulesets = load_workspace_rulesets(
+                config,
+                loader,
+                config_path=config_path,
+                snippet_loader=load_snippets,
+                ruleset_loader=load_rulesets,
             )
             _log("debug", f"Shared rules prepared ({len(rulesets.names)} sets)")
         except Exception as exc:
@@ -237,17 +240,7 @@ def prepare_resources(
                 _log("warning", f"Artifact {artifact.name!r} unavailable: template {artifact.template!r} preparation failed: {template_failure}")
                 failures.update(dict.fromkeys(output_names, PreparationFailure("template", detail=template_failure)))
             else:
-                private_artifact = artifact.model_copy(
-                    update={"options": MappingProxyType(copy.deepcopy(dict(artifact.options)))}
-                )
-                private_config = config.model_copy(
-                    update={
-                        "artifacts": (private_artifact,),
-                        "providers": tuple(p for p in config.providers if p.name in artifact.providers),
-                        "uploaders": (),
-                        "options": MappingProxyType(copy.deepcopy(dict(config.options))),
-                    }
-                )
+                private_config, _ = _clone_isolated_config(config, artifact, filter_providers=True)
                 candidate = PreparedArtifact(
                     private_config,
                     tuple(providers[name] for name in artifact.providers),

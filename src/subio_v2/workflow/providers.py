@@ -18,15 +18,13 @@ from subio_v2.infrastructure.logging import (
     friendly_error_reason,
     logger,
 )
-from subio_v2.infrastructure.remote import RemoteLoadError, RemoteMetadata, RunRemoteLoader
+from subio_v2.infrastructure.remote import (
+    REMOTE_STATE_LABELS,
+    RemoteLoadError,
+    RemoteMetadata,
+    RunRemoteLoader,
+)
 from subio_v2.workflow.config import FilterConfig, ProviderConfig, RenameConfig, RunConfig
-
-_REMOTE_STATE_LABELS = {
-    "memory": "reused",
-    "cache": "cached",
-    "not-modified": "cached (304)",
-    "stale": "stale cache",
-}
 
 
 def filter_nodes(nodes: list[Node], config: FilterConfig | None) -> list[Node]:
@@ -208,7 +206,7 @@ class ProviderLoaderService:
                 raise
             loaded.update(result)
             state = prepared.metadata.state if prepared.metadata else "network"
-            source = _REMOTE_STATE_LABELS.get(state, "remote") if provider_config.url else provider_config.file
+            source = REMOTE_STATE_LABELS.get(state, "remote") if provider_config.url else provider_config.file
             elapsed = f", {format_duration(time.monotonic() - started_at)}" if provider_config.url and state == "network" else ""
             logger.success(
                 f"Provider {name} ({provider_type}, {len(result.providers[name])} nodes, "

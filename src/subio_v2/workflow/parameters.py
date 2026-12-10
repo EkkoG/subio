@@ -4,7 +4,7 @@ import re
 import unicodedata
 from collections.abc import Iterable, Mapping
 from types import MappingProxyType
-from typing import Annotated, Any, Literal
+from typing import Any, Literal
 
 from pydantic import (
     BaseModel,
@@ -18,13 +18,20 @@ from pydantic import (
 )
 
 from subio_v2.core.errors import ConfigError
-from subio_v2.core.parameters import ParameterValue
+from subio_v2.core.parameters import PARAMETER_NAME_PATTERN, ParameterValue
 
-_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}\Z", re.ASCII)
+MAX_RENDER_PARAMETERS = 32
+MAX_RENDER_REQUEST_BYTES = 8192
+BAD_PERCENT_ESCAPE_RE = re.compile(r"%(?![0-9A-Fa-f]{2})")
+BAD_PERCENT_ESCAPE_BYTES_RE = re.compile(rb"%(?![0-9A-Fa-f]{2})")
 RENDER_TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_-]{32,128}\Z", re.ASCII)
 _INTEGER = re.compile(r"[+-]?[0-9]+\Z", re.ASCII)
 _TYPES = {"string": str, "integer": int, "boolean": bool}
 _StrictParamValue = StrictBool | StrictInt | StrictStr
+
+
+def is_valid_parameter_name(name: object) -> bool:
+    return isinstance(name, str) and bool(PARAMETER_NAME_PATTERN.fullmatch(name)) and name != "token"
 
 
 class ParameterError(ValueError):
@@ -60,11 +67,9 @@ class ParameterSpec(BaseModel):
     def _reject_null_choices_or_bounds(cls, data: Any) -> Any:
         if not isinstance(data, dict):
             raise ValueError("Render parameter declaration must be an object")
-        for key in ("choices", "min", "max"):
+        for key in ("choices", "min", "max", "default"):
             if key in data and data[key] is None:
                 raise ValueError(f"Render parameter {key} must not be null")
-        if "default" in data and data["default"] is None:
-            raise ValueError("Render parameter default must not be null")
         return data
 
     @model_validator(mode="after")
@@ -102,9 +107,9 @@ class ParameterSpec(BaseModel):
 
 
 def parse_parameter_specs(value: Any) -> Mapping[str, ParameterSpec]:
-    if not isinstance(value, dict) or len(value) > 32:
-        raise ConfigError("Artifact params must be an object with at most 32 entries")
-    if any(not isinstance(name, str) or not _NAME.fullmatch(name) or name == "token" for name in value):
+    if not isinstance(value, dict) or len(value) > MAX_RENDER_PARAMETERS:
+        raise ConfigError(f"Artifact params must be an object with at most {MAX_RENDER_PARAMETERS} entries")
+    if any(not is_valid_parameter_name(name) for name in value):
         raise ConfigError("Render parameter names must be ASCII identifiers; token is reserved")
     return MappingProxyType({name: ParameterSpec.from_mapping(spec) for name, spec in value.items()})
 
@@ -115,9 +120,9 @@ def normalize_parameters(
     """Normalize decoded rendering pairs after the transport removes auth controls."""
     values: dict[str, ParameterValue] = {}
     for index, (name, raw) in enumerate(pairs):
-        if index >= 32:
+        if index >= MAX_RENDER_PARAMETERS:
             raise ParameterLimitError("Too many rendering parameter fields")
-        if not isinstance(name, str) or not _NAME.fullmatch(name) or name == "token":
+        if not is_valid_parameter_name(name):
             raise ParameterError("Invalid or reserved rendering parameter name")
         if name in values:
             raise ParameterError("Duplicate rendering parameter")
@@ -144,6 +149,3 @@ def normalize_parameters(
         if name not in values and spec.default is not None:
             values[name] = spec.default
     return MappingProxyType(values)
-
-
-StrictParamField = Annotated[Mapping[str, ParameterSpec], Field(default_factory=lambda: MappingProxyType({}), repr=False)]

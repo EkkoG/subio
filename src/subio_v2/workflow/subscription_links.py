@@ -1,12 +1,14 @@
 """Build subscription URLs from configuration without loading source data."""
 
 from dataclasses import dataclass, field
-import re
 from urllib.parse import quote, urlencode, urlsplit, urlunsplit
 
 from subio_v2.adapters.catalog import normalize_format
+from subio_v2.infrastructure.files import validate_safe_filename
 from subio_v2.workflow.config import RunConfig
 from subio_v2.workflow.parameters import (
+    BAD_PERCENT_ESCAPE_RE,
+    MAX_RENDER_REQUEST_BYTES,
     RENDER_TOKEN_PATTERN,
     ParameterError,
     normalize_parameters,
@@ -31,7 +33,7 @@ def _base_url(value: str) -> str:
                 or parsed.username is not None or parsed.password is not None
                 or (parsed.port is not None and parsed.port == 0)):
             raise ValueError
-        if re.search(r"%(?![0-9A-Fa-f]{2})", value):
+        if BAD_PERCENT_ESCAPE_RE.search(value):
             raise ValueError
         return urlunsplit((parsed.scheme, parsed.netloc,
                            quote(parsed.path.rstrip("/"), safe="/%:@-._~!$&'()*+,;="), "", ""))
@@ -53,15 +55,17 @@ def build_subscription_links(
     links = []
     for artifact in config.artifacts:
         for file_name, _ in artifact.output_names():
-            if "/" in file_name or "\\" in file_name or file_name in {".", ".."}:
-                raise ParameterError("Subscription names must be filenames")
+            try:
+                validate_safe_filename(file_name)
+            except ValueError:
+                raise ParameterError("Subscription names must be filenames") from None
             if artifact_name is not None and file_name != artifact_name:
                 continue
             normalize_parameters(artifact.params, parameter_pairs)
             try:
                 path = "/subscription/" + quote(file_name, safe="")
                 query = urlencode((("token", token), *parameter_pairs), quote_via=quote)
-                if len((path + "?" + query).encode("ascii")) > 8192:
+                if len((path + "?" + query).encode("ascii")) > MAX_RENDER_REQUEST_BYTES:
                     raise ParameterError("Subscription request exceeds the service size limit")
             except UnicodeError:
                 raise ParameterError("Subscription request must use valid UTF-8") from None

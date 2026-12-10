@@ -24,10 +24,19 @@ from subio_v2.core.errors import ArtifactGenerationError, ConfigParseError, Temp
 from subio_v2.core.parameters import MissingParameterError
 from subio_v2.core.results import IssueSeverity
 from subio_v2.infrastructure.files import validate_safe_filename
-from subio_v2.infrastructure.logging import LOG_LEVELS, Logger, logger
+from subio_v2.infrastructure.logging import (
+    LOG_LEVELS,
+    Logger,
+    exception_location,
+    iter_exception_chain,
+    logger,
+)
 from subio_v2.infrastructure.remote import RemoteLoadError
 from subio_v2.workflow.config import ConfigLoader
 from subio_v2.workflow.parameters import (
+    BAD_PERCENT_ESCAPE_BYTES_RE,
+    MAX_RENDER_PARAMETERS,
+    MAX_RENDER_REQUEST_BYTES,
     RENDER_TOKEN_PATTERN,
     ParameterError,
     ParameterLimitError,
@@ -42,7 +51,6 @@ from subio_v2.workflow.rendering import (
 )
 
 
-_BAD_ESCAPE = re.compile(rb"%(?![A-Fa-f0-9]{2})")
 _HEADERS = {
     "Cache-Control": "no-store, private",
     "X-Content-Type-Options": "nosniff",
@@ -90,7 +98,7 @@ def _error(status: int, *, code: str | None = None) -> Response:
 
 
 def _decode(value: bytes, *, form: bool = False) -> str:
-    if _BAD_ESCAPE.search(value):
+    if BAD_PERCENT_ESCAPE_BYTES_RE.search(value):
         raise ParameterError("Invalid request encoding")
     if form:
         value = value.replace(b"+", b" ")
@@ -105,10 +113,10 @@ def _request_parts(scope) -> tuple[str | None, list[tuple[str, str]]]:
     if raw_path is None:
         raw_path = scope["path"].encode("utf-8")
     query = scope.get("query_string", b"")
-    if len(raw_path) + len(query) > 8192:
+    if len(raw_path) + len(query) > MAX_RENDER_REQUEST_BYTES:
         raise ParameterLimitError("Request exceeds size limit")
     fields = query.split(b"&") if query else []
-    if len(fields) > 33:
+    if len(fields) > MAX_RENDER_PARAMETERS + 1:
         raise ParameterLimitError("Request exceeds field limit")
     prefix = b"/subscription/"
     if raw_path.startswith(prefix):
@@ -125,15 +133,11 @@ def _request_parts(scope) -> tuple[str | None, list[tuple[str, str]]]:
 
 
 def _failure_status(exc: Exception) -> int:
-    cause = exc
-    seen = set()
-    while cause is not None and id(cause) not in seen:
-        seen.add(id(cause))
+    for cause in iter_exception_chain(exc):
         if isinstance(cause, MissingParameterError):
             return 400
         if isinstance(cause, RemoteLoadError):
             return 502
-        cause = cause.__cause__
     if not isinstance(exc, TemplateRenderError) and isinstance(exc, ArtifactGenerationError):
         if any(issue.severity == IssueSeverity.ERROR for issue in exc.issues):
             return 422
@@ -509,10 +513,9 @@ def serve(
             failure = str(exc)
         except ConfigParseError as exc:
             failure = "Render service configuration has invalid syntax"
-            if exc.line is not None:
-                failure += f" at line {exc.line}"
-                if exc.column is not None:
-                    failure += f", column {exc.column}"
+            line, column = exception_location(exc)
+            if line is not None:
+                failure += f" at line {line}" + (f", column {column}" if column is not None else "")
             failure += f"; check configuration syntax: {exc}"
         except SystemExit as exc:
             if app is not None and app.state.render_service.startup_failure:

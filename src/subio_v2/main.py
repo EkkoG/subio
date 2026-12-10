@@ -11,7 +11,11 @@ import click
 
 from subio_v2.core.errors import ConfigError, ConfigParseError, WorkflowError
 from subio_v2.infrastructure import age
-from subio_v2.infrastructure.files import atomic_write_bytes, filename_aliases
+from subio_v2.infrastructure.files import (
+    STRUCTURED_EXTENSIONS,
+    atomic_write_bytes,
+    filename_aliases,
+)
 from subio_v2.infrastructure.logging import LOG_LEVELS, logger
 from subio_v2.workflow.config import ConfigLoader
 from subio_v2.workflow.engine import WorkflowEngine
@@ -20,7 +24,7 @@ from subio_v2.workflow.report import build_report, render_report
 from subio_v2.workflow.starter import STARTER_PRESETS, STARTER_TARGETS
 from subio_v2.workflow.uploader import resolve_uploader_token
 
-CONFIG_EXTENSIONS = [".toml", ".yaml", ".yml", ".json", ".json5"]
+CONFIG_EXTENSIONS = list(STRUCTURED_EXTENSIONS)
 _CONFIG_HELP = "CONFIG: Path to config file"
 
 

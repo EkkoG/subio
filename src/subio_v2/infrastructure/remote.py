@@ -13,6 +13,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 import requests
@@ -24,6 +25,12 @@ from subio_v2.infrastructure.logging import logger
 
 _USAGE_FIELDS = {"upload", "download", "total", "expire"}
 _MAX_USAGE = 2**63 - 1
+REMOTE_STATE_LABELS = MappingProxyType({
+    "memory": "reused",
+    "cache": "cached",
+    "not-modified": "cached (304)",
+    "stale": "stale cache",
+})
 
 
 class RemoteLoadError(RuntimeError):

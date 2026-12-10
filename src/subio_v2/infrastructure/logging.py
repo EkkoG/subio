@@ -34,13 +34,34 @@ def format_duration(seconds: float) -> str:
     return f"{int(minutes)}m {rem:.1f}s"
 
 
+def iter_exception_chain(
+    exc: BaseException, *, include_context: bool = False, max_depth: int | None = None
+) -> list[BaseException]:
+    """Walk an exception chain without looping on cycles."""
+    chain: list[BaseException] = []
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen and (max_depth is None or len(chain) < max_depth):
+        seen.add(id(current))
+        chain.append(current)
+        current = (current.__cause__ or current.__context__) if include_context else current.__cause__
+    return chain
+
+
+def exception_location(exc: BaseException) -> tuple[int | None, int | None]:
+    """Extract 1-based (line, column) from parser/config exceptions when present."""
+    if (mark := getattr(exc, "problem_mark", None)) is not None:
+        return mark.line + 1, mark.column + 1
+    line = getattr(exc, "lineno", None)
+    column = getattr(exc, "colno", None)
+    if line is None:
+        line, column = getattr(exc, "line", None), getattr(exc, "column", None)
+    return (line if type(line) is int else None), (column if type(column) is int else None)
+
+
 def friendly_error_reason(exc: BaseException) -> str:
     """Map common transport/IO exceptions to concise, safe user-facing reasons."""
-    chain: list[BaseException] = []
-    current: BaseException | None = exc
-    while current is not None and current not in chain:
-        chain.append(current)
-        current = current.__cause__
+    chain = iter_exception_chain(exc)
     for item in reversed(chain):
         name = type(item).__name__
         if name in _TIMEOUT_ERRORS:

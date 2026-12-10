@@ -1,15 +1,11 @@
-import json
 from collections.abc import Mapping
 from typing import Any
-
-import json5
-import toml
-import yaml
 
 from subio_v2.adapters.subio.codec import SubioNodeCodec
 from subio_v2.adapters.source_credentials import restrict_source_credentials
 from subio_v2.core.parameters import ParameterValue, bind_document_parameters
 from subio_v2.core.results import ParseResult
+from subio_v2.infrastructure.files import decode_structured_document
 
 
 class SubioParser:
@@ -36,47 +32,10 @@ class SubioParser:
     def decode_source(content: Any) -> tuple[Any, str]:
         if not isinstance(content, str):
             raise ValueError("Invalid content type for SubioParser")
-
-        data = None
-        source_format = None
-
-        # Try TOML first
         try:
-            data = toml.loads(content)
-            source_format = "toml"
-        except Exception:
-            pass
-
-        # Try JSON
-        if data is None:
-            try:
-                data = json.loads(content)
-                source_format = "json"
-            except Exception:
-                pass
-
-        # Try JSON5 (supports comments, trailing commas, etc.)
-        if data is None:
-            try:
-                data = json5.loads(content)
-                source_format = "json5"
-            except Exception:
-                pass
-
-        # Try YAML
-        if data is None:
-            try:
-                data = yaml.safe_load(content)
-                source_format = "yaml"
-            except Exception:
-                pass
-
-        if data is None:
-            raise ValueError(
-                "Error parsing subio provider: Unknown format "
-                "(tried toml, json, json5, yaml)"
-            )
-        return data, source_format
+            return decode_structured_document(content)
+        except ValueError as exc:
+            raise ValueError(f"Error parsing subio provider: {exc}") from None
 
     def parse_document(self, document: tuple[Any, str]) -> ParseResult:
         data, source_format = document

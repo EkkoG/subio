@@ -32,10 +32,17 @@ def _string_tuple(value: Any, label: str) -> tuple[str, ...]:
     return tuple(value)
 
 
+def compile_regex(pattern: str, message: str = "not a valid regex", *, flags: int = 0) -> re.Pattern[str]:
+    try:
+        return re.compile(pattern, flags)
+    except (re.error, OverflowError, RecursionError) as exc:
+        raise ValueError(message) from exc
+
+
 def _compile_regexes(patterns: Sequence[str], label: str, *, flags: int = 0) -> tuple[re.Pattern[str], ...]:
     try:
-        return tuple(re.compile(p, flags) for p in patterns)
-    except (re.error, OverflowError, RecursionError) as exc:
+        return tuple(compile_regex(p, flags=flags) for p in patterns)
+    except ValueError as exc:
         raise ConfigError(f"{label} contains an invalid regex") from exc
 
 
@@ -111,6 +118,10 @@ def validate_selector_graph(references: Mapping[str, Sequence[str]]) -> None:
                 stack.append((ref, iter(references[ref])))
 
 
+def validate_selector_specs(selectors: Mapping[str, SelectorSpec]) -> None:
+    validate_selector_graph({n: (*s.all_of, *s.any_of, *s.not_of) for n, s in selectors.items()})
+
+
 class SelectorEngine:
     def __init__(self, selectors: Mapping[str, SelectorSpec] | None = None):
         self._selectors = dict(selectors or {})
@@ -118,7 +129,7 @@ class SelectorEngine:
         self._compiled_exclude: dict[str, tuple[re.Pattern[str], ...]] = {}
         for name, spec in self._selectors.items():
             self._compiled[name], self._compiled_exclude[name] = self._compile_patterns(spec, f"Selector {name!r}")
-        validate_selector_graph({n: (*s.all_of, *s.any_of, *s.not_of) for n, s in self._selectors.items()})
+        validate_selector_specs(self._selectors)
 
     def select(
         self, items: Sequence[Any], selector: str | None = None, *,

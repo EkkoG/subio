@@ -20,6 +20,7 @@ from subio_v2.workflow.artifacts import (
 )
 from subio_v2.workflow.config import (
     ConfigLoader,
+    RemoteConfig,
     RunConfig,
     warn_platform_replacements,
 )
@@ -32,6 +33,38 @@ from subio_v2.workflow.publish import (
 )
 from subio_v2.workflow.template import TemplateRenderer, resolve_template_dir
 from subio_v2.workflow.uploader import GistBatchUploader, queue_upload_requests
+
+
+def create_remote_loader(remote: RemoteConfig, *, use_cache: bool = True) -> RunRemoteLoader:
+    return RunRemoteLoader(
+        timeout=remote.timeout_seconds,
+        max_bytes=remote.max_bytes,
+        cache_enabled=remote.cache.enabled if use_cache else False,
+        cache_ttl=remote.cache.ttl_seconds,
+        stale_if_error=remote.cache.stale_if_error if use_cache else False,
+    )
+
+
+def load_local_snippets(config_path: str, *, snippet_loader=load_snippets) -> RuleSetStore:
+    snippet_dir = os.path.join(os.path.dirname(os.path.abspath(config_path)), "snippet")
+    return snippet_loader(snippet_dir)
+
+
+def load_workspace_rulesets(
+    config: RunConfig,
+    loader: RunRemoteLoader,
+    *,
+    local_rulesets: RuleSetStore | None = None,
+    config_path: str | None = None,
+    metadata_sink: dict[str, RemoteMetadata] | None = None,
+    snippet_loader=load_snippets,
+    ruleset_loader=load_rulesets,
+) -> RuleSetStore:
+    base = local_rulesets if local_rulesets is not None else (
+        load_local_snippets(config_path, snippet_loader=snippet_loader) if config_path is not None else RuleSetStore()
+    )
+    remote = ruleset_loader(config.rulesets, loader=loader, metadata_sink=metadata_sink)
+    return merge_stores(base, remote)
 
 
 @dataclass(frozen=True)
@@ -78,16 +111,11 @@ class WorkflowEngine:
         # Parsers and emitters are constructed by their registries.
 
         # Template Renderer
-        config_dir = os.path.dirname(os.path.abspath(self.config_path))
         template_dir, _ = resolve_template_dir(self.config_path)
-        snippet_dir = os.path.join(config_dir, "snippet")
         self.renderer = TemplateRenderer(template_dir)
 
         # Local snippets are static; remote rulesets are rebuilt for every run.
-        if os.path.exists(snippet_dir):
-            self._local_rulesets = load_snippets(snippet_dir)
-        else:
-            self._local_rulesets = RuleSetStore()
+        self._local_rulesets = load_local_snippets(self.config_path)
 
     def run(self) -> WorkflowResult:
         started_at = time.monotonic()
@@ -145,16 +173,12 @@ class WorkflowEngine:
         remote_loader = self._remote_loader()
         try:
             ruleset_metadata: dict[str, RemoteMetadata] = {}
-            remote_rulesets = (
-                load_rulesets(
-                    self.config.rulesets,
-                    loader=remote_loader,
-                    metadata_sink=ruleset_metadata,
-                )
-                if self.config.rulesets
-                else RuleSetStore()
+            rulesets = load_workspace_rulesets(
+                self.config,
+                remote_loader,
+                local_rulesets=self._local_rulesets,
+                metadata_sink=ruleset_metadata,
             )
-            rulesets = merge_stores(self._local_rulesets, remote_rulesets)
             provider_service = ProviderLoaderService(
                 self.config_path, self.global_age_secret_key
             )
@@ -192,13 +216,7 @@ class WorkflowEngine:
             remote_loader.close()
 
     def _remote_loader(self) -> RunRemoteLoader:
-        return RunRemoteLoader(
-            timeout=self.config.remote.timeout_seconds,
-            max_bytes=self.config.remote.max_bytes,
-            cache_enabled=self.config.remote.cache.enabled,
-            cache_ttl=self.config.remote.cache.ttl_seconds,
-            stale_if_error=self.config.remote.cache.stale_if_error,
-        )
+        return create_remote_loader(self.config.remote)
 
     def _commit_artifacts(self, drafts: tuple[ArtifactDraft, ...]) -> None:
         self.publisher.commit(drafts)
