@@ -6,19 +6,19 @@ from subio_v2.adapters.singbox.codecs._base import SingBoxEndpointCodec
 from subio_v2.adapters.singbox.codecs._fields import (
     _COMMON_KEYS,
     _ENDPOINT_COMMON_NODE_FIELDS,
-    _ROUTING_MARK_MAX,
     SingBoxCodecError,
+    _check_opt_strings,
     _common_kwargs,
+    _is_uint32,
     _optional_enum_string,
     _optional_string,
     _optional_uint32,
     _required_string,
 )
 from subio_v2.core.nodes import Node, OpenConnectNode, Protocol
-from subio_v2.protocols.validators import is_valid_openconnect_server
+from subio_v2.protocols.validators import OPENCONNECT_FLAVORS, is_valid_openconnect_server
 
 _OPENCONNECT_FIELDS = frozenset({"server", "flavor", "username", "password", "auth_group", "cookie", "mtu"})
-_OPENCONNECT_FLAVORS = frozenset({"anyconnect", "gp", "fortinet", "f5", "pulse", "nc"})
 
 
 class SingBoxOpenConnectEndpointCodec(SingBoxEndpointCodec):
@@ -39,7 +39,7 @@ class SingBoxOpenConnectEndpointCodec(SingBoxEndpointCodec):
             )
         return OpenConnectNode(
             **_common_kwargs(data, udp=True, server=server),
-            flavor=_optional_enum_string(data, "flavor", _OPENCONNECT_FLAVORS),
+            flavor=_optional_enum_string(data, "flavor", OPENCONNECT_FLAVORS),
             username=_optional_string(data, "username"),
             password=_optional_string(data, "password"),
             auth_group=_optional_string(data, "auth_group"),
@@ -52,12 +52,10 @@ class SingBoxOpenConnectEndpointCodec(SingBoxEndpointCodec):
         unsupported = []
         if not is_valid_openconnect_server(node.server):
             unsupported.append("server")
-        if node.flavor is not None and (not isinstance(node.flavor, str) or node.flavor not in _OPENCONNECT_FLAVORS):
+        if node.flavor is not None and (not isinstance(node.flavor, str) or node.flavor not in OPENCONNECT_FLAVORS):
             unsupported.append("flavor")
-        for field in ("username", "password", "auth_group", "cookie"):
-            if (val := getattr(node, field)) is not None and not isinstance(val, str):
-                unsupported.append(field)
-        if node.mtu is not None and (type(node.mtu) is not int or not 0 <= node.mtu <= _ROUTING_MARK_MAX):
+        unsupported.extend(_check_opt_strings(node, ("username", "password", "auth_group", "cookie")))
+        if node.mtu is not None and not _is_uint32(node.mtu):
             unsupported.append("mtu")
         return unsupported
 

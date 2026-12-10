@@ -8,10 +8,12 @@ from subio_v2.adapters.singbox.codecs._fields import (
     _COMMON_KEYS,
     _ENDPOINT_COMMON_NODE_FIELDS,
     _LIFECYCLE_FIELDS,
-    _ROUTING_MARK_MAX,
     SingBoxCodecError,
+    _check_bools,
+    _check_opt_strings,
     _common_kwargs,
     _emit_common,
+    _is_uint32,
     _optional_int,
     _optional_string,
     _parse_network,
@@ -57,16 +59,10 @@ class _SingBoxCodecBase:
     @staticmethod
     def _check_common_option_types(node: BaseNode, *, include_udp: bool) -> list[str]:
         unsupported: list[str] = []
-        if node.routing_mark is not None and (
-            type(node.routing_mark) is not int or not 0 <= node.routing_mark <= _ROUTING_MARK_MAX
-        ):
+        if node.routing_mark is not None and not _is_uint32(node.routing_mark):
             unsupported.append("routing_mark")
-        for attr in ("dialer_proxy", "interface_name"):
-            if (val := getattr(node, attr)) is not None and not isinstance(val, str):
-                unsupported.append(attr)
-        for attr in (("udp", "tfo", "mptcp") if include_udp else ("tfo", "mptcp")):
-            if type(getattr(node, attr)) is not bool:
-                unsupported.append(attr)
+        unsupported.extend(_check_opt_strings(node, ("dialer_proxy", "interface_name")))
+        unsupported.extend(_check_bools(node, ("udp", "tfo", "mptcp") if include_udp else ("tfo", "mptcp")))
         return unsupported
 
     def _check_instance(self, node: Node) -> list[IssueDraft] | None:

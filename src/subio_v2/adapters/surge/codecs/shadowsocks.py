@@ -10,6 +10,7 @@ from subio_v2.adapters.surge.codecs._shared import SurgeProtocolParseContext, _s
 from subio_v2.adapters.surge.validation import _error, _validate_node_obfs_uri
 from subio_v2.core.nodes import Node, Protocol, ShadowsocksNode
 from subio_v2.core.results import IssueDraft, IssueSeverity
+from subio_v2.core.validation import is_valid_port
 
 _SS_CIPHERS = {
     "2022-blake3-aes-128-gcm", "2022-blake3-aes-256-gcm",
@@ -80,7 +81,7 @@ def emit_shadowsocks(node: Node, _: dict[int, str]) -> list[str]:
 
 def validate_shadowsocks_fields(node: ShadowsocksNode) -> list[IssueDraft]:
     errors: list[IssueDraft] = []
-    if node.udp_port is not None and (type(node.udp_port) is not int or not 1 <= node.udp_port <= 65535):
+    if node.udp_port is not None and not is_valid_port(node.udp_port):
         errors.append(_error("udp_port must be between 1 and 65535", "udp_port"))
     obfs_mode = node.plugin_opts.get("mode") if node.plugin == "obfs" and isinstance(node.plugin_opts, Mapping) else node.plugin
     _validate_node_obfs_uri(node.obfs_uri, obfs_mode, errors)

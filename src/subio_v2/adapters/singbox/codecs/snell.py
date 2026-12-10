@@ -17,11 +17,9 @@ from subio_v2.core.nodes import (
     Protocol,
     SnellNode,
 )
+from subio_v2.protocols.validators import SNELL_V6_MODES
 
 _SNELL_V4_OBFS_MODES = frozenset({"none", "http", "tls"})
-
-
-_SNELL_V6_MODES = frozenset({"default", "unshaped", "unsafe-raw"})
 
 
 def _parse_snell(data: dict[str, Any]) -> dict[str, Any]:
@@ -60,7 +58,7 @@ def _parse_snell(data: dict[str, Any]) -> dict[str, Any]:
                     f"Sing-box Snell v6 does not support {field}",
                     "parse.singbox.unsupported-protocol-variant",
                 )
-        out["mode"] = _optional_enum_string(data, "mode", _SNELL_V6_MODES)
+        out["mode"] = _optional_enum_string(data, "mode", SNELL_V6_MODES)
     return out
 
 
@@ -88,7 +86,7 @@ def _check_snell(node: Node) -> list[str]:
         elif node.version == 4 and node.mode is not None:
             unsupported.append("mode")
         elif node.version == 6:
-            if node.mode not in {None, *_SNELL_V6_MODES}:
+            if node.mode not in {None, *SNELL_V6_MODES}:
                 unsupported.append("mode")
             if node.obfs is not None:
                 unsupported.append("obfs")

@@ -14,6 +14,29 @@ from subio_v2.core.nodes import (
     TrustTunnelNode,
 )
 from subio_v2.core.results import IssueDraft, IssueSeverity
+from subio_v2.protocols.validators import SNELL_V6_MODES
+
+SURGE_WG_SECTION_KEYS = frozenset({"private-key", "self-ip", "self-ip-v6", "dns-server", "prefer-ipv6", "mtu", "peer"})
+SURGE_WG_PEER_ORDER = ("public-key", "allowed-ips", "endpoint", "preshared-key", "keepalive", "client-id")
+SURGE_WG_PEER_KEYS = frozenset(SURGE_WG_PEER_ORDER)
+SURGE_TS_SECTION_KEYS = frozenset({
+    "auth-key", "interactive-login", "control-url", "hostname", "derp-only",
+    "auto-add-magic-dns-rule", "exit-node", "idle-keepalive", "prefer-ipv6", "dns-server", "mtu",
+})
+SURGE_POLICY_BOOL_OPTIONS = (
+    ("allow-other-interface", "allow_other_interface"),
+    ("dns-follow-interface", "dns_follow_interface"),
+    ("no-error-alert", "no_error_alert"),
+)
+SURGE_POLICY_SCALAR_OPTIONS = (
+    ("hybrid", "hybrid"),
+    ("tos", "tos"),
+    ("ecn", "ecn"),
+    ("block-quic", "block_quic"),
+    ("test-url", "test_url"),
+    ("test-timeout", "test_timeout"),
+    ("test-udp", "test_udp"),
+)
 
 SURGE_IP_VERSION_TO_GENERIC: Mapping[str, str | None] = {
     "dual": None, "v4-only": "ipv4", "v6-only": "ipv6", "prefer-v4": "ipv4-prefer", "prefer-v6": "ipv6-prefer",
@@ -33,7 +56,7 @@ SURGE_ENUM_PARAMETERS: Mapping[str, frozenset[str]] = {
 }
 SURGE_VMESS_CIPHERS = frozenset({"aes-128-gcm", "chacha20-ietf-poly1305"})
 SURGE_SNELL_VERSIONS = frozenset(range(1, 7))
-SURGE_SNELL_MODES = frozenset({"default", "unshaped", "unsafe-raw"})
+SURGE_SNELL_MODES = SNELL_V6_MODES
 SURGE_SHADOW_TLS_PROTOCOLS = frozenset({
     Protocol.SHADOWSOCKS, Protocol.VMESS, Protocol.VLESS, Protocol.TROJAN, Protocol.SOCKS5,
     Protocol.HTTP, Protocol.ANYTLS, Protocol.SNELL, Protocol.SSH, Protocol.TRUSTTUNNEL,
@@ -43,7 +66,7 @@ SURGE_RESERVED_POLICY_NAMES = frozenset({
     "DIRECT", "REJECT", "REJECT-DROP", "REJECT-NO-DROP", "REJECT-TINYGIF",
     "CELLULAR", "CELLULAR-ONLY", "HYBRID", "NO-HYBRID",
 })
-_BUILTIN_POLICY_TYPES = frozenset({"direct", "reject", "reject-drop", "reject-no-drop", "reject-tinygif"})
+SURGE_BUILTIN_POLICY_TYPES = frozenset({"direct", "reject", "reject-drop", "reject-no-drop", "reject-tinygif"})
 _COMMON_PROTOCOL_ALIASES = {
     "ss": Protocol.SHADOWSOCKS.value, "https": "http", "h2-connect": "http",
     "socks5-tls": "socks5", "tuic-v5": "tuic", "trust-tunnel": Protocol.TRUSTTUNNEL.value,
@@ -195,7 +218,7 @@ def validate_surge_parameters(values: Mapping[str, str], p_type: str) -> None:
             suffix = " with h3=true" if p_type == "trust-tunnel" else ""
             raise ValueError(f"Shadow TLS is not supported for Surge {p_type}{suffix}")
 
-    if p_type in _BUILTIN_POLICY_TYPES:
+    if p_type in SURGE_BUILTIN_POLICY_TYPES:
         for key in ("no-error-alert", "ecn", "underlying-proxy"):
             if key in values:
                 raise ValueError(f"{key} is only supported by proxy policies")
@@ -258,7 +281,7 @@ def validate_surge_common(node: Node) -> list[IssueDraft]:
     _check_bool(node.tfo, "tfo", errors)
 
     options = node.surge_options
-    for attr in ("allow_other_interface", "dns_follow_interface", "no_error_alert"):
+    for _, attr in SURGE_POLICY_BOOL_OPTIONS:
         _check_bool(getattr(options, attr), f"surge_options.{attr}", errors)
     for key, allowed in SURGE_ENUM_PARAMETERS.items():
         attr = key.replace("-", "_")

@@ -28,8 +28,10 @@ from subio_v2.core.nodes import (
 )
 from subio_v2.core.validation import NodeValidationError, is_valid_port
 
-_OPENCONNECT_FLAVORS = frozenset({"anyconnect", "gp", "fortinet", "f5", "pulse", "nc"})
-_UINT32_MAX = 4_294_967_295
+OPENCONNECT_FLAVORS = frozenset({"anyconnect", "gp", "fortinet", "f5", "pulse", "nc"})
+UINT32_MAX = 4_294_967_295
+SNELL_V6_MODES = frozenset({"default", "unshaped", "unsafe-raw"})
+TAILSCALE_NONPORTABLE_EXIT_NODES = frozenset({"auto", "auto:any", "none"})
 
 _OPENVPN_PROTOS = {"udp", "udp4", "tcp", "tcp-client", "tcp4", "tcp4-client"}
 _OPENVPN_DEVICES = {"tun"}
@@ -38,8 +40,8 @@ OPENVPN_CIPHERS = {
     "AES-CBC", "AES-128-CBC", "AES-192-CBC", "AES-256-CBC",
     "CHACHA20-POLY1305",
 }
-_OPENVPN_AUTH_METHODS = {"MD5", "SHA1", "SHA256", "SHA384", "SHA512"}
-_OPENVPN_COMP_LZO_MODES = {"yes", "no", "adaptive"}
+OPENVPN_AUTH_METHODS = frozenset({"MD5", "SHA1", "SHA256", "SHA384", "SHA512"})
+OPENVPN_COMP_LZO_MODES = frozenset({"yes", "no", "adaptive"})
 _OPENVPN_KEY_DIRECTIONS = {"0", "1"}
 
 _SHADOWQUIC_CC = {"cubic", "new_reno", "bbr_meta_v1", "bbr_meta_v2", "bbr"}
@@ -164,13 +166,13 @@ def validate_openconnect(node: Node) -> list[NodeValidationError]:
         ))
     if node.port is not None:
         errors.append(NodeValidationError("port", "OpenConnect server includes its endpoint in 'server'"))
-    if node.flavor is not None and (not isinstance(node.flavor, str) or node.flavor not in _OPENCONNECT_FLAVORS):
+    if node.flavor is not None and (not isinstance(node.flavor, str) or node.flavor not in OPENCONNECT_FLAVORS):
         errors.append(NodeValidationError("flavor", "Unsupported OpenConnect flavor"))
     for field in ("username", "password", "auth_group", "cookie"):
         if (val := getattr(node, field)) is not None and not isinstance(val, str):
             errors.append(NodeValidationError(field, f"OpenConnect {field.replace('_', '-')} must be a string"))
-    if node.mtu is not None and (type(node.mtu) is not int or not 0 <= node.mtu <= _UINT32_MAX):
-        errors.append(NodeValidationError("mtu", f"OpenConnect mtu must be between 0 and {_UINT32_MAX}"))
+    if node.mtu is not None and (type(node.mtu) is not int or not 0 <= node.mtu <= UINT32_MAX):
+        errors.append(NodeValidationError("mtu", f"OpenConnect mtu must be between 0 and {UINT32_MAX}"))
     return errors
 
 
@@ -182,8 +184,8 @@ def validate_openvpn(node: Node) -> list[NodeValidationError]:
         ("proto", node.proto, _OPENVPN_PROTOS, False),
         ("dev", node.dev, _OPENVPN_DEVICES, False),
         ("cipher", node.cipher, OPENVPN_CIPHERS, False),
-        ("auth", node.auth, _OPENVPN_AUTH_METHODS, False),
-        ("comp_lzo", node.comp_lzo, _OPENVPN_COMP_LZO_MODES, False),
+        ("auth", node.auth, OPENVPN_AUTH_METHODS, False),
+        ("comp_lzo", node.comp_lzo, OPENVPN_COMP_LZO_MODES, False),
         ("key_direction", node.key_direction, _OPENVPN_KEY_DIRECTIONS, True),
     ):
         _check_enum(errors, field, val, allowed, "OpenVPN", optional=optional)

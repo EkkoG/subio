@@ -20,7 +20,14 @@ from subio_v2.adapters.surge.syntax import (
     serialize_parameter_list,
     serialize_proxy_line,
 )
-from subio_v2.adapters.surge.validation import emit_surge_ip_version
+from subio_v2.adapters.surge.validation import (
+    SURGE_POLICY_BOOL_OPTIONS,
+    SURGE_POLICY_SCALAR_OPTIONS,
+    SURGE_TS_SECTION_KEYS,
+    SURGE_WG_PEER_ORDER,
+    SURGE_WG_SECTION_KEYS,
+    emit_surge_ip_version,
+)
 from subio_v2.core.nodes import (
     MasqueNode,
     Node,
@@ -35,12 +42,9 @@ from subio_v2.core.nodes import (
 )
 from subio_v2.core.results import EmissionResult, IssueSeverity
 
-_TS_KNOWN_KEYS = {
-    "auth-key", "interactive-login", "control-url", "hostname", "derp-only",
-    "auto-add-magic-dns-rule", "exit-node", "idle-keepalive", "prefer-ipv6", "dns-server", "mtu",
-}
-_WG_KNOWN_KEYS = {"private-key", "self-ip", "self-ip-v6", "dns-server", "prefer-ipv6", "mtu", "peer"}
-_WG_PEER_ORDER = ("public-key", "allowed-ips", "endpoint", "preshared-key", "keepalive", "client-id")
+_TS_KNOWN_KEYS = SURGE_TS_SECTION_KEYS
+_WG_KNOWN_KEYS = SURGE_WG_SECTION_KEYS
+_WG_PEER_ORDER = SURGE_WG_PEER_ORDER
 
 
 def legacy_policy_names(names: list[str]) -> str:
@@ -403,18 +407,10 @@ class SurgeEmitter(BaseEmitter):
             parts.append(f"interface={node.interface_name}")
 
         opts = node.surge_options
-        for key, value in (
-            ("allow-other-interface", opts.allow_other_interface),
-            ("dns-follow-interface", opts.dns_follow_interface),
-            ("no-error-alert", opts.no_error_alert),
-        ):
-            if value is not None:
+        for key, attr in SURGE_POLICY_BOOL_OPTIONS:
+            if (value := getattr(opts, attr)) is not None:
                 parts.append(f"{key}={str(value).lower()}")
-        for key, value in (
-            ("hybrid", opts.hybrid), ("tos", opts.tos), ("ecn", opts.ecn),
-            ("block-quic", opts.block_quic), ("test-url", opts.test_url),
-            ("test-timeout", opts.test_timeout), ("test-udp", opts.test_udp),
-        ):
-            if value is not None:
+        for key, attr in SURGE_POLICY_SCALAR_OPTIONS:
+            if (value := getattr(opts, attr)) is not None:
                 parts.append(f"{key}={value}")
         return parts

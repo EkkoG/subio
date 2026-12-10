@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from subio_v2.adapters.checks import check_unsupported_fields
 from subio_v2.adapters.surge.codecs._base import SurgeUdpBehavior, _spec
 from subio_v2.adapters.surge.codecs._shared import (
     _parameter_bool,
@@ -40,11 +41,9 @@ def check_trusttunnel(node: Node, _proto_caps: dict) -> list[IssueDraft]:
         warnings.append(IssueDraft(IssueSeverity.ERROR, "Trust Tunnel max_streams must be a positive integer", "max_streams", code="conversion.invalid-value"))
     if node.udp:
         warnings.append(IssueDraft(IssueSeverity.ERROR, "Surge Trust Tunnel does not support UDP", "udp", code="conversion.unsupported-protocol-variant"))
-    warnings.extend(
-        IssueDraft(IssueSeverity.WARNING, f"Trust Tunnel field '{f}' is Mihomo-only", f, code="conversion.unconsumed-source-field")
-        for f in _MIHOMO_ONLY_FIELDS
-        if getattr(node, f)
-    )
+    warnings.extend(check_unsupported_fields(
+        node, _MIHOMO_ONLY_FIELDS, message_template="Trust Tunnel field '{field}' is Mihomo-only",
+    ))
     return warnings
 
 

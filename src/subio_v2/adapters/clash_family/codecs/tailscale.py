@@ -8,6 +8,7 @@ from subio_v2.adapters.clash_family.codecs._dialects import stash_fields
 from subio_v2.adapters.clash_family.codecs._fields import EmitPolicy, scalar_field, smux_group
 from subio_v2.core.nodes import Node, Protocol, TailscaleNode
 from subio_v2.core.results import IssueDraft, IssueSeverity
+from subio_v2.protocols.validators import TAILSCALE_NONPORTABLE_EXIT_NODES
 
 _SURGE_ONLY_FIELDS = (
     "derp_only", "auto_add_magic_dns_rule", "idle_keepalive", "prefer_ipv6", "dns_servers", "mtu",
@@ -86,7 +87,7 @@ class TailscaleCodec(StructuredClashProtocolCodec):
             unconsumed: tuple[str | tuple[str, Any], ...] = _SURGE_ONLY_FIELDS
             msg_template = "Tailscale field '{field}' is Surge-only"
         else:
-            if node.exit_node in {"auto", "auto:any", "none"}:
+            if node.exit_node in TAILSCALE_NONPORTABLE_EXIT_NODES:
                 warnings.append(IssueDraft(
                     IssueSeverity.ERROR,
                     f"Tailscale exit-node selector '{node.exit_node}' has no equivalent Stash selection semantics",

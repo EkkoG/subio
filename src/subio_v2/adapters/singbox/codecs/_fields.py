@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
+from contextlib import contextmanager
 from typing import Any
 
 from subio_v2.core.nodes import BaseNode, Node, TLSSettings
+from subio_v2.protocols.validators import UINT32_MAX
 
 
 class SingBoxCodecError(ValueError):
@@ -20,7 +23,7 @@ _UNSAFE_FIELDS = frozenset({
     "private_key_path", "state_dir", "state_directory", "taildrop_directory", "interactive_login",
 })
 _TLS_KEYS = frozenset({"enabled", "disable_sni", "server_name", "insecure", "alpn"})
-_ROUTING_MARK_MAX = 4_294_967_295
+_ROUTING_MARK_MAX = UINT32_MAX
 _LIFECYCLE_FIELDS = frozenset({"original_name", "extra", "source_extensions", "source_provider", "source_context"})
 _ENDPOINT_COMMON_NODE_FIELDS = (
     frozenset({"name", "type", "udp", "tfo", "mptcp", "dialer_proxy", "interface_name", "routing_mark"})
@@ -58,10 +61,40 @@ def _optional_int(data: dict[str, Any], key: str) -> int | None:
     return value
 
 
+def _is_uint32(value: Any) -> bool:
+    return type(value) is int and 0 <= value <= UINT32_MAX
+
+
+def _check_opt_strings(node: BaseNode, fields: Iterable[str]) -> list[str]:
+    return [f for f in fields if (val := getattr(node, f)) is not None and not isinstance(val, str)]
+
+
+def _check_bools(node: BaseNode, fields: Iterable[str]) -> list[str]:
+    return [f for f in fields if type(getattr(node, f)) is not bool]
+
+
+def _reject_unknown_keys(
+    data: dict[str, Any], allowed: frozenset[str], *, prefix: str, label: str
+) -> None:
+    if unknown := sorted(set(data) - allowed):
+        field = f"{prefix}.{unknown[0]}"
+        raise SingBoxCodecError(
+            field, f"{label} field '{unknown[0]}' is not supported", unsupported_field_code(field)
+        )
+
+
+@contextmanager
+def _prefix_codec_errors(prefix: str):
+    try:
+        yield
+    except SingBoxCodecError as exc:
+        raise SingBoxCodecError(f"{prefix}.{exc.field}", str(exc), exc.code) from exc
+
+
 def _optional_uint32(data: dict[str, Any], key: str, label: str) -> int | None:
     value = _optional_int(data, key)
-    if value is not None and not 0 <= value <= _ROUTING_MARK_MAX:
-        raise SingBoxCodecError(key, f"{label} must be between 0 and {_ROUTING_MARK_MAX}", "parse.singbox.invalid-field")
+    if value is not None and not _is_uint32(value):
+        raise SingBoxCodecError(key, f"{label} must be between 0 and {UINT32_MAX}", "parse.singbox.invalid-field")
     return value
 
 
@@ -85,9 +118,7 @@ def _parse_tls(value: Any, *, force_enabled: bool) -> TLSSettings:
         return TLSSettings(enabled=force_enabled)
     if not isinstance(value, dict):
         raise SingBoxCodecError("tls", "Sing-box field 'tls' must be an object", "parse.singbox.invalid-field")
-    if unknown := sorted(set(value) - _TLS_KEYS):
-        field = f"tls.{unknown[0]}"
-        raise SingBoxCodecError(field, f"Sing-box TLS field '{unknown[0]}' is not supported", unsupported_field_code(field))
+    _reject_unknown_keys(value, _TLS_KEYS, prefix="tls", label="Sing-box TLS")
     return TLSSettings(
         enabled=_optional_bool(value, "enabled", force_enabled),
         sni_disabled=_optional_bool(value, "disable_sni"),
@@ -165,8 +196,8 @@ def _common_kwargs(
     routing_mark = data.get("routing_mark")
     if routing_mark is not None and type(routing_mark) is not int:
         raise SingBoxCodecError("routing_mark", "String routing marks are not supported", "parse.singbox.unsupported-field")
-    if routing_mark is not None and not 0 <= routing_mark <= _ROUTING_MARK_MAX:
-        raise SingBoxCodecError("routing_mark", f"Sing-box field 'routing_mark' must be between 0 and {_ROUTING_MARK_MAX}", "parse.singbox.invalid-field")
+    if routing_mark is not None and not _is_uint32(routing_mark):
+        raise SingBoxCodecError("routing_mark", f"Sing-box field 'routing_mark' must be between 0 and {UINT32_MAX}", "parse.singbox.invalid-field")
     return {
         "name": _required_tag(data, kind=kind),
         "server": server,

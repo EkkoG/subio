@@ -3,6 +3,7 @@ from __future__ import annotations
 from subio_v2.adapters.checks import check_cipher, check_reality, check_transport
 from subio_v2.adapters.surge.codecs._base import SurgeUdpBehavior, _spec
 from subio_v2.adapters.surge.codecs._shared import SurgeProtocolParseContext, _emit_ws_transport, _server_str
+from subio_v2.adapters.surge.validation import SURGE_VMESS_CIPHERS
 from subio_v2.core.nodes import Node, Protocol, VmessNode
 from subio_v2.core.results import IssueDraft
 
@@ -43,6 +44,6 @@ CODECS = (
         "vmess", protocol=Protocol.VMESS, check=check_vmess, udp=SurgeUdpBehavior.AUTOMATIC,
         parser=parse_vmess, emitter=emit_vmess,
         consumed=("username", "encrypt-method", "vmess-aead", "tls", "ws", "ws-path", "ws-headers"),
-        constraints={"ciphers": {"auto", "aes-128-gcm", "chacha20-ietf-poly1305"}, "transports": {"tcp", "ws"}},
+        constraints={"ciphers": {"auto", *SURGE_VMESS_CIPHERS}, "transports": {"tcp", "ws"}},
     ),
 )

@@ -7,17 +7,19 @@ from subio_v2.adapters.singbox.codecs._fields import (
     _COMMON_KEYS,
     _ENDPOINT_COMMON_NODE_FIELDS,
     SingBoxCodecError,
+    _check_bools,
+    _check_opt_strings,
     _common_kwargs,
     _optional_bool,
     _optional_string,
 )
 from subio_v2.core.nodes import Node, Protocol, TailscaleNode
+from subio_v2.protocols.validators import TAILSCALE_NONPORTABLE_EXIT_NODES
 
 _TAILSCALE_FIELDS = frozenset({
     "auth_key", "control_url", "ephemeral", "hostname",
     "accept_routes", "exit_node", "exit_node_allow_lan_access",
 })
-_UNPORTABLE_EXIT_NODES = frozenset({"auto", "auto:any", "none"})
 
 
 class SingBoxTailscaleEndpointCodec(SingBoxEndpointCodec):
@@ -36,7 +38,7 @@ class SingBoxTailscaleEndpointCodec(SingBoxEndpointCodec):
                 "parse.singbox.unsupported-protocol-variant",
             )
         exit_node = _optional_string(data, "exit_node")
-        if exit_node in _UNPORTABLE_EXIT_NODES:
+        if exit_node in TAILSCALE_NONPORTABLE_EXIT_NODES:
             raise SingBoxCodecError(
                 "exit_node", f"Sing-box Tailscale exit_node selector '{exit_node}' is not portable",
                 "parse.singbox.unsupported-protocol-variant",
@@ -57,14 +59,10 @@ class SingBoxTailscaleEndpointCodec(SingBoxEndpointCodec):
         unsupported = []
         if not isinstance(node.auth_key, str) or not node.auth_key:
             unsupported.append("auth_key")
-        for field in ("control_url", "hostname", "exit_node"):
-            if (val := getattr(node, field)) is not None and not isinstance(val, str):
-                unsupported.append(field)
-        if isinstance(node.exit_node, str) and node.exit_node in _UNPORTABLE_EXIT_NODES:
+        unsupported.extend(_check_opt_strings(node, ("control_url", "hostname", "exit_node")))
+        if isinstance(node.exit_node, str) and node.exit_node in TAILSCALE_NONPORTABLE_EXIT_NODES:
             unsupported.append("exit_node")
-        for field in ("ephemeral", "accept_routes", "exit_node_allow_lan_access"):
-            if type(getattr(node, field)) is not bool:
-                unsupported.append(field)
+        unsupported.extend(_check_bools(node, ("ephemeral", "accept_routes", "exit_node_allow_lan_access")))
         return unsupported
 
     def _emit_protocol(self, out: dict[str, Any], node: Node) -> None:

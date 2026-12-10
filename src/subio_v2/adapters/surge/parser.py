@@ -32,7 +32,12 @@ from subio_v2.adapters.surge.syntax import (
     split_comma_separated,
 )
 from subio_v2.adapters.surge.validation import (
+    SURGE_POLICY_BOOL_OPTIONS,
+    SURGE_POLICY_SCALAR_OPTIONS,
     SURGE_RESERVED_POLICY_NAMES,
+    SURGE_TS_SECTION_KEYS,
+    SURGE_WG_PEER_KEYS,
+    SURGE_WG_SECTION_KEYS,
     parse_surge_ip_version,
     validate_surge_parameters,
 )
@@ -53,12 +58,9 @@ from subio_v2.core.results import ConversionIssue, IssueSeverity, ParseResult
 _NAMED_SECTION_KINDS = {"wireguard", "tailscale"}
 _NAMED_SECTION_RE = re.compile(r"^\[([^\]\s]+)\s+([^\]]+)\]$")
 _SOURCE_KINDS = {"unknown", "local", "remote"}
-_WG_SECTION_KEYS = {"private-key", "self-ip", "self-ip-v6", "dns-server", "prefer-ipv6", "mtu", "peer"}
-_WG_PEER_KEYS = {"public-key", "preshared-key", "allowed-ips", "endpoint", "client-id", "keepalive"}
-_TS_SECTION_KEYS = {
-    "auth-key", "interactive-login", "control-url", "hostname", "derp-only",
-    "auto-add-magic-dns-rule", "exit-node", "idle-keepalive", "prefer-ipv6", "dns-server", "mtu",
-}
+_WG_SECTION_KEYS = SURGE_WG_SECTION_KEYS
+_WG_PEER_KEYS = SURGE_WG_PEER_KEYS
+_TS_SECTION_KEYS = SURGE_TS_SECTION_KEYS
 _COMMON_SEMANTIC_KEYS = (
     "allow-other-interface", "dns-follow-interface", "no-error-alert", "hybrid", "tos", "ecn",
     "block-quic", "test-url", "test-timeout", "test-udp", "server-cert-verify-name",
@@ -429,14 +431,10 @@ class SurgeParser:
             test_timeout = int(values["test-timeout"]) if "test-timeout" in values else None
         except ValueError:
             test_timeout = None
-        return SurgePolicyOptions(
-            allow_other_interface=opt_bool("allow-other-interface"),
-            dns_follow_interface=opt_bool("dns-follow-interface"),
-            no_error_alert=opt_bool("no-error-alert"),
-            hybrid=values.get("hybrid"), tos=values.get("tos"), ecn=values.get("ecn"),
-            block_quic=values.get("block-quic"), test_url=values.get("test-url"),
-            test_timeout=test_timeout, test_udp=values.get("test-udp"),
-        )
+        kwargs = {attr: opt_bool(key) for key, attr in SURGE_POLICY_BOOL_OPTIONS}
+        kwargs.update({attr: values.get(key) for key, attr in SURGE_POLICY_SCALAR_OPTIONS if attr != "test_timeout"})
+        kwargs["test_timeout"] = test_timeout
+        return SurgePolicyOptions(**kwargs)
 
     def _parse_record(self, record: SurgeProxyRecord) -> Node | None:
         keyword = record.type.lower()

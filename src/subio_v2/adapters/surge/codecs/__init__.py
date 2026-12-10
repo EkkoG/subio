@@ -35,6 +35,7 @@ from subio_v2.adapters.surge.codecs._base import (
 from subio_v2.adapters.surge.codecs._base import (
     SurgeUdpBehavior as SurgeUdpBehavior,
 )
+from subio_v2.adapters.surge.validation import SURGE_BUILTIN_POLICY_TYPES
 from subio_v2.core.nodes import Protocol
 
 SURGE_CODEC_SPECS = (
@@ -84,9 +85,7 @@ SURGE_MULTI_VALUE_PARAMETERS = {
     for spec in SURGE_CODEC_SPECS
     if spec.multi_value_parameters
 }
-SURGE_BUILTIN_ALIAS_TYPES = frozenset(
-    {"direct", "reject", "reject-drop", "reject-no-drop", "reject-tinygif"}
-)
+SURGE_BUILTIN_ALIAS_TYPES = SURGE_BUILTIN_POLICY_TYPES
 
 
 def get_surge_codec(keyword: str) -> SurgeCodecSpec | None:

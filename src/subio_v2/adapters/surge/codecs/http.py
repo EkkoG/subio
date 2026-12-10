@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from subio_v2.adapters.checks import check_http as _check_http
 from subio_v2.adapters.surge.codecs._base import SurgeUdpBehavior, _spec
 from subio_v2.adapters.surge.codecs._shared import (
     SurgeProtocolParseContext,
@@ -9,7 +10,7 @@ from subio_v2.adapters.surge.codecs._shared import (
 )
 from subio_v2.adapters.surge.validation import _check_bool, _error
 from subio_v2.core.nodes import HttpNode, HttpVariant, Node, Protocol
-from subio_v2.core.results import IssueDraft, IssueSeverity
+from subio_v2.core.results import IssueDraft
 
 _HTTP_CONSTRAINTS = {"features": {"tls", "h2-connect", "connect-udp"}}
 
@@ -36,17 +37,7 @@ def parse_http(context: SurgeProtocolParseContext) -> Node:
 
 
 def check_http(node: Node, proto_caps: dict) -> list[IssueDraft]:
-    if not isinstance(node, HttpNode):
-        return []
-    features = proto_caps.get("features", set())
-    if node.variant == HttpVariant.H2_CONNECT:
-        if "h2-connect" not in features:
-            return [IssueDraft(IssueSeverity.ERROR, "HTTP/2 CONNECT is not supported by surge", "variant")]
-        if node.udp and "connect-udp" not in features:
-            return [IssueDraft(IssueSeverity.ERROR, "CONNECT-UDP is not supported by surge", "udp")]
-    if node.tls and node.tls.enabled and "tls" not in features:
-        return [IssueDraft(IssueSeverity.ERROR, "HTTP TLS is not supported by surge", "tls")]
-    return []
+    return _check_http(node, proto_caps, "surge") if isinstance(node, HttpNode) else []
 
 
 def emit_http(node: Node, _: dict[int, str]) -> list[str]:

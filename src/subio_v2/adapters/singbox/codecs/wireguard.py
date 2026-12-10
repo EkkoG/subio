@@ -8,12 +8,14 @@ from subio_v2.adapters.singbox.codecs._base import SingBoxEndpointCodec
 from subio_v2.adapters.singbox.codecs._fields import (
     _COMMON_KEYS,
     _ENDPOINT_COMMON_NODE_FIELDS,
-    _ROUTING_MARK_MAX,
     SingBoxCodecError,
     _common_kwargs,
+    _is_uint32,
     _optional_int,
     _optional_string,
     _optional_uint32,
+    _prefix_codec_errors,
+    _reject_unknown_keys,
     _string_or_list,
 )
 from subio_v2.core.nodes import Node, Protocol, WireguardNode, WireguardPeer
@@ -78,19 +80,13 @@ def _parse_peer(data: Any, index: int) -> WireguardPeer:
     field = f"peers[{index}]"
     if not isinstance(data, dict):
         raise SingBoxCodecError(field, "Sing-box WireGuard peer must be an object", "parse.singbox.invalid-field")
-    if unknown := sorted(set(data) - _WIREGUARD_PEER_KEYS):
-        raise SingBoxCodecError(
-            f"{field}.{unknown[0]}", f"Sing-box WireGuard peer field '{unknown[0]}' is not supported",
-            "parse.singbox.unsupported-field",
-        )
-    try:
+    _reject_unknown_keys(data, _WIREGUARD_PEER_KEYS, prefix=field, label="Sing-box WireGuard peer")
+    with _prefix_codec_errors(field):
         address = _optional_string(data, "address")
         port = _optional_int(data, "port")
         public_key = _optional_string(data, "public_key")
         allowed_ips = _string_or_list(data, "allowed_ips")
         preshared_key = _optional_string(data, "pre_shared_key")
-    except SingBoxCodecError as exc:
-        raise SingBoxCodecError(f"{field}.{exc.field}", str(exc), exc.code) from exc
     for key, value in (("address", address), ("port", port), ("public_key", public_key), ("allowed_ips", allowed_ips)):
         if not value:
             raise SingBoxCodecError(f"{field}.{key}", f"Sing-box WireGuard peer requires '{key}'", "parse.singbox.invalid-field")
@@ -141,7 +137,7 @@ class SingBoxWireguardEndpointCodec(SingBoxEndpointCodec):
             unsupported.append("private_key")
         if not isinstance(node.peers, list) or not node.peers:
             unsupported.append("peers")
-        if node.mtu is not None and (type(node.mtu) is not int or not 0 <= node.mtu <= _ROUTING_MARK_MAX):
+        if node.mtu is not None and not _is_uint32(node.mtu):
             unsupported.append("mtu")
         if node.workers is not None and type(node.workers) is not int:
             unsupported.append("workers")
@@ -171,7 +167,7 @@ class SingBoxWireguardEndpointCodec(SingBoxEndpointCodec):
     def _emit_protocol(self, out: dict[str, Any], node: Node) -> None:
         assert isinstance(node, WireguardNode)
         if addresses := [v for v, _ in (_node_addresses(node) or [])]:
-            out["address"] = addresses[0] if len(addresses) == 1 else addresses
+            out["address"] = _collapse(addresses)
         out["private_key"] = node.private_key
         if node.mtu is not None:
             out["mtu"] = node.mtu

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from subio_v2.adapters.checks import check_unsupported_fields
 from subio_v2.adapters.surge.codecs._base import SurgeUdpBehavior, _spec
 from subio_v2.adapters.surge.codecs._shared import _server_str, _surge_tls, _validate_opaque_endpoint
 from subio_v2.adapters.surge.syntax import SurgeProxyRecord
@@ -21,8 +22,6 @@ def parse_masque(record: SurgeProxyRecord) -> MasqueNode:
     hop_interval = int(values["port-hopping-interval"]) if values.get("port-hopping-interval") is not None else None
     if hop_interval is not None and hop_interval <= 0:
         raise ValueError("port-hopping-interval must be positive")
-    if values.get("shadow-tls-password"):
-        raise ValueError("Shadow TLS cannot be combined with MASQUE")
     username, password = values.get("username"), values.get("password")
     if bool(username) != bool(password):
         raise ValueError("MASQUE Basic authentication requires both username and password")
@@ -40,11 +39,13 @@ def check_masque(node: Node, _constraints) -> list[IssueDraft]:
             IssueSeverity.ERROR, f"MASQUE mode '{node.mode.value}' is not supported by surge",
             "mode", code="conversion.unsupported-protocol-variant",
         )]
-    issues = [
-        IssueDraft(IssueSeverity.ERROR, f"Surge MASQUE cannot represent '{f}'", f, code="conversion.unsupported-platform-field")
-        for f in _UNSUPPORTED_FIELDS
-        if (val := getattr(node, f)) is not None and val is not False
-    ]
+    issues = check_unsupported_fields(
+        node,
+        _UNSUPPORTED_FIELDS,
+        message_template="Surge MASQUE cannot represent '{field}'",
+        severity=IssueSeverity.ERROR,
+        code="conversion.unsupported-platform-field",
+    )
     if node.hop_interval is not None and (type(node.hop_interval) is not int or node.hop_interval <= 0):
         issues.append(IssueDraft(IssueSeverity.ERROR, "MASQUE hop_interval must be a positive integer", "hop_interval", code="conversion.invalid-value"))
     if node.transport != "h3":

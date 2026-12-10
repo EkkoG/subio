@@ -10,6 +10,7 @@ from subio_v2.core.nodes import (
     TLSSettings,
     TransportSettings,
 )
+from subio_v2.core.validation import is_valid_port
 
 
 @dataclass(frozen=True)
@@ -31,8 +32,7 @@ class SurgeProtocolParseContext:
         return list(self.record.positional[2:])
 
     def get_bool(self, key: str, default: bool = False) -> bool:
-        value = self.values.get(key)
-        return default if value is None else _value_bool(value, key)
+        return _parameter_bool(self.values, key, default=default)
 
     def get_int(self, key: str) -> int | None:
         value = self.values.get(key)
@@ -171,5 +171,5 @@ def _validate_opaque_endpoint(record: SurgeProxyRecord) -> None:
     if len(record.positional) < 2:
         raise ValueError("host and port are required")
     port = int(record.positional[1])
-    if not record.positional[0] or not 1 <= port <= 65535:
+    if not record.positional[0] or not is_valid_port(port):
         raise ValueError("host or port is invalid")

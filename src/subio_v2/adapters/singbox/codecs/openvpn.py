@@ -6,19 +6,21 @@ from subio_v2.adapters.singbox.codecs._base import SingBoxEndpointCodec
 from subio_v2.adapters.singbox.codecs._fields import (
     _COMMON_KEYS,
     _ENDPOINT_COMMON_NODE_FIELDS,
-    _ROUTING_MARK_MAX,
     SingBoxCodecError,
     _common_kwargs,
+    _is_uint32,
     _optional_enum_string,
     _optional_int,
     _optional_string,
     _optional_uint32,
+    _prefix_codec_errors,
+    _reject_unknown_keys,
     _required_string,
     _string_or_list,
-    unsupported_field_code,
 )
 from subio_v2.core.nodes import Node, OpenVPNNode, Protocol
 from subio_v2.core.validation import is_valid_port
+from subio_v2.protocols.validators import OPENVPN_AUTH_METHODS, OPENVPN_COMP_LZO_MODES
 
 _OPENVPN_KEYS = _COMMON_KEYS | frozenset({
     "server", "server_port", "mode", "network", "username", "password", "tls",
@@ -28,8 +30,6 @@ _OPENVPN_TLS_KEYS = frozenset({"certificate", "client_certificate", "client_key"
 _OPENVPN_NETWORKS = frozenset({"udp", "udp4", "udp6", "tcp", "tcp4", "tcp6"})
 _OPENVPN_NETWORK_TO_PROTO = {"udp": "udp", "udp4": "udp4", "tcp": "tcp-client", "tcp4": "tcp4-client"}
 _OPENVPN_PROTO_TO_NETWORK = {v: k for k, v in _OPENVPN_NETWORK_TO_PROTO.items()}
-_OPENVPN_AUTH_METHODS = frozenset({"MD5", "SHA1", "SHA256", "SHA384", "SHA512"})
-_OPENVPN_COMPRESSION_LZO = frozenset({"no", "yes", "adaptive"})
 _OPENVPN_STREAM_CIPHER_BASES = frozenset({
     "BF", "DES", "DES-EDE", "DES-EDE3", "CAST5",
     "AES-128", "AES-192", "AES-256", "ARIA-128", "ARIA-192", "ARIA-256",
@@ -49,15 +49,11 @@ def _openvpn_tls(data: dict[str, Any]) -> tuple[str, str | None, str | None]:
     value = data.get("tls")
     if not isinstance(value, dict):
         raise SingBoxCodecError("tls", "Sing-box OpenVPN client requires an inline TLS object", "parse.singbox.unsupported-protocol-variant")
-    if unknown := sorted(set(value) - _OPENVPN_TLS_KEYS):
-        field = f"tls.{unknown[0]}"
-        raise SingBoxCodecError(field, f"Sing-box OpenVPN TLS field '{unknown[0]}' is not supported", unsupported_field_code(field))
-    try:
+    _reject_unknown_keys(value, _OPENVPN_TLS_KEYS, prefix="tls", label="Sing-box OpenVPN TLS")
+    with _prefix_codec_errors("tls"):
         certificate = _optional_string(value, "certificate")
         client_certificate = _optional_string(value, "client_certificate") or None
         client_key = _optional_string(value, "client_key") or None
-    except SingBoxCodecError as exc:
-        raise SingBoxCodecError(f"tls.{exc.field}", str(exc), exc.code) from exc
     if not certificate:
         raise SingBoxCodecError("tls.certificate", "Sing-box OpenVPN client requires an inline CA certificate", "parse.singbox.unsupported-protocol-variant")
     return certificate, client_certificate, client_key
@@ -100,7 +96,7 @@ class SingBoxOpenVPNClientEndpointCodec(SingBoxEndpointCodec):
             proto=_OPENVPN_NETWORK_TO_PROTO[network],
             data_ciphers=data_ciphers, data_ciphers_fallback=fallback,
             auth=_optional_string(data, "auth") or "SHA256",
-            comp_lzo=_optional_enum_string(data, "compression_lzo", _OPENVPN_COMPRESSION_LZO) or "no",
+            comp_lzo=_optional_enum_string(data, "compression_lzo", OPENVPN_COMP_LZO_MODES) or "no",
             ca=ca, certificate=certificate, private_key=private_key,
             username=_optional_string(data, "username"), password=_optional_string(data, "password"),
             mtu=1500 if mtu is None else mtu,
@@ -119,9 +115,9 @@ class SingBoxOpenVPNClientEndpointCodec(SingBoxEndpointCodec):
             unsupported.append("dev")
         if node.cipher != "AES-128-GCM":
             unsupported.append("cipher")
-        if not isinstance(node.auth, str) or node.auth not in _OPENVPN_AUTH_METHODS:
+        if not isinstance(node.auth, str) or node.auth not in OPENVPN_AUTH_METHODS:
             unsupported.append("auth")
-        if not isinstance(node.comp_lzo, str) or node.comp_lzo not in _OPENVPN_COMPRESSION_LZO:
+        if not isinstance(node.comp_lzo, str) or node.comp_lzo not in OPENVPN_COMP_LZO_MODES:
             unsupported.append("comp_lzo")
         if not isinstance(node.ca, str) or not node.ca:
             unsupported.append("ca")
@@ -140,7 +136,7 @@ class SingBoxOpenVPNClientEndpointCodec(SingBoxEndpointCodec):
                 unsupported.append(field)
         if bool(node.certificate) != bool(node.private_key):
             unsupported.extend(("certificate", "private_key"))
-        if type(node.mtu) is not int or not 0 <= node.mtu <= _ROUTING_MARK_MAX:
+        if not _is_uint32(node.mtu):
             unsupported.append("mtu")
         return unsupported
 

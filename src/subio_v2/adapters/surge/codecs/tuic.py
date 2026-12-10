@@ -4,7 +4,7 @@ from subio_v2.adapters.checks import check_tuic_version, tuic_effective_version
 from subio_v2.adapters.surge.codecs._base import SurgeUdpBehavior, _spec
 from subio_v2.adapters.surge.codecs._shared import SurgeProtocolParseContext, _server_str
 from subio_v2.core.nodes import Node, Protocol, TUICNode
-from subio_v2.core.results import IssueDraft, IssueSeverity
+from subio_v2.core.results import IssueDraft
 
 
 def parse_tuic(context: SurgeProtocolParseContext) -> Node:
@@ -24,10 +24,7 @@ def parse_tuic(context: SurgeProtocolParseContext) -> Node:
 def check_tuic(node: Node, proto_caps: dict) -> list[IssueDraft]:
     if not isinstance(node, TUICNode):
         return []
-    warnings = check_tuic_version(node, proto_caps, "surge")
-    if node.dialer_proxy and node.ports:
-        warnings.append(IssueDraft(IssueSeverity.ERROR, "TUIC port hopping cannot be combined with underlying-proxy", "ports"))
-    return warnings
+    return check_tuic_version(node, proto_caps, "surge", check_port_hopping=True)
 
 
 def emit_tuic(node: Node, _: dict[int, str]) -> list[str]:
