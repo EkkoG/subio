@@ -5,11 +5,11 @@ import subprocess
 import tempfile
 import time
 from collections.abc import Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
 
 from subio_v2.core.errors import UploadError
-from subio_v2.infrastructure.files import filename_aliases, validate_safe_filename
+from subio_v2.infrastructure.files import filename_aliases
 from subio_v2.infrastructure.logging import format_duration, logger
 from subio_v2.workflow.artifacts import ArtifactUploadRequest
 from subio_v2.workflow.config import (
@@ -41,11 +41,19 @@ def resolve_uploader_token(token: str) -> tuple[str, str | None]:
     return token, None
 
 
+@dataclass
+class _PendingGist:
+    token: str
+    clean: bool
+    names: dict[str, None] = field(default_factory=dict)
+    files: dict[str, str] = field(default_factory=dict)
+
+
 class GistBatchUploader:
     """Collect all files for a workflow run and upload each Gist once."""
 
     def __init__(self, dry_run: bool = False, clean_gist: bool = False):
-        self._pending: dict[str, dict[str, Any]] = {}
+        self._pending: dict[str, _PendingGist] = {}
         self.dry_run = dry_run
         self.clean_gist = clean_gist
 
@@ -56,7 +64,7 @@ class GistBatchUploader:
         return [
             f"{gist_id}:{filename}"
             for gist_id, data in self._pending.items()
-            for filename in data["files"]
+            for filename in data.files
         ]
 
     def add(
@@ -77,52 +85,36 @@ class GistBatchUploader:
         if not isinstance(gist_id, str) or not _GIST_ID_RE.fullmatch(gist_id):
             raise UploadError(f"Invalid Gist ID: {gist_id!r}")
 
-        file_name = upload_item.file_name or artifact_config.name
-        if isinstance(file_name, str):
-            file_name = resolve_output_name(file_name, username)
-        if not isinstance(file_name, str) or not file_name:
-            raise UploadError("Upload filename is missing")
-
-        try:
-            safe_filename = validate_safe_filename(file_name)
-        except ValueError:
-            raise UploadError(f"Invalid upload filename: {file_name}") from None
-        if safe_filename.casefold() == ".git":
-            raise UploadError("Upload filename conflicts with Git metadata")
-
+        file_name = resolve_output_name(upload_item.file_name or artifact_config.name, username)
         clean = self.clean_gist or uploader.clean
-        pending = self._pending.setdefault(
-            gist_id,
-            {"names": [uploader.name], "token": token, "files": {}, "clean": clean},
-        )
-        if uploader.name not in pending["names"]:
-            pending["names"].append(uploader.name)
-        if pending["token"] != token:
+        pending = self._pending.setdefault(gist_id, _PendingGist(token=token, clean=clean))
+        pending.names[uploader.name] = None
+        if pending.token != token:
             raise UploadError(f"Conflicting credentials configured for Gist {gist_id}")
-        if pending["clean"] != clean:
+        if pending.clean != clean:
             raise UploadError(f"Conflicting clean settings configured for Gist {gist_id}")
-        existing = pending["files"].get(safe_filename)
+        existing = pending.files.get(file_name)
         if existing is not None and existing != content:
-            raise UploadError(f"Multiple artifacts would overwrite '{safe_filename}' in Gist {gist_id}")
+            raise UploadError(f"Multiple artifacts would overwrite '{file_name}' in Gist {gist_id}")
         if existing is None:
-            self._validate_batch_filenames(gist_id, [*pending["files"], safe_filename])
+            self._validate_batch_filenames(gist_id, [*pending.files, file_name])
 
-        pending["files"][safe_filename] = content
-        logger.debug(f"Queued upload {safe_filename} -> {uploader.name}")
+        pending.files[file_name] = content
+        logger.debug(f"Queued upload {file_name} -> {uploader.name}")
 
     def flush(self) -> None:
         if not self._pending:
             return
         if self.dry_run:
             for gist_id, data in self._pending.items():
-                label = ", ".join(data.get("names") or []) or gist_id[:8]
-                logger.info(f"Upload {label} (gist, {len(data['files'])} files, dry run)")
+                label = ", ".join(data.names) or gist_id[:8]
+                logger.info(f"Upload {label} (gist, {len(data.files)} files, dry run)")
             self.reset()
             return
 
         for gist_id, data in self._pending.items():
-            label = ", ".join(data.get("names") or []) or gist_id[:8]
-            self._upload_batch(gist_id, data["token"], data["files"], data.get("clean", False), label=label)
+            label = ", ".join(data.names) or gist_id[:8]
+            self._upload_batch(gist_id, data.token, data.files, data.clean, label=label)
         self.reset()
 
     @staticmethod
@@ -248,8 +240,6 @@ def upload(
     """Validate upload references and queue an artifact in the run-local uploader."""
     uploaders_by_name = {item.name: item for item in uploader_configs}
     for upload_item in artifact_config.upload:
-        if not upload_item.target:
-            raise UploadError(f"Upload target is missing in artifact {artifact_config.name!r}")
         uploader = uploaders_by_name.get(upload_item.target)
         if not uploader:
             raise UploadError(f"Uploader {upload_item.target!r} is not configured")

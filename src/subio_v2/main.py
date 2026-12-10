@@ -54,7 +54,7 @@ def _parse_param_pairs(raw_params: tuple[str, ...]) -> tuple[tuple[str, str], ..
 def _config_secrets(config) -> list[str]:
     secrets = [config.age_secret_key, *(provider.age_secret_key for provider in config.providers)]
     for uploader in config.uploaders:
-        if isinstance(uploader.token, str) and uploader.token:
+        if uploader.token:
             resolved, _ = resolve_uploader_token(uploader.token)
             if resolved:
                 secrets.append(resolved)
@@ -94,10 +94,8 @@ def _run_report(
     if output:
         atomic_write_bytes(output, content.encode("utf-8"))
         logger.info(f"Report written to {output}")
-    elif report_format == "json":
-        sys.stdout.write(content)
     else:
-        print(content, end="")
+        sys.stdout.write(content)
     return 1 if report["status"] == "error" else 0
 
 
@@ -238,17 +236,15 @@ def links_command(config, base_url, artifact, param, report_format, output, qr):
         )
         if qr and len(links) != 1:
             raise ParameterError("Select one output with --artifact to create a QR code")
-        if qr and output and Path(qr).resolve() == Path(output).resolve():
-            raise ParameterError("Link output and QR output must use different files")
-        qr_svg = _subscription_qr(links[0].url) if qr else None
         if qr and output:
             out_path, qr_path = Path(output).resolve(), Path(qr).resolve()
-            out_path.parent.mkdir(parents=True, exist_ok=True)
-            qr_path.parent.mkdir(parents=True, exist_ok=True)
-            if out_path.parent.samefile(qr_path.parent):
-                aliases = filename_aliases(out_path.parent, (out_path.name, qr_path.name))
-                if aliases[out_path.name] == aliases[qr_path.name]:
-                    raise ParameterError("Link output and QR output must use different files")
+            same_parent = out_path.parent == qr_path.parent or (
+                out_path.parent.exists() and qr_path.parent.exists() and out_path.parent.samefile(qr_path.parent)
+            )
+            aliases = filename_aliases(None, (out_path.name, qr_path.name))
+            if same_parent and aliases[out_path.name] == aliases[qr_path.name]:
+                raise ParameterError("Link output and QR output must use different files")
+        qr_svg = _subscription_qr(links[0].url) if qr else None
         if report_format == "json":
             content = json.dumps([asdict(link) for link in links], ensure_ascii=False, indent=2) + "\n"
         else:

@@ -139,8 +139,7 @@ class ArtifactGenerationService:
                     artifact=name, user=username,
                 )
                 raise ArtifactGenerationError(f"Invalid user overrides for artifact '{name}': {exc}", issues=(issue,)) from exc
-        if self.config.filters:
-            nodes = filter_nodes(nodes, self.config.filters)
+        nodes = filter_nodes(nodes, self.config.filters)
         if artifact_config.selector:
             nodes = self.selector_engine.select(nodes, artifact_config.selector)
 
@@ -177,28 +176,28 @@ class ArtifactGenerationService:
         blocking_error = bool(errors and not allow_errors)
         empty_error = bool(not emission.supported_nodes and not artifact_config.allow_empty)
 
-        draft = self._stage(name, rendered_content, artifact_config, username) if not (blocking_error or empty_error) else None
-        encoded = draft.content.encode("utf-8") if draft is not None and self.compute_digests else b""
-        byte_size = len(encoded) if encoded else len((draft.content if draft is not None else rendered_content).encode("utf-8"))
-
-        if self.emit_logs:
-            summary_line = f"Artifact {actual_filename} ({artifact_type}, {len(emission.supported_nodes)} nodes, {format_bytes(byte_size)})"
-            if blocking_error or empty_error:
-                logger.error(summary_line)
-            elif warnings or errors:
-                logger.warning(f"{summary_line} [{len(warnings)} warnings, {len(errors)} errors]")
-            else:
-                logger.success(summary_line)
-            BaseEmitter.log_issues(artifact_issues)
-
-        if blocking_error:
-            raise ArtifactGenerationError(f"'{display_name}' failed with {len(errors)} conversion error(s)", issues=errors)
-        if empty_error:
+        if blocking_error or empty_error:
+            if self.emit_logs:
+                byte_size = len(rendered_content.encode("utf-8"))
+                logger.error(f"Artifact {actual_filename} ({artifact_type}, {len(emission.supported_nodes)} nodes, {format_bytes(byte_size)})")
+                BaseEmitter.log_issues(artifact_issues)
+            if blocking_error:
+                raise ArtifactGenerationError(f"'{display_name}' failed with {len(errors)} conversion error(s)", issues=errors)
             raise ArtifactGenerationError(
                 f"No usable nodes for '{display_name}' (set allow_empty = true to allow an empty output)",
                 issues=artifact_issues,
             )
-        assert draft is not None
+
+        draft = self._stage(name, rendered_content, artifact_config, username)
+        encoded = draft.content.encode("utf-8")
+        byte_size = len(encoded)
+        if self.emit_logs:
+            summary_line = f"Artifact {actual_filename} ({artifact_type}, {len(emission.supported_nodes)} nodes, {format_bytes(byte_size)})"
+            if warnings or errors:
+                logger.warning(f"{summary_line} [{len(warnings)} warnings, {len(errors)} errors]")
+            else:
+                logger.success(summary_line)
+            BaseEmitter.log_issues(artifact_issues)
         upload_request = ArtifactUploadRequest(draft.content, artifact_config, username) if artifact_config.upload else None
         summary = ArtifactSummary(
             name=name, artifact_type=artifact_type, filename=draft.filename, user=username,

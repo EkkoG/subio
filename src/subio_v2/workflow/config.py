@@ -9,6 +9,7 @@ from typing import Annotated, Any, Literal
 from pydantic import (
     AfterValidator,
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Field,
     StrictBool,
@@ -154,7 +155,7 @@ class ProviderConfig(_ConfigModel):
         return data
 
     @model_validator(mode="after")
-    def _check_parameterized(self) -> ProviderConfig:
+    def _check_semantics(self) -> ProviderConfig:
         if self.parameterized and (
             self.file is None or not getattr(get_format(self.provider_type), "parameterized_input", False)
         ):
@@ -272,44 +273,33 @@ class _RulesetEntry(_ConfigModel):
     user_agent: NonBlankStr | None = None
 
 
-def _parse_rulesets(entries: Any) -> tuple[RuleSetConfig, ...]:
-    if not isinstance(entries, list):
-        raise ConfigError("Config section 'ruleset' must be a list")
-    seen: dict[str, int] = {}
-    out: list[RuleSetConfig] = []
-    for pos, raw in enumerate(entries, start=1):
-        try:
-            entry = _RulesetEntry.model_validate(raw)
-        except ValidationError as exc:
-            _raise_config_error(exc)
-        _record_unique("ruleset", entry.name, pos, seen)
-        out.append(RuleSetConfig(
-            name=entry.name, url=entry.url, dialect=entry.type,
-            behavior=entry.behavior, format=entry.format, user_agent=entry.user_agent,
-        ))
-    return tuple(out)
+def _coerce_ruleset(value: Any) -> RuleSetConfig:
+    if isinstance(value, RuleSetConfig):
+        return value
+    entry = _RulesetEntry.model_validate(value)
+    return RuleSetConfig(
+        name=entry.name, url=entry.url, dialect=entry.type,
+        behavior=entry.behavior, format=entry.format, user_agent=entry.user_agent,
+    )
 
 
-def _parse_selectors(value: Any) -> Mapping[str, SelectorSpec]:
-    if value is None:
-        return MappingProxyType({})
-    if not isinstance(value, dict):
-        raise ConfigError("Config section 'selectors' must be an object")
-    selectors: dict[str, SelectorSpec] = {}
-    for name, entry in value.items():
-        if not isinstance(name, str) or not name:
-            raise ConfigError("Selector names must be non-empty strings")
-        selectors[name] = SelectorSpec.from_mapping(entry, name=name)
-    validate_selector_specs(selectors)
-    return MappingProxyType(selectors)
+def _validate_and_freeze_selectors(value: Mapping[str, SelectorSpec]) -> Mapping[str, SelectorSpec]:
+    for name, spec in value.items():
+        for key in ("name_regex", "exclude_name_regex"):
+            for pattern in getattr(spec, key):
+                compile_regex(pattern, f"Selector '{name}' {key} contains an invalid regex")
+    validate_selector_specs(value)
+    return MappingProxyType(dict(value))
 
 
 class RunConfig(_ConfigModel):
-    providers: tuple[ProviderConfig, ...] = ()
-    artifacts: tuple[ArtifactConfig, ...] = ()
-    uploaders: tuple[UploaderConfig, ...] = ()
-    rulesets: tuple[RuleSetConfig, ...] = ()
-    selectors: Annotated[Mapping[str, SelectorSpec], AfterValidator(_freeze_dict)] = Field(
+    providers: tuple[ProviderConfig, ...] = Field(default=(), alias="provider")
+    artifacts: tuple[ArtifactConfig, ...] = Field(default=(), alias="artifact")
+    uploaders: tuple[UploaderConfig, ...] = Field(default=(), alias="uploader")
+    rulesets: tuple[Annotated[RuleSetConfig, BeforeValidator(_coerce_ruleset)], ...] = Field(
+        default=(), alias="ruleset"
+    )
+    selectors: Annotated[Mapping[NonEmptyStr, SelectorSpec], AfterValidator(_validate_and_freeze_selectors)] = Field(
         default_factory=lambda: MappingProxyType({})
     )
     remote: RemoteConfig = Field(default_factory=RemoteConfig)
@@ -321,86 +311,59 @@ class RunConfig(_ConfigModel):
     log_level: StrictStr | None = None
     extra: FrozenDict = Field(default_factory=lambda: MappingProxyType({}))
 
+    @model_validator(mode="before")
+    @classmethod
+    def _check_raw(cls, data: Any) -> Any:
+        if not isinstance(data, Mapping):
+            raise ValueError("Config root must be an object")
+        _reject_null_keys(data, (*_NON_NULL_SECTIONS, "age_secret_key", "age_public_key"))
+        if "extra" not in data:
+            extra = {k: v for k, v in data.items() if k not in _TOP_LEVEL_KEYS and k not in cls.model_fields}
+            if extra:
+                data = {k: v for k, v in data.items() if k not in extra} | {"extra": extra}
+        return data
+
+    @model_validator(mode="after")
+    def _check_relations(self) -> RunConfig:
+        provider_pos: dict[str, int] = {}
+        for pos, p in enumerate(self.providers, start=1):
+            if (p.url is None) == (p.file is None):
+                raise ValueError(f"Provider {p.name!r} must define exactly one of 'url' or 'file'")
+            _record_unique("provider", p.name, pos, provider_pos)
+        uploader_pos: dict[str, int] = {}
+        for pos, u in enumerate(self.uploaders, start=1):
+            _record_unique("uploader", u.name, pos, uploader_pos)
+        ruleset_pos: dict[str, int] = {}
+        for pos, r in enumerate(self.rulesets, start=1):
+            _record_unique("ruleset", r.name, pos, ruleset_pos)
+
+        artifact_outputs: dict[str, tuple[int, str | None]] = {}
+        for pos, a in enumerate(self.artifacts, start=1):
+            for out_name, username in a.output_names():
+                if (prev := artifact_outputs.get(out_name)) is not None:
+                    first_pos, first_user = prev
+                    if username is None and first_user is None:
+                        raise ValueError(f"Duplicate artifact name {out_name!r}: artifact entry #{pos} duplicates artifact entry #{first_pos}")
+                    cur = f"artifact entry #{pos}" + (f" (user {username!r})" if username is not None else "")
+                    fst = f"artifact entry #{first_pos}" + (f" (user {first_user!r})" if first_user is not None else "")
+                    raise ValueError(f"Duplicate artifact output name {out_name!r}: {cur} duplicates {fst}")
+                artifact_outputs[out_name] = (pos, username)
+            if a.selector is not None and a.selector not in self.selectors:
+                raise ValueError(f"Artifact '{a.name}' references missing selector: {a.selector}")
+            if missing := [n for n in a.providers if n not in provider_pos]:
+                raise ValueError(f"Artifact '{a.name}' references missing provider(s): {', '.join(missing)}")
+            if missing_up := [u.target for u in a.upload if u.target not in uploader_pos]:
+                raise ValueError(f"Artifact '{a.name}' references missing uploader(s): {', '.join(missing_up)}")
+        return self
+
     @classmethod
     def from_mapping(cls, data: Mapping[str, Any]) -> RunConfig:
         if not isinstance(data, Mapping):
             raise ConfigError("Config root must be an object")
         try:
-            _reject_null_keys(data, (*_NON_NULL_SECTIONS, "age_secret_key", "age_public_key"))
-        except ValueError as exc:
-            raise ConfigError(f"Config section {exc}") from None
-
-        try:
-            raw_providers = data.get("provider", [])
-            if not isinstance(raw_providers, list):
-                raise ConfigError("Config section 'provider' must be a list")
-            provider_pos: dict[str, int] = {}
-            providers = []
-            for pos, entry in enumerate(raw_providers, start=1):
-                p = ProviderConfig.from_mapping(entry)
-                _record_unique("provider", p.name, pos, provider_pos)
-                providers.append(p)
-
-            raw_artifacts = data.get("artifact", [])
-            if not isinstance(raw_artifacts, list):
-                raise ConfigError("Config section 'artifact' must be a list")
-            artifact_outputs: dict[str, tuple[int, str | None]] = {}
-            artifacts = []
-            for pos, entry in enumerate(raw_artifacts, start=1):
-                a = ArtifactConfig.from_mapping(entry, position=pos)
-                for out_name, username in a.output_names():
-                    if (prev := artifact_outputs.get(out_name)) is not None:
-                        first_pos, first_user = prev
-                        if username is None and first_user is None:
-                            raise ConfigError(f"Duplicate artifact name {out_name!r}: artifact entry #{pos} duplicates artifact entry #{first_pos}")
-                        cur = f"artifact entry #{pos}" + (f" (user {username!r})" if username is not None else "")
-                        fst = f"artifact entry #{first_pos}" + (f" (user {first_user!r})" if first_user is not None else "")
-                        raise ConfigError(f"Duplicate artifact output name {out_name!r}: {cur} duplicates {fst}")
-                    artifact_outputs[out_name] = (pos, username)
-                artifacts.append(a)
-
-            raw_uploaders = data.get("uploader", [])
-            if not isinstance(raw_uploaders, list):
-                raise ConfigError("Config section 'uploader' must be a list")
-            uploader_pos: dict[str, int] = {}
-            uploaders = []
-            for pos, entry in enumerate(raw_uploaders, start=1):
-                u = UploaderConfig.model_validate(entry)
-                _record_unique("uploader", u.name, pos, uploader_pos)
-                uploaders.append(u)
-
-            selectors = _parse_selectors(data.get("selectors"))
-            rulesets = _parse_rulesets(data.get("ruleset", []))
-
-            for a in artifacts:
-                if a.selector is not None and a.selector not in selectors:
-                    raise ConfigError(f"Artifact '{a.name}' references missing selector: {a.selector}")
-                if missing := [n for n in a.providers if n not in provider_pos]:
-                    raise ConfigError(f"Artifact '{a.name}' references missing provider(s): {', '.join(missing)}")
-                if missing_up := [u.target for u in a.upload if u.target not in uploader_pos]:
-                    raise ConfigError(f"Artifact '{a.name}' references missing uploader(s): {', '.join(missing_up)}")
-
-            return cls.model_validate({
-                "providers": tuple(providers),
-                "artifacts": tuple(artifacts),
-                "uploaders": tuple(uploaders),
-                "rulesets": rulesets,
-                "selectors": selectors,
-                "remote": data.get("remote", {}),
-                "options": data.get("options", {}),
-                "filters": data.get("filters"),
-                "allow_conversion_errors": data.get("allow_conversion_errors", False),
-                "age_secret_key": data.get("age_secret_key", ""),
-                "age_public_key": data.get("age_public_key", ""),
-                "log_level": data.get("log_level"),
-                "extra": {k: v for k, v in data.items() if k not in _TOP_LEVEL_KEYS},
-            })
+            return cls.model_validate(data)
         except ValidationError as exc:
             _raise_config_error(exc)
-        except ValueError as exc:
-            if isinstance(exc, ConfigError):
-                raise
-            raise ConfigError(str(exc)) from None
 
 
 def warn_platform_replacements(config: RunConfig) -> None:
@@ -442,6 +405,4 @@ class ConfigLoader:
             loc = (f"; line={line}" if line is not None else "") + (f"; column={column}" if column is not None else "")
             raise ConfigParseError(f"Config syntax error ({type(exc).__name__}){loc}", line=line, column=column) from exc
 
-        if not isinstance(data, dict):
-            raise ConfigError("Config root must be an object")
         return RunConfig.from_mapping(data)

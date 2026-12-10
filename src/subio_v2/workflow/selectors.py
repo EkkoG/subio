@@ -4,32 +4,35 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
-from typing import Any
+from typing import Annotated, Any, Literal
+
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StrictInt,
+    StrictStr,
+    ValidationError,
+)
 
 from subio_v2.core.errors import ConfigError
 
-_SORT_FIELDS = frozenset({"source_order", "name", "protocol", "source_provider"})
-_STRING_LIST_FIELDS = (
-    ("name_regex", "name_regex"),
-    ("exclude_name_regex", "exclude_name_regex"),
-    ("protocols", "protocols"),
-    ("providers", "providers"),
-    ("all_of", "all_of"),
-    ("any_of", "any_of"),
-    ("not", "not_of"),
-    ("sort_by", "sort_by"),
-)
+SortField = Literal["source_order", "name", "protocol", "source_provider"]
+_NonEmptyStr = Annotated[StrictStr, Field(min_length=1)]
 
 
-def _string_tuple(value: Any, label: str) -> tuple[str, ...]:
-    if value is None:
-        return ()
+def _coerce_str_or_tuple(value: Any) -> Any:
     if isinstance(value, str):
         return (value,)
-    if not isinstance(value, (list, tuple)) or any(not isinstance(item, str) or not item for item in value):
-        raise ConfigError(f"{label} must be a string or a list of non-empty strings")
-    return tuple(value)
+    if isinstance(value, (list, tuple)):
+        return tuple(value)
+    return value
+
+
+StringTuple = Annotated[tuple[_NonEmptyStr, ...], BeforeValidator(_coerce_str_or_tuple)]
+SortFieldTuple = Annotated[tuple[SortField, ...], BeforeValidator(_coerce_str_or_tuple)]
 
 
 def compile_regex(pattern: str, message: str = "not a valid regex", *, flags: int = 0) -> re.Pattern[str]:
@@ -46,48 +49,38 @@ def _compile_regexes(patterns: Sequence[str], label: str, *, flags: int = 0) -> 
         raise ConfigError(f"{label} contains an invalid regex") from exc
 
 
-@dataclass(frozen=True)
-class SelectorSpec:
-    name_regex: tuple[str, ...] = ()
-    exclude_name_regex: tuple[str, ...] = ()
-    protocols: tuple[str, ...] = ()
-    providers: tuple[str, ...] = ()
-    all_of: tuple[str, ...] = ()
-    any_of: tuple[str, ...] = ()
-    not_of: tuple[str, ...] = ()
-    sort_by: tuple[str, ...] = ()
-    limit: int | None = None
-    match_original_name: bool = False
+class SelectorSpec(BaseModel):
+    model_config = ConfigDict(frozen=True, populate_by_name=True)
+
+    name_regex: StringTuple = ()
+    exclude_name_regex: StringTuple = ()
+    protocols: StringTuple = ()
+    providers: StringTuple = ()
+    all_of: StringTuple = ()
+    any_of: StringTuple = ()
+    not_of: StringTuple = Field(default=(), alias="not")
+    sort_by: SortFieldTuple = ()
+    limit: Annotated[StrictInt, Field(gt=0)] | None = None
+    match_original_name: StrictBool = False
 
     @classmethod
     def from_mapping(cls, value: Mapping[str, Any], *, name: str | None = None) -> SelectorSpec:
         prefix = f"Selector '{name}'" if name is not None else "Selector"
         if not isinstance(value, Mapping):
             raise ConfigError(f"{prefix} must be an object")
-        parsed: dict[str, Any] = {}
-        for key, attr in _STRING_LIST_FIELDS:
-            if key in value and value[key] is None:
-                raise ConfigError(f"{prefix} {key} must not be null")
-            parsed[attr] = _string_tuple(value.get(key), f"{prefix} {key}")
-        if unknown_sort := set(parsed["sort_by"]) - _SORT_FIELDS:
-            raise ConfigError(f"{prefix} sort_by contains unsupported fields: {', '.join(sorted(unknown_sort))}")
-        limit = value.get("limit")
-        if limit is not None and (type(limit) is not int or limit <= 0):
-            raise ConfigError(f"{prefix} limit must be a positive integer")
-        match_original_name = value.get("match_original_name", False)
-        if not isinstance(match_original_name, bool):
-            raise ConfigError(f"{prefix} match_original_name must be a boolean")
+        try:
+            spec = cls.model_validate(value)
+        except ValidationError as exc:
+            first = exc.errors()[0]
+            loc = ".".join(str(part) for part in first["loc"])
+            msg = first["msg"].removeprefix("Value error, ")
+            raise ConfigError(f"{prefix} {loc}: {msg}" if loc else f"{prefix}: {msg}") from None
         for key in ("name_regex", "exclude_name_regex"):
-            _compile_regexes(parsed[key], f"{prefix} {key}")
-        return cls(**parsed, limit=limit, match_original_name=match_original_name)
+            _compile_regexes(getattr(spec, key), f"{prefix} {key}")
+        return spec
 
 
 def _value(item: Any, field: str) -> str | None:
-    if field == "protocol":
-        val = getattr(item, "type", None)
-        if val is None:
-            val = getattr(item, "protocol", None)
-        return getattr(val, "value", val)
     val = getattr(item, field, None)
     return val if isinstance(val, str) else None
 

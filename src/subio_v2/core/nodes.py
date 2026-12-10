@@ -205,6 +205,10 @@ class BaseNode:
     source_provider: str | None = field(default=None, repr=False, compare=False)
     source_context: DialectContext | None = field(default=None, repr=False, compare=False)
 
+    @property
+    def protocol(self) -> str:
+        return self.type.value
+
 
 @dataclass
 class ShadowsocksNode(BaseNode):

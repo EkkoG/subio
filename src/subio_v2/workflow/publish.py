@@ -7,7 +7,9 @@ import os
 from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any, Literal
+
+from pydantic import AfterValidator, BaseModel, ConfigDict, StrictStr, ValidationError
 
 from subio_v2.core.errors import ArtifactGenerationError
 from subio_v2.infrastructure.files import (
@@ -23,15 +25,14 @@ from subio_v2.workflow.providers import ProviderSummary
 MANIFEST_NAME = ".subio-manifest.json"
 MANIFEST_VERSION = 1
 
+_SafeFilename = Annotated[StrictStr, AfterValidator(validate_safe_filename)]
 
-def _is_safe_manifest_filename(value: Any) -> bool:
-    if not isinstance(value, str):
-        return False
-    try:
-        validate_safe_filename(value)
-    except ValueError:
-        return False
-    return True
+
+class _ManifestDoc(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    version: Literal[1]
+    artifacts: dict[_SafeFilename, Any]
 
 
 def read_manifest(dist_dir: Path) -> dict[str, Any] | None:
@@ -39,17 +40,9 @@ def read_manifest(dist_dir: Path) -> dict[str, Any] | None:
     if not path.is_file() or path.is_symlink():
         return None
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError, json.JSONDecodeError):
+        return _ManifestDoc.model_validate_json(path.read_text(encoding="utf-8")).model_dump()
+    except (OSError, ValueError, ValidationError):
         return None
-    if not isinstance(data, dict) or data.get("version") != MANIFEST_VERSION:
-        return None
-    artifacts = data.get("artifacts")
-    if not isinstance(artifacts, dict):
-        return None
-    if any(not _is_safe_manifest_filename(name) for name in artifacts):
-        return None
-    return data
 
 
 def _provider_summary_entry(summary: ProviderSummary) -> dict[str, Any]:

@@ -43,13 +43,19 @@ def filter_nodes(nodes: list[Node], config: FilterConfig | None) -> list[Node]:
 
 def rename_nodes(nodes: list[Node], config: RenameConfig) -> list[Node]:
     renamed: dict[str, str] = {}
-    rules = [(re.compile(rule.old) if rule.regex else rule.old, rule.new) for rule in config.replace]
+    transforms = [
+        (lambda s, p=re.compile(rule.old), n=rule.new: p.sub(n, s))
+        if rule.regex
+        else (lambda s, o=rule.old, n=rule.new: s.replace(o, n))
+        for rule in config.replace
+        if rule.regex or rule.old
+    ]
     for node in nodes:
         if node.original_name is None:
             node.original_name = node.name
         name = node.name
-        for pattern, replacement in rules:
-            name = pattern.sub(replacement, name) if isinstance(pattern, re.Pattern) else (name.replace(pattern, replacement) if pattern else name)
+        for transform in transforms:
+            name = transform(name)
         old_name = node.name
         node.name = f"{config.add_prefix}{name}{config.suffix}"
         renamed[old_name] = node.name
@@ -100,9 +106,6 @@ class PreparedProvider:
     content_bytes: int = field(default=0, repr=False)
     decrypted: bool = field(default=False, repr=False)
 
-    def take_static(self) -> ProviderLoadResult | None:
-        return self._static
-
     def bind(self, parameters: Mapping[str, ParameterValue]) -> ProviderLoadResult:
         if self._static is not None:
             return ProviderLoadResult(
@@ -123,27 +126,21 @@ class ProviderLoaderService:
         self.global_age_secret_key = global_age_secret_key
         self._prepared_content: dict[tuple[str | None, ...], bytes] = {}
 
-    def prepare(self, config: ProviderConfig, remote_loader: RunRemoteLoader) -> PreparedProvider:
-        return self._prepare(config, remote_loader, snapshot=True)
-
-    def _prepare(self, config: ProviderConfig, remote_loader: RunRemoteLoader, *, snapshot: bool) -> PreparedProvider:
-        try:
-            parser = get_parser(
-                config.provider_type,
-                source_kind="remote" if config.url else "local",
-                parameterized=config.parameterized,
-                parameters={} if config.parameterized else None,
-            )
-        except ValueError as exc:
-            if snapshot:
-                raise
-            raise ProviderLoadError(str(exc)) from exc
+    def prepare(
+        self, config: ProviderConfig, remote_loader: RunRemoteLoader, *, cache_local: bool = True
+    ) -> PreparedProvider:
+        parser = get_parser(
+            config.provider_type,
+            source_kind="remote" if config.url else "local",
+            parameterized=config.parameterized,
+            parameters={} if config.parameterized else None,
+        )
         if parser is None:
             raise ProviderLoadError(f"Unsupported provider type '{config.provider_type}' for provider '{config.name}'")
-        source_key = (config.url, config.file, config.user_agent)
-        if config.url or not snapshot:
+        if config.url or not cache_local:
             content_bytes = self._fetch_content(config, remote_loader)
         else:
+            source_key = (config.url, config.file, config.user_agent)
             if source_key not in self._prepared_content:
                 self._prepared_content[source_key] = self._fetch_content(config, remote_loader)
             content_bytes = self._prepared_content[source_key]
@@ -153,17 +150,12 @@ class ProviderLoaderService:
         content = self._decode_content(content_bytes, config)
         digest = hashlib.sha256(content_bytes).hexdigest()
         metadata = remote_loader.last_result.metadata if config.url and remote_loader.last_result is not None else None
-        try:
-            if config.parameterized:
-                return PreparedProvider(
-                    config, digest, metadata, _document=parser.decode_source(content),
-                    content_bytes=len(content_bytes), decrypted=was_encrypted,
-                )
-            parsed = parser.parse_result(content)
-        except Exception as exc:
-            if snapshot:
-                raise
-            raise ProviderLoadError(f"Failed to parse provider '{config.name}': {exc}") from exc
+        if config.parameterized:
+            return PreparedProvider(
+                config, digest, metadata, _document=parser.decode_source(content),
+                content_bytes=len(content_bytes), decrypted=was_encrypted,
+            )
+        parsed = parser.parse_result(content)
         return PreparedProvider(
             config, digest, metadata, _static=self._finish_parse(parsed, config, digest, metadata),
             content_bytes=len(content_bytes), decrypted=was_encrypted,
@@ -182,8 +174,6 @@ class ProviderLoaderService:
             raise ProviderLoadError("Parameterized providers require runtime bindings")
         loaded = ProviderLoadResult({}, {})
         deferred: dict[str, PreparedProvider] = {}
-        if not config.providers:
-            return loaded, deferred
 
         for provider_config in config.providers:
             name, provider_type = provider_config.name, provider_config.provider_type
@@ -194,16 +184,15 @@ class ProviderLoaderService:
                 logger.info(f"Provider {name} ({provider_type}, template, {format_bytes(prepared.content_bytes)})")
                 continue
             try:
-                prepared = self._prepare(provider_config, remote_loader, snapshot=False)
-                result = prepared.take_static()
-                if result is None:
-                    try:
-                        result = prepared.bind(parameters or {})
-                    except Exception as exc:
-                        raise ProviderLoadError(f"Failed to parse provider '{name}': {exc}") from exc
-            except Exception as exc:
+                prepared = self.prepare(provider_config, remote_loader, cache_local=False)
+                result = prepared._static if prepared._static is not None else prepared.bind(parameters or {})
+            except ProviderLoadError as exc:
                 logger.error(f"Provider {name} ({provider_type}): {friendly_error_reason(exc)}")
                 raise
+            except Exception as exc:
+                wrapped = ProviderLoadError(f"Failed to parse provider '{name}': {exc}")
+                logger.error(f"Provider {name} ({provider_type}): {friendly_error_reason(wrapped)}")
+                raise wrapped from exc
             loaded.update(result)
             state = prepared.metadata.state if prepared.metadata else "network"
             source = REMOTE_STATE_LABELS.get(state, "remote") if provider_config.url else provider_config.file
@@ -236,9 +225,7 @@ class ProviderLoaderService:
             nodes = rename_nodes(nodes, provider_config.rename)
         if provider_config.dialer_proxy:
             nodes = set_dialer_proxy(nodes, str(provider_config.dialer_proxy))
-        if provider_config.filters is not None:
-            nodes = filter_nodes(nodes, provider_config.filters)
-        return nodes
+        return filter_nodes(nodes, provider_config.filters)
 
     def _fetch_content(self, config: ProviderConfig, remote_loader: RunRemoteLoader) -> bytes:
         provider_name = config.name
@@ -248,8 +235,7 @@ class ProviderLoaderService:
                 return remote_loader.fetch(config.url, headers=headers)
             except RemoteLoadError as exc:
                 raise ProviderLoadError(f"Failed to fetch provider '{provider_name}': {friendly_error_reason(exc)}") from exc
-        if not config.file:
-            raise ProviderLoadError(f"Provider '{provider_name}' must define either 'url' or 'file'")
+        assert config.file is not None
         config_dir = os.path.dirname(self.config_path)
         for absolute_path in (os.path.join(config_dir, config.file), os.path.join(config_dir, "provider", config.file)):
             if os.path.exists(absolute_path):

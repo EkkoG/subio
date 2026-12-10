@@ -115,9 +115,7 @@ def build_report(
             "issue_counts": _issue_counts(p_issues),
             "issue_codes": sorted({i.code for i in p_issues}),
         }
-        for issue in p_issues:
-            if issue not in issues:
-                issues.append(issue)
+        issues = list(dict.fromkeys([*issues, *p_issues]))
         if (metadata := provider_result.metadata.get(name)) is not None:
             entry["remote"] = _remote_dict(metadata, include_usage=True)
             if metadata.state == "stale":
@@ -161,14 +159,11 @@ def build_report(
     }
     if dist_dir is not None:
         previous = read_manifest(dist_dir)
-        if previous is not None:
-            current = {a["filename"] for a in artifacts}
-            try:
-                report["orphan_files"] = list(find_orphan_filenames(dist_dir, previous, current))
-            except (OSError, ValueError):
-                report["orphan_files"] = sorted(set(previous.get("artifacts", {})) - current - {MANIFEST_NAME})
-        else:
-            report["orphan_files"] = []
+        current = {a["filename"] for a in artifacts}
+        try:
+            report["orphan_files"] = list(find_orphan_filenames(dist_dir, previous, current))
+        except (OSError, ValueError):
+            report["orphan_files"] = sorted(set((previous or {}).get("artifacts", {})) - current - {MANIFEST_NAME})
     if fatal_error:
         report["error"] = logger.redact(fatal_error)
     return report

@@ -23,7 +23,6 @@ from starlette.responses import JSONResponse, Response
 from subio_v2.core.errors import ArtifactGenerationError, ConfigParseError, TemplateRenderError
 from subio_v2.core.parameters import MissingParameterError
 from subio_v2.core.results import IssueSeverity
-from subio_v2.infrastructure.files import validate_safe_filename
 from subio_v2.infrastructure.logging import (
     LOG_LEVELS,
     Logger,
@@ -162,12 +161,7 @@ class _RenderService:
                     f"Artifact {item.name!r} has unsupported output type"
                 )
             for file_name, _ in item.output_names():
-                try:
-                    validate_safe_filename(file_name, allow_control=True)
-                except ValueError:
-                    raise ServerConfigurationError("Subscription names must be filenames") from None
-                route = "/subscription/" + file_name
-                self.routes[route] = item
+                self.routes["/subscription/" + file_name] = item
         self._slots = threading.BoundedSemaphore(4)
         self._executor = None
         self._refresh_executor = None
@@ -309,8 +303,6 @@ class _RenderService:
         try:
             result = snapshot.artifact.render(file_name, parameters).artifact_result
             drafts = result.drafts
-            if len(drafts) != 1:
-                return _error(500)
             counts = Counter(
                 issue.code for issue in result.issues if issue.severity == IssueSeverity.ERROR
             )
@@ -397,7 +389,7 @@ class _RenderService:
             authenticated = False
         if not authenticated:
             return _error(401)
-        artifact = self.routes.get(path) if path is not None else None
+        artifact = self.routes.get(path)
         if artifact is None:
             return _error(404)
         _service_logger.debug(f"Selected artifact {artifact.name!r}")
@@ -411,7 +403,7 @@ class _RenderService:
             return _error(413)
         except ParameterError:
             return _error(400)
-        if self._executor is None or (self._stop is not None and self._stop.is_set()):
+        if self._executor is None:
             return _error(503, code="not_ready")
         file_name = path.removeprefix("/subscription/")
         snapshot = self._snapshots.get(file_name)
