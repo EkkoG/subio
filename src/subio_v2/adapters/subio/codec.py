@@ -1,22 +1,35 @@
 from __future__ import annotations
 
 import copy
+import functools
 import math
+import operator
 import types
 from dataclasses import MISSING, fields, is_dataclass
 from enum import StrEnum
 from functools import lru_cache
-from typing import Any, Union, get_args, get_origin, get_type_hints
+from typing import Annotated, Any, ClassVar, Literal, Union, get_args, get_origin, get_type_hints
+
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    StrictStr,
+    ValidationError,
+    create_model,
+)
 
 import subio_v2.protocols as protocol_registry
 from subio_v2.adapters.subio.schema import (
+    PUBLIC_MAPPING_FIELDS,
     PUBLIC_MAPPING_SPECS,
     PUBLIC_NESTED_FIELDS,
     PUBLIC_PROTOCOLS,
     SUBIO_FORMAT_VERSION,
     PublicMappingSpec,
     public_field_enum,
-    public_mapping_spec,
     public_node_fields,
     public_user_override_fields,
 )
@@ -26,13 +39,180 @@ from subio_v2.core.results import ConversionIssue, IssueSeverity, ParseResult
 from subio_v2.core.validation import validate_node
 from subio_v2.protocols.user_overrides import clone_node_for_user
 
+_STRICT_CONFIG = ConfigDict(strict=True, extra="forbid", hide_input_in_errors=True)
+_NonEmptyKey = Annotated[StrictStr, Field(min_length=1)]
 
-class _FieldError(ValueError):
-    def __init__(self, field: str, message: str, code: str = "parse.subio.invalid-field"):
-        super().__init__(message)
-        self.field = field
-        self.message = message
-        self.code = code
+
+class _SubioMappingModel(BaseModel):
+    model_config = _STRICT_CONFIG
+    _mapping_spec: ClassVar[PublicMappingSpec]
+
+
+class _SubioNestedModel(BaseModel):
+    model_config = _STRICT_CONFIG
+    _dataclass_type: ClassVar[type]
+
+
+class _SubioUserModel(BaseModel):
+    model_config = _STRICT_CONFIG
+
+
+def _check_json_value(value: Any, *, depth: int = 0) -> Any:
+    if depth > 64:
+        raise ValueError("SubIO v2 value nesting exceeds depth limit")
+    if value is None:
+        raise ValueError("SubIO v2 values must not be null")
+    if isinstance(value, (str, bool)) or type(value) is int:
+        return value
+    if type(value) is float:
+        if not math.isfinite(value):
+            raise ValueError("must be a finite number")
+        return value
+    if isinstance(value, list):
+        return [_check_json_value(item, depth=depth + 1) for item in value]
+    if isinstance(value, dict):
+        if any(not isinstance(k, str) for k in value):
+            raise ValueError("SubIO v2 object keys must be strings")
+        return {k: _check_json_value(v, depth=depth + 1) for k, v in value.items()}
+    raise ValueError("must contain JSON-compatible values")
+
+
+_JsonValue = Annotated[Any, AfterValidator(_check_json_value)]
+
+
+def _enum_validator(enum_cls: type[StrEnum]):
+    def _coerce(value: Any) -> Any:
+        if not isinstance(value, str):
+            raise ValueError("must be a string enum")
+        return enum_cls(value)
+
+    return _coerce
+
+
+def _pydantic_type(expected: Any) -> Any:
+    if expected is Any:
+        return _JsonValue
+    origin, args = get_origin(expected), get_args(expected)
+    if origin in {Union, types.UnionType}:
+        converted = [_pydantic_type(a) for a in args if a is not type(None)]
+        return converted[0] if len(converted) == 1 else functools.reduce(operator.or_, converted)
+    if origin is list:
+        return list[_pydantic_type(args[0] if args else Any)]
+    if origin is dict:
+        key_type, val_type = args or (Any, Any)
+        return dict[_pydantic_type(key_type), _pydantic_type(val_type)]
+    if isinstance(expected, type) and issubclass(expected, StrEnum):
+        return Annotated[expected, BeforeValidator(_enum_validator(expected))]
+    if isinstance(expected, type) and expected in PUBLIC_NESTED_FIELDS:
+        return _nested_model(expected)
+    if expected in {bool, int, str}:
+        return expected
+    raise TypeError(f"Unsupported SubIO schema type: {expected}")
+
+
+def _pydantic_field_type(owner: type, field_name: str, expected: Any) -> Any:
+    if (spec_name := PUBLIC_MAPPING_FIELDS.get((owner, field_name))) is not None:
+        return _mapping_type(spec_name)
+    if (enum_values := public_field_enum(owner, field_name)) is not None:
+        return Literal[enum_values]  # type: ignore[valid-type]
+    return _pydantic_type(expected)
+
+
+@lru_cache(maxsize=None)
+def _mapping_type(spec_name: str) -> Any:
+    spec = PUBLIC_MAPPING_SPECS[spec_name]
+    if not spec.fields and spec.additional_value_type is not None:
+        return dict[StrictStr, _pydantic_type(spec.additional_value_type)]
+    field_defs: dict[str, Any] = {}
+    for key, fs in spec.fields.items():
+        val_type = _mapping_type(fs.object_spec) if fs.object_spec is not None else _pydantic_type(fs.value_type)
+        field_defs[key] = (val_type, ... if fs.required else None)
+    model = create_model(f"_{spec_name}Input", __base__=_SubioMappingModel, **field_defs)
+    model._mapping_spec = spec
+    return model
+
+
+@lru_cache(maxsize=None)
+def _nested_model(cls: type) -> type[_SubioNestedModel]:
+    hints = _type_hints(cls)
+    allowed = PUBLIC_NESTED_FIELDS[cls]
+    field_defs: dict[str, Any] = {}
+    for item in fields(cls):
+        if item.name not in allowed:
+            continue
+        required = item.default is MISSING and item.default_factory is MISSING
+        field_defs[item.name] = (_pydantic_field_type(cls, item.name, hints[item.name]), ... if required else None)
+    model = create_model(f"_{cls.__name__}Input", __base__=_SubioNestedModel, **field_defs)
+    model._dataclass_type = cls
+    return model
+
+
+@lru_cache(maxsize=None)
+def _protocol_input_model(protocol: Protocol) -> type[BaseModel]:
+    definition = protocol_registry.get_definition(protocol)
+    assert definition is not None
+    node_cls = definition.node_class
+    hints = _type_hints(node_cls)
+    user_override_fields = {
+        fname: (_pydantic_field_type(node_cls, fname, hints[fname]), None)
+        for fname in sorted(public_user_override_fields(protocol))
+        if fname in hints
+    }
+    user_model = create_model(f"_{protocol.name}UserInput", __base__=_SubioUserModel, **user_override_fields)
+
+    field_defs: dict[str, Any] = {"type": (Literal[protocol.value], ...)}  # type: ignore[valid-type]
+    for fname in sorted(public_node_fields(protocol) - {"type"}):
+        if fname == "users":
+            field_defs[fname] = (dict[_NonEmptyKey, user_model], None)
+        else:
+            field_defs[fname] = (_pydantic_field_type(node_cls, fname, hints[fname]), ... if fname == "name" else None)
+    return create_model(f"_{protocol.name}NodeInput", __config__=_STRICT_CONFIG, **field_defs)
+
+
+@lru_cache(maxsize=None)
+def _owner_default_factories(owner: type) -> dict[str, Any]:
+    return {
+        f.name: f.default_factory
+        for f in fields(owner)
+        if f.default_factory is not MISSING
+    }
+
+
+def _materialize(value: Any, *, owner: type | None = None, field_name: str | None = None) -> Any:
+    if isinstance(value, _SubioMappingModel):
+        spec = value._mapping_spec
+        return {
+            spec.fields[key].target_key or key: _materialize(getattr(value, key))
+            for key in value.model_fields_set
+        }
+    if isinstance(value, _SubioNestedModel):
+        kwargs = {k: _materialize(getattr(value, k)) for k in value.model_fields_set}
+        instance = value._dataclass_type(**kwargs)
+        if owner is not None and field_name is not None:
+            if (factory := _owner_default_factories(owner).get(field_name)) is not None and is_dataclass(owner_default := factory()):
+                for item in fields(owner_default):
+                    if item.name not in value.model_fields_set:
+                        setattr(instance, item.name, copy.deepcopy(getattr(owner_default, item.name)))
+        return instance
+    if isinstance(value, _SubioUserModel):
+        return {k: _materialize(getattr(value, k), owner=owner, field_name=k) for k in value.model_fields_set}
+    if isinstance(value, list):
+        return [_materialize(item) for item in value]
+    if isinstance(value, dict):
+        return {k: _materialize(v, owner=owner) for k, v in value.items()}
+    return value
+
+
+def _format_error_loc(base: str, loc: tuple[str | int, ...], err_type: str) -> str:
+    parts = loc
+    if parts and parts[-1] == "[key]":
+        parts = parts[:-2]
+    elif err_type == "invalid_key" and parts:
+        parts = parts[:-1]
+    out = base
+    for part in parts:
+        out += f"[{part}]" if isinstance(part, int) else f".{part}"
+    return out
 
 
 class SubioNodeCodec:
@@ -83,42 +263,29 @@ class SubioNodeCodec:
             protocol = Protocol(raw_type)
         except ValueError:
             protocol = None
-        if protocol not in PUBLIC_PROTOCOLS:
+        if protocol not in PUBLIC_PROTOCOLS or (definition := protocol_registry.get_definition(protocol)) is None:
             return None, [self._issue(
                 "parse.subio.unknown-type", f"Unknown or source-bound SubIO node type '{raw_type}'",
                 field=f"{path}.type", node=name, protocol=raw_type,
             )]
 
-        if unknown := sorted(set(raw_node) - public_node_fields(protocol)):
+        try:
+            parsed = _protocol_input_model(protocol).model_validate(raw_node)
+        except ValidationError as exc:
             return None, [
-                self._issue("parse.subio.unknown-field", f"Unknown SubIO v2 field '{f}'", field=f"{path}.{f}", node=name, protocol=protocol.value)
-                for f in unknown
-            ]
-        if (definition := protocol_registry.get_definition(protocol)) is None:
-            return None, [self._issue(
-                "parse.subio.unknown-type", f"SubIO node type '{protocol.value}' has no registered model",
-                field=f"{path}.type", node=name, protocol=protocol.value,
-            )]
-
-        hints = _type_hints(definition.node_class)
-        kwargs: dict[str, Any] = {"type": protocol}
-        decode_issues: list[ConversionIssue] = []
-        for field_name, value in raw_node.items():
-            if field_name == "type":
-                continue
-            field_path = f"{path}.{field_name}"
-            try:
-                kwargs[field_name] = (
-                    self._decode_users(value, protocol, definition.node_class, field_path)
-                    if field_name == "users"
-                    else self._decode_field(value, definition.node_class, field_name, hints[field_name], field_path)
+                self._issue(
+                    "parse.subio.unknown-field" if err["type"] == "extra_forbidden" else "parse.subio.invalid-field",
+                    f"Unknown SubIO v2 field '{err['loc'][-1]}'" if err["type"] == "extra_forbidden" else err["msg"],
+                    field=_format_error_loc(path, err["loc"], err["type"]),
+                    node=name,
+                    protocol=protocol.value,
                 )
-            except _FieldError as error:
-                decode_issues.append(self._issue(error.code, error.message, field=error.field, node=name, protocol=protocol.value))
-        if decode_issues:
-            return None, decode_issues
-        if "name" not in kwargs:
-            return None, [self._issue("parse.subio.invalid-field", "SubIO node field 'name' is required", field=f"{path}.name", protocol=protocol.value)]
+                for err in exc.errors()
+            ]
+
+        kwargs: dict[str, Any] = {"type": protocol}
+        for field_name in parsed.model_fields_set - {"type"}:
+            kwargs[field_name] = _materialize(getattr(parsed, field_name), owner=definition.node_class, field_name=field_name)
         try:
             node = definition.node_class(**kwargs)
         except (TypeError, ValueError):
@@ -157,160 +324,6 @@ class SubioNodeCodec:
                     field=f"{prefix}.{error.field}", node=node.name, protocol=protocol.value,
                 ))
         return issues
-
-    def _decode_users(self, value: Any, protocol: Protocol, node_class: type, path: str) -> Any:
-        if not isinstance(value, dict):
-            raise _FieldError(path, "SubIO node users must be an object")
-        hints = _type_hints(node_class)
-        allowed = public_user_override_fields(protocol)
-        users: dict[str, dict[str, Any]] = {}
-        for username, overrides in value.items():
-            if not isinstance(username, str) or not username:
-                raise _FieldError(path, "SubIO node user names must be non-empty strings")
-            user_path = f"{path}.{username}"
-            if not isinstance(overrides, dict):
-                raise _FieldError(user_path, "SubIO user overrides must be an object")
-            decoded: dict[str, Any] = {}
-            for field_name, override in overrides.items():
-                if not isinstance(field_name, str) or field_name not in allowed or field_name not in hints:
-                    raise _FieldError(
-                        f"{user_path}.{field_name}",
-                        f"SubIO user cannot override node field '{field_name}'",
-                        code="parse.subio.unknown-field",
-                    )
-                decoded[field_name] = self._decode_field(
-                    override, node_class, field_name, hints[field_name], f"{user_path}.{field_name}"
-                )
-            users[username] = decoded
-        return users
-
-    def _decode_field(self, value: Any, owner: type, field_name: str, expected: Any, path: str) -> Any:
-        if (mapping_spec := public_mapping_spec(owner, field_name)) is not None:
-            return self._decode_mapping(value, mapping_spec, path)
-        decoded = self._decode_value(value, expected, path)
-        if isinstance(value, dict) and is_dataclass(decoded):
-            model_field = next(f for f in fields(owner) if f.name == field_name)
-            if model_field.default_factory is not MISSING and is_dataclass(owner_default := model_field.default_factory()):
-                for item in fields(owner_default):
-                    if item.name not in value:
-                        setattr(decoded, item.name, copy.deepcopy(getattr(owner_default, item.name)))
-        if (enum_values := public_field_enum(owner, field_name)) is not None and decoded not in enum_values:
-            raise _FieldError(path, f"Field '{path}' must be one of: {', '.join(map(str, enum_values))}")
-        return decoded
-
-    def _decode_mapping(self, value: Any, spec: PublicMappingSpec, path: str) -> dict[str, Any]:
-        if not isinstance(value, dict):
-            raise _FieldError(path, f"Field '{path}' must be an object")
-        decoded: dict[str, Any] = {}
-        for key, item in value.items():
-            if not isinstance(key, str):
-                raise _FieldError(path, "SubIO v2 object keys must be strings")
-            field_spec = spec.fields.get(key)
-            if field_spec is None:
-                if spec.additional_value_type is None:
-                    raise _FieldError(f"{path}.{key}", f"Unknown SubIO v2 field '{key}'", code="parse.subio.unknown-field")
-                decoded[key] = self._decode_value(item, spec.additional_value_type, f"{path}.{key}")
-                continue
-            decoded_val = (
-                self._decode_mapping(item, PUBLIC_MAPPING_SPECS[field_spec.object_spec], f"{path}.{key}")
-                if field_spec.object_spec is not None
-                else self._decode_value(item, field_spec.value_type, f"{path}.{key}")
-            )
-            decoded[field_spec.target_key or key] = decoded_val
-        for key, field_spec in spec.fields.items():
-            if field_spec.required and key not in value:
-                raise _FieldError(f"{path}.{key}", f"Field '{path}.{key}' is required")
-        return decoded
-
-    def _decode_value(self, value: Any, expected: Any, path: str) -> Any:
-        if value is None:
-            raise _FieldError(path, "SubIO v2 optional fields must be omitted, not null")
-        if expected is Any:
-            return self._decode_json_value(value, path)
-        origin, args = get_origin(expected), get_args(expected)
-        if origin in {Union, types.UnionType}:
-            for alt in (a for a in args if a is not type(None)):
-                try:
-                    return self._decode_value(value, alt, path)
-                except _FieldError:
-                    continue
-            raise _FieldError(path, f"Invalid value type for '{path}'")
-        if origin is list:
-            if not isinstance(value, list):
-                raise _FieldError(path, f"Field '{path}' must be an array")
-            item_type = args[0] if args else Any
-            return [self._decode_value(item, item_type, f"{path}[{i}]") for i, item in enumerate(value)]
-        if origin is dict:
-            if not isinstance(value, dict):
-                raise _FieldError(path, f"Field '{path}' must be an object")
-            key_type, val_type = args or (Any, Any)
-            return {
-                self._decode_value(k, key_type, f"{path}.<key>"): self._decode_value(v, val_type, f"{path}.{k}")
-                for k, v in value.items()
-            }
-        if isinstance(expected, type) and issubclass(expected, StrEnum):
-            if not isinstance(value, str):
-                raise _FieldError(path, f"Field '{path}' must be a string enum")
-            try:
-                return expected(value)
-            except ValueError as exc:
-                raise _FieldError(path, f"Field '{path}' must be one of: {', '.join(i.value for i in expected)}") from exc
-        if isinstance(expected, type) and is_dataclass(expected):
-            return self._decode_dataclass(value, expected, path)
-        if expected is bool:
-            if type(value) is not bool:
-                raise _FieldError(path, f"Field '{path}' must be a boolean")
-            return value
-        if expected is int:
-            if type(value) is not int:
-                raise _FieldError(path, f"Field '{path}' must be an integer")
-            return value
-        if expected is str:
-            if not isinstance(value, str):
-                raise _FieldError(path, f"Field '{path}' must be a string")
-            return value
-        raise _FieldError(path, f"Field '{path}' uses an unsupported schema type")
-
-    def _decode_dataclass(self, value: Any, cls: type, path: str) -> Any:
-        if not isinstance(value, dict):
-            raise _FieldError(path, f"Field '{path}' must be an object")
-        if any(not isinstance(k, str) for k in value):
-            raise _FieldError(path, "SubIO v2 object keys must be strings")
-        if (allowed := PUBLIC_NESTED_FIELDS.get(cls)) is None:
-            raise _FieldError(path, f"Field '{path}' uses an unsupported object type")
-        if unknown := sorted(set(value) - allowed):
-            raise _FieldError(f"{path}.{unknown[0]}", f"Unknown SubIO v2 field '{unknown[0]}'", code="parse.subio.unknown-field")
-        hints = _type_hints(cls)
-        kwargs = {k: self._decode_field(v, cls, k, hints[k], f"{path}.{k}") for k, v in value.items()}
-        for item in fields(cls):
-            if item.name not in kwargs and item.default is MISSING and item.default_factory is MISSING:
-                raise _FieldError(f"{path}.{item.name}", f"Field '{path}.{item.name}' is required")
-        try:
-            return cls(**kwargs)
-        except (TypeError, ValueError) as exc:
-            raise _FieldError(path, f"Field '{path}' has an invalid object value") from exc
-
-    def _decode_json_value(self, value: Any, path: str, *, depth: int = 0) -> Any:
-        if depth > 64:
-            raise _FieldError(path, "SubIO v2 value nesting exceeds depth limit")
-        if value is None:
-            raise _FieldError(path, "SubIO v2 values must not be null")
-        if isinstance(value, (str, bool)) or type(value) is int:
-            return value
-        if type(value) is float:
-            if not math.isfinite(value):
-                raise _FieldError(path, f"Field '{path}' must be a finite number")
-            return value
-        if isinstance(value, list):
-            return [self._decode_json_value(item, f"{path}[{i}]", depth=depth + 1) for i, item in enumerate(value)]
-        if isinstance(value, dict):
-            out: dict[str, Any] = {}
-            for k, v in value.items():
-                if not isinstance(k, str):
-                    raise _FieldError(path, "SubIO v2 object keys must be strings")
-                out[k] = self._decode_json_value(v, f"{path}.{k}", depth=depth + 1)
-            return out
-        raise _FieldError(path, f"Field '{path}' must contain JSON-compatible values")
 
     @staticmethod
     def fatal_result(code: str, message: str, field: str | None) -> ParseResult:

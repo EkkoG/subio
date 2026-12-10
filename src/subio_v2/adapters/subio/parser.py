@@ -42,14 +42,7 @@ class SubioParser:
         if self.parameters is not None:
             data = bind_document_parameters(data, "nodes", self.parameters)
 
-        if (
-            isinstance(data, dict)
-            and "proxies" in data
-            and ("version" in data or "nodes" in data)
-        ):
-            return restrict_source_credentials(
-                self.node_codec.decode_document(data, source_format or "unknown"), self.source_kind)
-        if isinstance(data, dict) and "proxies" in data:
+        if isinstance(data, dict) and "proxies" in data and "version" not in data and "nodes" not in data:
             return self.node_codec.fatal_result(
                 "parse.subio.legacy-format-removed",
                 "Legacy SubIO 'proxies' syntax is no longer supported",
