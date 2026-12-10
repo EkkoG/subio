@@ -38,6 +38,7 @@ from subio_v2.core.nodes import (
 from subio_v2.protocols.spec import ProtocolSpec
 from subio_v2.protocols.validators import (
     validate_http,
+    validate_hysteria2,
     validate_masque,
     validate_mieru,
     validate_openconnect,
@@ -45,6 +46,7 @@ from subio_v2.protocols.validators import (
     validate_rematch,
     validate_shadowquic,
     validate_shadowsocks,
+    validate_snell,
     validate_ssh,
     validate_sudoku,
     validate_trusttunnel,
@@ -85,6 +87,7 @@ HYSTERIA_SPEC = ProtocolSpec(
 )
 HYSTERIA2_SPEC = ProtocolSpec(
     protocol=Protocol.HYSTERIA2, required_fields=("password",), node_class=Hysteria2Node,
+    validator=validate_hysteria2,
     user_override_fields=frozenset({"server", "port", "password", "obfs_password"}),
     terminal_native_fields=frozenset({"down", "hop_interval", "obfs", "obfs_password", "password", "ports", "smux", "tls", "up"}),
 )
@@ -171,6 +174,7 @@ SHADOWTLS_SPEC = ProtocolSpec(
 )
 SNELL_SPEC = ProtocolSpec(
     protocol=Protocol.SNELL, required_fields=("psk",), node_class=SnellNode,
+    validator=validate_snell,
     user_override_fields=frozenset({"server", "port", "psk"}),
     terminal_native_fields=frozenset({"mode", "obfs", "obfs_host", "obfs_opts", "obfs_uri", "psk", "reuse", "smux", "tls", "udp_port", "version"}),
 )

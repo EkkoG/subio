@@ -7,9 +7,7 @@ from subio_v2.adapters.singbox.codecs._fields import (
     _COMMON_KEYS,
     _ENDPOINT_COMMON_NODE_FIELDS,
     SingBoxCodecError,
-    _check_opt_strings,
     _common_kwargs,
-    _is_uint32,
     _optional_enum_string,
     _optional_string,
     _optional_uint32,
@@ -46,18 +44,6 @@ class SingBoxOpenConnectEndpointCodec(SingBoxEndpointCodec):
             cookie=_optional_string(data, "cookie"),
             mtu=_optional_uint32(data, "mtu", "Sing-box OpenConnect mtu"),
         )
-
-    def _check_protocol(self, node: Node) -> list[str]:
-        assert isinstance(node, OpenConnectNode)
-        unsupported = []
-        if not is_valid_openconnect_server(node.server):
-            unsupported.append("server")
-        if node.flavor is not None and (not isinstance(node.flavor, str) or node.flavor not in OPENCONNECT_FLAVORS):
-            unsupported.append("flavor")
-        unsupported.extend(_check_opt_strings(node, ("username", "password", "auth_group", "cookie")))
-        if node.mtu is not None and not _is_uint32(node.mtu):
-            unsupported.append("mtu")
-        return unsupported
 
     def _emit_protocol(self, out: dict[str, Any], node: Node) -> None:
         assert isinstance(node, OpenConnectNode)

@@ -11,7 +11,6 @@ from subio_v2.core.nodes import (
     Node,
     SnellNode,
     SurgePolicyOptions,
-    TLSSettings,
     TUICNode,
 )
 from subio_v2.core.results import IssueDraft, IssueSeverity
@@ -211,15 +210,10 @@ def check_snell_options(
     node: SnellNode, proto_caps: dict, platform: str, *, check_default_version: bool = True, disallow_udp_port: bool = False,
 ) -> list[IssueDraft]:
     warnings: list[IssueDraft] = []
-    if node.tls != TLSSettings():
-        warnings.append(IssueDraft(
-            IssueSeverity.ERROR, "Snell cannot preserve an additional TLS layer", "tls",
-            code="conversion.unsupported-platform-field",
-        ))
     version = node.version if node.version is not None else 1
     if check_default_version or node.version is not None:
         supported_versions = proto_caps.get("versions", set())
-        if type(version) is not int or (supported_versions and version not in supported_versions):
+        if supported_versions and version not in supported_versions:
             warnings.append(IssueDraft(
                 IssueSeverity.ERROR, f"Snell version {version} is not supported by {platform}", "version",
                 suggestion=f"Supported versions: {', '.join(str(v) for v in sorted(supported_versions))}",
@@ -234,15 +228,11 @@ def check_snell_options(
             warnings.append(IssueDraft(IssueSeverity.ERROR, f"Snell version {version} does not support obfs on {platform}", "obfs"))
     if node.reuse is not None and (reuse_versions := proto_caps.get("reuse_versions", set())) and version not in reuse_versions:
         warnings.append(IssueDraft(IssueSeverity.ERROR, f"Snell version {version} does not support reuse on {platform}", "reuse"))
-    if node.udp_port is not None and version < 3:
-        warnings.append(IssueDraft(IssueSeverity.ERROR, f"Snell version {version} does not support udp-port", "udp_port"))
     if disallow_udp_port and node.udp_port is not None:
         warnings.append(IssueDraft(
             IssueSeverity.ERROR, f"Snell udp-port is not supported by {platform}",
             "udp_port", code="conversion.unconsumed-source-field",
         ))
-    if node.mode and version != 6:
-        warnings.append(IssueDraft(IssueSeverity.ERROR, "Snell mode is only supported by version 6", "mode"))
     return warnings
 
 
@@ -276,8 +266,6 @@ def check_hysteria2(
         supported_modes = proto_caps.get("obfs_modes", set())
         if supported_modes and node.obfs not in supported_modes:
             warnings.append(IssueDraft(IssueSeverity.ERROR, f"Hysteria2 obfs mode '{node.obfs}' is not supported by {platform}", "obfs"))
-        if not node.obfs_password:
-            warnings.append(IssueDraft(IssueSeverity.ERROR, "Hysteria2 obfs requires a password", "obfs_password"))
     if check_port_hopping and platform != "stash" and node.dialer_proxy and node.ports:
         warnings.append(IssueDraft(IssueSeverity.ERROR, "Hysteria2 port hopping cannot be combined with underlying-proxy", "ports"))
     return warnings

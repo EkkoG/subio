@@ -2,7 +2,18 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from contextlib import contextmanager
-from typing import Any
+from typing import Annotated, Any
+
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StrictInt,
+    StrictStr,
+    ValidationError,
+)
 
 from subio_v2.core.nodes import BaseNode, Node, TLSSettings
 from subio_v2.protocols.validators import UINT32_MAX
@@ -113,18 +124,59 @@ def _string_list(value: Any, field: str) -> list[str]:
     raise SingBoxCodecError(field, f"Sing-box field '{field}' must be a string or string array", "parse.singbox.invalid-field")
 
 
+def _str_or_str_list(value: Any) -> Any:
+    return [value] if isinstance(value, str) else value
+
+
+_StrList = Annotated[list[StrictStr], BeforeValidator(_str_or_str_list)]
+_NonEmptyStr = Annotated[StrictStr, Field(min_length=1)]
+
+
+class _SingBoxTLSInput(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid", hide_input_in_errors=True)
+
+    enabled: StrictBool | None = None
+    disable_sni: StrictBool = False
+    server_name: StrictStr | None = None
+    insecure: StrictBool = False
+    alpn: _StrList | None = None
+
+
+class _SingBoxCommonInput(BaseModel):
+    model_config = ConfigDict(strict=True, extra="ignore", hide_input_in_errors=True)
+
+    tag: _NonEmptyStr
+    detour: StrictStr | None = None
+    bind_interface: StrictStr | None = None
+    routing_mark: Annotated[StrictInt, Field(ge=0, le=UINT32_MAX)] | None = None
+    tcp_fast_open: StrictBool = False
+    tcp_multi_path: StrictBool = False
+
+
+def _raise_pydantic_codec_error(exc: ValidationError, *, prefix: str = "") -> None:
+    first = exc.errors()[0]
+    field = ".".join(str(p) for p in first["loc"] if isinstance(p, str)) or (prefix or "node")
+    if prefix and not field.startswith(f"{prefix}."):
+        field = f"{prefix}.{field}" if field != prefix else prefix
+    raise SingBoxCodecError(field, first["msg"], "parse.singbox.invalid-field") from None
+
+
 def _parse_tls(value: Any, *, force_enabled: bool) -> TLSSettings:
     if value is None:
         return TLSSettings(enabled=force_enabled)
-    if not isinstance(value, dict):
-        raise SingBoxCodecError("tls", "Sing-box field 'tls' must be an object", "parse.singbox.invalid-field")
-    _reject_unknown_keys(value, _TLS_KEYS, prefix="tls", label="Sing-box TLS")
+    if isinstance(value, dict):
+        _reject_unknown_keys(value, _TLS_KEYS, prefix="tls", label="Sing-box TLS")
+    try:
+        parsed = _SingBoxTLSInput.model_validate(value)
+    except ValidationError as exc:
+        _raise_pydantic_codec_error(exc, prefix="tls")
+        raise  # pragma: no cover
     return TLSSettings(
-        enabled=_optional_bool(value, "enabled", force_enabled),
-        sni_disabled=_optional_bool(value, "disable_sni"),
-        server_name=_optional_string(value, "server_name"),
-        skip_cert_verify=_optional_bool(value, "insecure"),
-        alpn=_string_list(value["alpn"], "tls.alpn") if "alpn" in value else None,
+        enabled=force_enabled if parsed.enabled is None else parsed.enabled,
+        sni_disabled=parsed.disable_sni,
+        server_name=parsed.server_name,
+        skip_cert_verify=parsed.insecure,
+        alpn=parsed.alpn,
     )
 
 
@@ -183,31 +235,27 @@ def _keys(*values: str) -> frozenset[str]:
     return frozenset(values)
 
 
-def _required_tag(data: dict[str, Any], *, kind: str = "endpoint") -> str:
-    tag = data.get("tag")
-    if not isinstance(tag, str) or not tag:
-        raise SingBoxCodecError("tag", f"Sing-box {kind} field 'tag' must be a non-empty string", "parse.singbox.invalid-field")
-    return tag
-
-
 def _common_kwargs(
     data: dict[str, Any], *, udp: bool, kind: str = "endpoint", server: str | None = None, port: int | None = None,
 ) -> dict[str, Any]:
-    routing_mark = data.get("routing_mark")
-    if routing_mark is not None and type(routing_mark) is not int:
+    mark = data.get("routing_mark")
+    if mark is not None and type(mark) is not int:
         raise SingBoxCodecError("routing_mark", "String routing marks are not supported", "parse.singbox.unsupported-field")
-    if routing_mark is not None and not _is_uint32(routing_mark):
-        raise SingBoxCodecError("routing_mark", f"Sing-box field 'routing_mark' must be between 0 and {UINT32_MAX}", "parse.singbox.invalid-field")
+    try:
+        parsed = _SingBoxCommonInput.model_validate(data)
+    except ValidationError as exc:
+        _raise_pydantic_codec_error(exc)
+        raise  # pragma: no cover
     return {
-        "name": _required_tag(data, kind=kind),
+        "name": parsed.tag,
         "server": server,
         "port": port,
         "udp": udp,
-        "dialer_proxy": _optional_string(data, "detour"),
-        "interface_name": _optional_string(data, "bind_interface"),
-        "routing_mark": routing_mark,
-        "tfo": _optional_bool(data, "tcp_fast_open"),
-        "mptcp": _optional_bool(data, "tcp_multi_path"),
+        "dialer_proxy": parsed.detour,
+        "interface_name": parsed.bind_interface,
+        "routing_mark": parsed.routing_mark,
+        "tfo": parsed.tcp_fast_open,
+        "mptcp": parsed.tcp_multi_path,
     }
 
 

@@ -53,10 +53,8 @@ def _emit_shadowsocks(out: dict[str, Any], node: Node) -> None:
 
 
 def _check_shadowsocks(node: Node) -> list[str]:
-    unsupported = []
-    if isinstance(node, ShadowsocksNode) and node.cipher not in _SHADOWSOCKS_METHODS:
-        unsupported.append("cipher")
-    return unsupported
+    assert isinstance(node, ShadowsocksNode)
+    return ["cipher"] if node.cipher not in _SHADOWSOCKS_METHODS else []
 
 
 CODEC = SingBoxOutboundCodec(

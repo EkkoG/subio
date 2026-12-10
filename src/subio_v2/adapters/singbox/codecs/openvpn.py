@@ -20,7 +20,7 @@ from subio_v2.adapters.singbox.codecs._fields import (
 )
 from subio_v2.core.nodes import Node, OpenVPNNode, Protocol
 from subio_v2.core.validation import is_valid_port
-from subio_v2.protocols.validators import OPENVPN_AUTH_METHODS, OPENVPN_COMP_LZO_MODES
+from subio_v2.protocols.validators import OPENVPN_COMP_LZO_MODES
 
 _OPENVPN_KEYS = _COMMON_KEYS | frozenset({
     "server", "server_port", "mode", "network", "username", "password", "tls",
@@ -107,35 +107,20 @@ class SingBoxOpenVPNClientEndpointCodec(SingBoxEndpointCodec):
         unsupported = []
         if not _is_valid_openvpn_server(node.server):
             unsupported.append("server")
-        if not is_valid_port(node.port):
-            unsupported.append("port")
-        if not isinstance(node.proto, str) or node.proto not in _OPENVPN_PROTO_TO_NETWORK:
+        if node.proto not in _OPENVPN_PROTO_TO_NETWORK:
             unsupported.append("proto")
-        if node.dev != "tun":
-            unsupported.append("dev")
         if node.cipher != "AES-128-GCM":
             unsupported.append("cipher")
-        if not isinstance(node.auth, str) or node.auth not in OPENVPN_AUTH_METHODS:
-            unsupported.append("auth")
-        if not isinstance(node.comp_lzo, str) or node.comp_lzo not in OPENVPN_COMP_LZO_MODES:
-            unsupported.append("comp_lzo")
         if not isinstance(node.ca, str) or not node.ca:
             unsupported.append("ca")
-        if node.data_ciphers is not None and (
-            not isinstance(node.data_ciphers, list)
-            or not all(isinstance(v, str) and v in _OPENVPN_CANONICAL_DATA_CIPHERS for v in node.data_ciphers)
-        ):
+        if node.data_ciphers is not None and any(v not in _OPENVPN_CANONICAL_DATA_CIPHERS for v in node.data_ciphers):
             unsupported.append("data_ciphers")
-        if node.data_ciphers_fallback is not None and (
-            not isinstance(node.data_ciphers_fallback, str) or node.data_ciphers_fallback not in _OPENVPN_CANONICAL_DATA_CIPHERS
-        ):
+        if node.data_ciphers_fallback is not None and node.data_ciphers_fallback not in _OPENVPN_CANONICAL_DATA_CIPHERS:
             unsupported.append("data_ciphers_fallback")
         for field in ("certificate", "private_key", "username", "password"):
             val = getattr(node, field)
             if val is not None and (not isinstance(val, str) or (field in {"certificate", "private_key"} and not val)):
                 unsupported.append(field)
-        if bool(node.certificate) != bool(node.private_key):
-            unsupported.extend(("certificate", "private_key"))
         if not _is_uint32(node.mtu):
             unsupported.append("mtu")
         return unsupported

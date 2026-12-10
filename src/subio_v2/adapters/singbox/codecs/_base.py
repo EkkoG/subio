@@ -20,6 +20,8 @@ from subio_v2.adapters.singbox.codecs._fields import (
 )
 from subio_v2.core.nodes import BaseNode, Node, Protocol, TLSSettings, TransportSettings
 from subio_v2.core.results import IssueDraft, IssueSeverity
+from subio_v2.core.validation import validate_node
+from subio_v2.protocols import get_definition
 
 _ENDPOINT_KEYS = frozenset({"server", "server_port"})
 _COMMON_NODE_FIELDS = _ENDPOINT_COMMON_NODE_FIELDS | frozenset({"server", "port"})
@@ -65,15 +67,6 @@ class _SingBoxCodecBase:
         unsupported.extend(_check_bools(node, ("udp", "tfo", "mptcp") if include_udp else ("tfo", "mptcp")))
         return unsupported
 
-    def _check_instance(self, node: Node) -> list[IssueDraft] | None:
-        if not isinstance(node, self.node_class):
-            return [IssueDraft(
-                IssueSeverity.ERROR,
-                f"Expected {self.node_class.__name__}, got {type(node).__name__}",
-                "type",
-            )]
-        return None
-
     def _build_issues(self, unsupported: list[str]) -> list[IssueDraft]:
         return [
             IssueDraft(
@@ -86,6 +79,9 @@ class _SingBoxCodecBase:
         ]
 
     def _require_valid_node(self, node: Node) -> dict[str, Any]:
+        if errors := validate_node(node, definition=get_definition(self.protocol)):
+            err = errors[0]
+            raise SingBoxCodecError(err.field, err.message, "conversion.invalid-value")
         if issues := self.check(node):
             issue = issues[0]
             raise SingBoxCodecError(issue.field or "node", issue.message, issue.code)
@@ -140,8 +136,6 @@ class SingBoxOutboundCodec(_SingBoxCodecBase):
         return self.node_class(**kwargs)
 
     def check(self, node: Node) -> list[IssueDraft]:
-        if (err := self._check_instance(node)) is not None:
-            return err
         unsupported = self._unsupported_non_default_fields(node, normalize_tcp_method=True)
         if (self.tcp_only and node.udp) or (not self.tcp_only and not self.network and not node.udp):
             unsupported.append("udp")
@@ -171,11 +165,7 @@ class SingBoxEndpointCodec(_SingBoxCodecBase):
     _issue_target = "sing-box endpoint"
 
     def check(self, node: Node) -> list[IssueDraft]:
-        if (err := self._check_instance(node)) is not None:
-            return err
         unsupported = self._unsupported_non_default_fields(node)
-        if not isinstance(node.name, str) or not node.name:
-            unsupported.append("name")
         unsupported.extend(self._check_common_option_types(node, include_udp=False))
         if node.udp is not self.expected_udp:
             unsupported.append("udp")

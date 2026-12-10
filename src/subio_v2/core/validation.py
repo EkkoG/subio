@@ -18,6 +18,7 @@ class NodeValidationError:
 
 
 class ProtocolDefinitionLike(TypingProtocol):
+    node_class: type[Node]
     requires_endpoint: bool
 
     def validate(self, node: Node) -> list[NodeValidationError]: ...
@@ -45,11 +46,17 @@ def validate_node(
             "ip_version",
             "IP version must be one of dual, ipv4, ipv6, ipv4-prefer, ipv6-prefer",
         ))
-    if definition is not None and definition.requires_endpoint:
-        if not node.server:
-            errors.append(NodeValidationError("server", "Server is required"))
-        if not is_valid_port(node.port):
-            errors.append(NodeValidationError("port", f"Port must be between 1 and 65535, got {node.port!r}"))
     if definition is not None:
+        if not isinstance(node, definition.node_class):
+            errors.append(NodeValidationError(
+                "type",
+                f"Expected {definition.node_class.__name__}, got {type(node).__name__}",
+            ))
+            return errors
+        if definition.requires_endpoint:
+            if not node.server:
+                errors.append(NodeValidationError("server", "Server is required"))
+            if not is_valid_port(node.port):
+                errors.append(NodeValidationError("port", f"Port must be between 1 and 65535, got {node.port!r}"))
         errors.extend(definition.validate(node))
     return errors

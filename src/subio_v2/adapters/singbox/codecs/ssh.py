@@ -9,7 +9,7 @@ from subio_v2.adapters.singbox.codecs._fields import (
     SingBoxCodecError,
     _keys,
     _optional_string,
-    _string_list,
+    _string_or_list,
 )
 from subio_v2.core.nodes import (
     Node,
@@ -26,19 +26,13 @@ def _parse_ssh(data: dict[str, Any]) -> dict[str, Any]:
             "SSH private_key arrays are not supported",
             "parse.singbox.unsupported-field",
         )
-    host_key = None
-    if "host_key" in data:
-        host_key = _string_list(data["host_key"], "host_key")
-    algorithms = None
-    if "host_key_algorithms" in data:
-        algorithms = _string_list(data["host_key_algorithms"], "host_key_algorithms")
     return {
         "username": _optional_string(data, "user") or "",
         "password": _optional_string(data, "password"),
         "private_key": private_key,
         "private_key_passphrase": _optional_string(data, "private_key_passphrase"),
-        "host_key": host_key,
-        "host_key_algorithms": algorithms,
+        "host_key": _string_or_list(data, "host_key"),
+        "host_key_algorithms": _string_or_list(data, "host_key_algorithms"),
     }
 
 

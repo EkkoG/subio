@@ -133,9 +133,7 @@ class SingBoxWireguardEndpointCodec(SingBoxEndpointCodec):
     def _check_protocol(self, node: Node) -> list[str]:
         assert isinstance(node, WireguardNode)
         unsupported = []
-        if not isinstance(node.private_key, str) or not node.private_key:
-            unsupported.append("private_key")
-        if not isinstance(node.peers, list) or not node.peers:
+        if not node.peers:
             unsupported.append("peers")
         if node.mtu is not None and not _is_uint32(node.mtu):
             unsupported.append("mtu")
@@ -143,19 +141,15 @@ class SingBoxWireguardEndpointCodec(SingBoxEndpointCodec):
             unsupported.append("workers")
         if _node_addresses(node) is None:
             unsupported.append("address")
-        for idx, peer in enumerate(node.peers if isinstance(node.peers, list) else []):
-            if not isinstance(peer, WireguardPeer):
-                unsupported.append(f"peers[{idx}]")
-                continue
-            if not isinstance(peer.server, str) or not peer.server:
+        for idx, peer in enumerate(node.peers or ()):
+            if not isinstance(peer.server, str):
                 unsupported.append(f"peers[{idx}].address")
-            if not is_valid_port(peer.port):
-                unsupported.append(f"peers[{idx}].port")
-            if not isinstance(peer.public_key, str) or not peer.public_key:
+            if not isinstance(peer.public_key, str):
                 unsupported.append(f"peers[{idx}].public_key")
             if (
-                not isinstance(peer.allowed_ips, list) or not peer.allowed_ips
-                or not all(isinstance(v, str) for v in peer.allowed_ips) or not _valid_prefixes(peer.allowed_ips)
+                not isinstance(peer.allowed_ips, list)
+                or not all(isinstance(v, str) for v in peer.allowed_ips)
+                or not _valid_prefixes(peer.allowed_ips)
             ):
                 unsupported.append(f"peers[{idx}].allowed_ips")
             if peer.preshared_key is not None and not isinstance(peer.preshared_key, str):

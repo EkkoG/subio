@@ -34,10 +34,8 @@ def _emit_tuic(out: dict[str, Any], node: Node) -> None:
 
 
 def _check_tuic(node: Node) -> list[str]:
-    unsupported = []
-    if isinstance(node, TUICNode) and (node.version not in {None, 5} or node.token):
-        unsupported.append("version")
-    return unsupported
+    assert isinstance(node, TUICNode)
+    return ["version"] if node.version not in {None, 5} or node.token else []
 
 
 CODEC = SingBoxOutboundCodec(

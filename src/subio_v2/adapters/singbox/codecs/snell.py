@@ -8,6 +8,7 @@ from subio_v2.adapters.singbox.codecs._base import (
 from subio_v2.adapters.singbox.codecs._fields import (
     SingBoxCodecError,
     _keys,
+    _optional_bool,
     _optional_enum_string,
     _optional_int,
     _optional_string,
@@ -33,14 +34,8 @@ def _parse_snell(data: dict[str, Any]) -> dict[str, Any]:
     out = {
         "psk": _optional_string(data, "psk") or "",
         "version": version,
-        "reuse": data.get("reuse"),
+        "reuse": _optional_bool(data, "reuse") if "reuse" in data else None,
     }
-    if "reuse" in data and type(data["reuse"]) is not bool:
-        raise SingBoxCodecError(
-            "reuse",
-            "Sing-box field 'reuse' must be a boolean",
-            "parse.singbox.invalid-field",
-        )
     if version == 4:
         if "mode" in data:
             raise SingBoxCodecError(
@@ -77,21 +72,19 @@ def _emit_snell(out: dict[str, Any], node: Node) -> None:
 
 
 def _check_snell(node: Node) -> list[str]:
+    assert isinstance(node, SnellNode)
     unsupported = []
-    if isinstance(node, SnellNode):
-        if node.version not in {4, 6}:
-            unsupported.append("version")
-        elif node.version == 4 and node.obfs not in {None, *_SNELL_V4_OBFS_MODES}:
-            unsupported.append("obfs")
-        elif node.version == 4 and node.mode is not None:
+    if node.version not in {4, 6}:
+        unsupported.append("version")
+    elif node.version == 4 and node.obfs not in {None, *_SNELL_V4_OBFS_MODES}:
+        unsupported.append("obfs")
+    elif node.version == 6:
+        if node.mode not in {None, *SNELL_V6_MODES}:
             unsupported.append("mode")
-        elif node.version == 6:
-            if node.mode not in {None, *SNELL_V6_MODES}:
-                unsupported.append("mode")
-            if node.obfs is not None:
-                unsupported.append("obfs")
-            if node.obfs_host is not None:
-                unsupported.append("obfs_host")
+        if node.obfs is not None:
+            unsupported.append("obfs")
+        if node.obfs_host is not None:
+            unsupported.append("obfs_host")
     return unsupported
 
 

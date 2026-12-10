@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 from subio_v2.core.nodes import (
     HttpNode,
     HttpVariant,
+    Hysteria2Node,
     MasqueMode,
     MasqueNode,
     MieruNode,
@@ -19,9 +20,11 @@ from subio_v2.core.nodes import (
     RematchNode,
     ShadowsocksNode,
     ShadowQUICNode,
+    SnellNode,
     SSHNode,
     SudokuHTTPMaskSettings,
     SudokuNode,
+    TLSSettings,
     TrustTunnelNode,
     TUICNode,
     WireguardNode,
@@ -76,6 +79,29 @@ def _check_enum(
 
 
 _OPENCONNECT_AUTHORITY_RE = re.compile(r"(?:\[[^\]]+\]|[^:\[\]]+)(?::[0-9]*)?\Z", re.ASCII)
+
+
+def validate_hysteria2(node: Node) -> list[NodeValidationError]:
+    assert isinstance(node, Hysteria2Node)
+    if node.obfs and not node.obfs_password:
+        return [NodeValidationError("obfs_password", "Hysteria2 obfs requires a password")]
+    return []
+
+
+def validate_snell(node: Node) -> list[NodeValidationError]:
+    assert isinstance(node, SnellNode)
+    errors: list[NodeValidationError] = []
+    if node.tls != TLSSettings():
+        errors.append(NodeValidationError("tls", "Snell cannot preserve an additional TLS layer"))
+    version = node.version if node.version is not None else 1
+    if type(version) is not int:
+        errors.append(NodeValidationError("version", f"Invalid Snell version: {version!r}"))
+        return errors
+    if node.udp_port is not None and version < 3:
+        errors.append(NodeValidationError("udp_port", f"Snell version {version} does not support udp-port"))
+    if node.mode and version != 6:
+        errors.append(NodeValidationError("mode", "Snell mode is only supported by version 6"))
+    return errors
 
 
 def validate_http(node: Node) -> list[NodeValidationError]:
@@ -319,6 +345,8 @@ def validate_tuic(node: Node) -> list[NodeValidationError]:
 def validate_wireguard(node: Node) -> list[NodeValidationError]:
     assert isinstance(node, WireguardNode)
     errors: list[NodeValidationError] = []
+    if not isinstance(node.private_key, str) or not node.private_key:
+        errors.append(NodeValidationError("private_key", "Required field 'private_key' is missing"))
     if node.peers is not None and not isinstance(node.peers, list):
         errors.append(NodeValidationError("peers", "WireGuard peers must be a list"))
     elif node.peers:

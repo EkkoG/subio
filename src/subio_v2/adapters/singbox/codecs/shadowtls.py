@@ -23,7 +23,7 @@ from subio_v2.core.nodes import (
 def _parse_shadowtls(data: dict[str, Any]) -> dict[str, Any]:
     raw_version = _optional_int(data, "version")
     version = 1 if raw_version is None else raw_version
-    if type(version) is not int or version not in {1, 2, 3}:
+    if version not in {1, 2, 3}:
         raise SingBoxCodecError(
             "version",
             "ShadowTLS version must be 1, 2, or 3",
@@ -64,12 +64,12 @@ def _emit_shadowtls(out: dict[str, Any], node: Node) -> None:
 
 
 def _check_shadowtls(node: Node) -> list[str]:
+    assert isinstance(node, ShadowTLSNode)
     unsupported = []
-    if isinstance(node, ShadowTLSNode):
-        if type(node.version) is not int or node.version not in {1, 2, 3}:
-            unsupported.append("version")
-        if node.version == 1 and node.password:
-            unsupported.append("password")
+    if type(node.version) is not int or node.version not in {1, 2, 3}:
+        unsupported.append("version")
+    if node.version == 1 and node.password:
+        unsupported.append("password")
     return unsupported
 
 
