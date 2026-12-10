@@ -9,8 +9,7 @@ _MIHOMO_ONLY_FIELDS = ("state_dir", "ephemeral", "accept_routes", "exit_node_all
 
 
 def check_tailscale(node: Node, _proto_caps: dict) -> list[IssueDraft]:
-    if not isinstance(node, TailscaleNode):
-        return []
+    assert isinstance(node, TailscaleNode)
     warnings: list[IssueDraft] = []
     if node.mtu is not None and (type(node.mtu) is not int or not 576 <= node.mtu <= 1420):
         warnings.append(IssueDraft(IssueSeverity.ERROR, "Tailscale mtu must be an integer from 576 to 1420", "mtu", code="conversion.invalid-value"))

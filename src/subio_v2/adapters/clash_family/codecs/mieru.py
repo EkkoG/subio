@@ -89,8 +89,7 @@ class MieruCodec(StructuredClashProtocolCodec):
             out.pop("port", None)
 
     def check(self, node: Node, proto_caps: dict, platform: str) -> list[IssueDraft]:
-        if not isinstance(node, MieruNode):
-            return []
+        assert isinstance(node, MieruNode)
         warnings = [
             IssueDraft(
                 IssueSeverity.ERROR,

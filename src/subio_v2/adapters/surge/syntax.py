@@ -4,9 +4,12 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
+import re
 from typing import overload
 
 _NEWLINES = frozenset("\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029")
+_QUOTED_ATOM_RE = re.compile(r'"((?:[^"\\]|\\.)*)"', re.DOTALL)
+_UNESCAPE_RE = re.compile(r'\\(["\\])')
 
 
 @dataclass(frozen=True)
@@ -69,8 +72,8 @@ class SurgeProxyRecord:
 
 
 def _parse_kv_token(token: str) -> SurgeParameter | None:
-    sep = _find_unquoted(token, "=")
-    if sep is None:
+    sep = token.find("=")
+    if sep < 0 or '"' in token[:sep]:
         return None
     key = token[:sep].strip()
     if not key:
@@ -80,8 +83,6 @@ def _parse_kv_token(token: str) -> SurgeParameter | None:
 
 def parse_proxy_line(line: str) -> SurgeProxyRecord:
     """Parse one Surge proxy line while retaining parameter order and duplicates."""
-    if not isinstance(line, str):
-        raise TypeError("Surge proxy line must be a string")
     if "=" not in line:
         raise ValueError("Surge proxy line must contain '='")
     raw_name, payload = line.split("=", 1)
@@ -89,7 +90,7 @@ def parse_proxy_line(line: str) -> SurgeProxyRecord:
     if not name:
         raise ValueError("Surge proxy name is required")
     tokens = _split_comma_separated(payload)
-    proxy_type = _decode_atom(tokens[0]) if tokens and tokens[0].strip() else ""
+    proxy_type = _decode_atom(tokens[0]) if tokens[0].strip() else ""
     if not proxy_type:
         raise ValueError("Surge proxy type is required")
 
@@ -105,8 +106,6 @@ def parse_proxy_line(line: str) -> SurgeProxyRecord:
 
 def serialize_proxy_line(record: SurgeProxyRecord) -> str:
     """Serialize a proxy record to stable, canonical Surge syntax."""
-    if not isinstance(record, SurgeProxyRecord):
-        raise TypeError("record must be a SurgeProxyRecord")
     _validate_identity(record.name, record.type)
     tokens = [record.type, *(_encode_atom(v, quote_equals=True, quote_empty=True) for v in record.positional)]
     for param in record.parameters:
@@ -117,8 +116,6 @@ def serialize_proxy_line(record: SurgeProxyRecord) -> str:
 
 def parse_parameter_list(payload: str) -> SurgeParameters:
     """Parse a comma-separated Surge key/value list without losing duplicates."""
-    if not isinstance(payload, str):
-        raise TypeError("Surge parameter list must be a string")
     entries: list[SurgeParameter] = []
     for token in _split_comma_separated(payload):
         if (param := _parse_kv_token(token)) is None:
@@ -129,8 +126,6 @@ def parse_parameter_list(payload: str) -> SurgeParameters:
 
 def split_comma_separated(payload: str) -> tuple[str, ...]:
     """Split a Surge list while respecting quotes and parenthesized records."""
-    if not isinstance(payload, str):
-        raise TypeError("Surge list must be a string")
     return tuple(_decode_atom(token) for token in _split_comma_separated(payload))
 
 
@@ -179,48 +174,19 @@ def _split_comma_separated(payload: str) -> tuple[str, ...]:
     return tuple(tokens)
 
 
-def _find_unquoted(value: str, needle: str) -> int | None:
-    in_quotes = escaped = False
-    for idx, ch in enumerate(value):
-        if escaped:
-            escaped = False
-        elif in_quotes and ch == "\\":
-            escaped = True
-        elif ch == '"':
-            in_quotes = not in_quotes
-        elif ch == needle and not in_quotes:
-            return idx
-    return None
-
-
 def _decode_atom(raw_value: str) -> str:
     value = raw_value.strip()
     if not value.startswith('"'):
         return value
-    decoded: list[str] = []
-    escaped = False
-    closing: int | None = None
-    for idx, ch in enumerate(value[1:], start=1):
-        if escaped:
-            decoded.extend((ch,) if ch in {'"', "\\"} else ("\\", ch))
-            escaped = False
-        elif ch == "\\":
-            escaped = True
-        elif ch == '"':
-            closing = idx
-            break
-        else:
-            decoded.append(ch)
-    if closing is None:
+    match = _QUOTED_ATOM_RE.match(value)
+    if match is None:
         raise ValueError("Surge value has an unterminated double quote")
-    if value[closing + 1:].strip():
+    if value[match.end():].strip():
         raise ValueError("Unexpected content after quoted Surge value")
-    return "".join(decoded)
+    return _UNESCAPE_RE.sub(r"\1", match.group(1))
 
 
 def _encode_atom(value: str, *, quote_equals: bool = False, quote_empty: bool = False) -> str:
-    if not isinstance(value, str):
-        raise TypeError("Surge syntax values must be strings")
     if any(ch in _NEWLINES for ch in value):
         raise ValueError("Surge syntax values cannot contain newlines")
     needs_quotes = (
@@ -239,7 +205,7 @@ def validate_proxy_name(name: str) -> None:
     """Reject names that Surge would trim or read as a comment."""
     if not name:
         raise ValueError("Surge proxy name is required")
-    if "=" in name or name.splitlines() != [name]:
+    if "=" in name or any(ch in _NEWLINES for ch in name):
         raise ValueError("Surge proxy name cannot contain '=' or newlines")
     if name != name.strip() or name.startswith(("#", "//")):
         raise ValueError("Surge proxy name cannot have surrounding whitespace or start a comment")
@@ -249,13 +215,11 @@ def _validate_identity(name: str, proxy_type: str) -> None:
     validate_proxy_name(name)
     if not proxy_type:
         raise ValueError("Surge proxy type is required")
-    if any(ch in proxy_type for ch in ',="') or proxy_type.splitlines() != [proxy_type] or proxy_type != proxy_type.strip():
+    if any(ch in proxy_type for ch in ',="') or any(ch in _NEWLINES for ch in proxy_type) or proxy_type != proxy_type.strip():
         raise ValueError("Surge proxy type contains invalid syntax characters")
 
 
 def _validate_parameter(parameter: SurgeParameter) -> None:
-    if not isinstance(parameter, SurgeParameter):
-        raise TypeError("Surge parameters must contain SurgeParameter values")
     if not parameter.key:
         raise ValueError("Surge parameter key is required")
     if parameter.key != parameter.key.strip() or any(ch in ',="\n\r' or ch.isspace() for ch in parameter.key):

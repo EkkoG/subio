@@ -60,8 +60,7 @@ class TUICCodec(StructuredClashProtocolCodec):
         return kwargs
 
     def check(self, node: Node, proto_caps: dict, platform: str) -> list[IssueDraft]:
-        if not isinstance(node, TUICNode):
-            return []
+        assert isinstance(node, TUICNode)
         return check_tuic_version(node, proto_caps, platform, check_port_hopping=True)
 
 

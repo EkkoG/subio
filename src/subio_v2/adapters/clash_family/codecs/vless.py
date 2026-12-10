@@ -46,8 +46,7 @@ class VlessCodec(StructuredClashProtocolCodec):
     )
 
     def check(self, node: Node, proto_caps: dict, platform: str) -> list[IssueDraft]:
-        if not isinstance(node, VlessNode):
-            return []
+        assert isinstance(node, VlessNode)
         return [
             *check_transport(node, proto_caps, platform, allow_mihomo_unknown=True),
             *check_allowed_option(

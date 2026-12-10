@@ -72,8 +72,7 @@ class SnellCodec(StructuredClashProtocolCodec):
         )
 
     def check(self, node: Node, proto_caps: dict, platform: str) -> list[IssueDraft]:
-        if not isinstance(node, SnellNode):
-            return []
+        assert isinstance(node, SnellNode)
         return check_snell_options(node, proto_caps, platform, disallow_udp_port=True)
 
 

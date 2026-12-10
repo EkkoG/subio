@@ -13,9 +13,8 @@ from subio_v2.core.results import IssueDraft, IssueSeverity
 
 
 def check_wireguard(node: Node, constraints: dict) -> list[IssueDraft]:
+    assert isinstance(node, WireguardNode)
     issues: list[IssueDraft] = []
-    if not isinstance(node, WireguardNode):
-        return issues
     if node.amnezia_wg_option:
         issues.append(IssueDraft(IssueSeverity.ERROR,
                            "Surge cannot represent AmneziaWG options",

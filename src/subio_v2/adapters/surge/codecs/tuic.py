@@ -22,8 +22,7 @@ def parse_tuic(context: SurgeProtocolParseContext) -> Node:
 
 
 def check_tuic(node: Node, proto_caps: dict) -> list[IssueDraft]:
-    if not isinstance(node, TUICNode):
-        return []
+    assert isinstance(node, TUICNode)
     return check_tuic_version(node, proto_caps, "surge", check_port_hopping=True)
 
 

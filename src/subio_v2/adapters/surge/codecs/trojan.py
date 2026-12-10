@@ -16,8 +16,7 @@ def parse_trojan(context: SurgeProtocolParseContext) -> Node:
 
 
 def check_trojan(node: Node, proto_caps: dict) -> list[IssueDraft]:
-    if not isinstance(node, TrojanNode):
-        return []
+    assert isinstance(node, TrojanNode)
     warnings: list[IssueDraft] = []
     if not node.tls.enabled:
         warnings.append(IssueDraft(IssueSeverity.ERROR, "Surge Trojan requires TLS", "tls.enabled", code="conversion.unsupported-platform-field"))

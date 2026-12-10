@@ -102,14 +102,10 @@ def validate_vless(node: VlessNode) -> list[IssueDraft]:
         issues.append(_error("VLESS Vision requires TCP with TLS or REALITY and a supported flow", "flow"))
     if node.packet_encoding not in {None, "xudp"}:
         issues.append(_error("Surge VLESS only supports XUDP packet encoding", "packet_encoding"))
-    if node.smux.enabled:
-        issues.append(_error("Surge VLESS cannot preserve smux settings", "smux"))
 
-    for attr in ("path", "headers", "host", "xhttp_mode", "max_early_data", "early_data_header_name"):
+    for attr in ("path", "headers", "host", "xhttp_mode"):
         if getattr(transport, attr) is not None and not (network == "ws" and attr in {"path", "headers"}):
             issues.append(_error("Surge VLESS cannot preserve this transport field", f"transport.{attr}"))
-    if transport.method not in {None, "GET"}:
-        issues.append(_error("Surge VLESS cannot set the transport method", "transport.method"))
     if transport.path is not None and not isinstance(transport.path, str):
         issues.append(_error("VLESS WebSocket path must be a string", "transport.path"))
     if node.udp is False:
@@ -127,9 +123,6 @@ def validate_vless(node: VlessNode) -> list[IssueDraft]:
             "Surge uses its own TLS fingerprint (client-fingerprint ignored)",
             "tls.client_fingerprint", code="conversion.unsupported-platform-field",
         ))
-    for attr in ("ech_opts", "certificate", "private_key"):
-        if getattr(tls, attr):
-            issues.append(_error("Surge VLESS cannot preserve this TLS field", f"tls.{attr}"))
     if not tls.enabled:
         for attr in ("alpn", "skip_cert_verify", "client_fingerprint", "verify_name", "certificate_sha256", "client_cert_ref"):
             if getattr(tls, attr):

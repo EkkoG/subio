@@ -38,24 +38,20 @@ def parse_shadowsocks(context: SurgeProtocolParseContext) -> Node:
 
 
 def check_shadowsocks(node: Node, proto_caps: dict) -> list[IssueDraft]:
-    if not isinstance(node, ShadowsocksNode):
-        return []
+    assert isinstance(node, ShadowsocksNode)
     warnings = check_cipher(node.cipher, proto_caps, "surge", with_suggestion=True)
-    if node.cipher != "none":
-        if not node.password:
-            warnings.append(IssueDraft(IssueSeverity.ERROR, "Shadowsocks password is required for this cipher", "password"))
-        elif node.cipher.startswith("2022-blake3-aes-"):
-            expected = 16 if "128" in node.cipher else 32
-            try:
-                decoded = [base64.b64decode(k, validate=True) for k in node.password.split(":")]
-            except (binascii.Error, ValueError):
-                decoded = []
-            if not decoded or any(len(d) != expected for d in decoded):
-                warnings.append(IssueDraft(
-                    IssueSeverity.ERROR,
-                    f"{node.cipher} requires each colon-separated base64 key to encode {expected} bytes",
-                    "password",
-                ))
+    if node.cipher.startswith("2022-blake3-aes-"):
+        expected = 16 if "128" in node.cipher else 32
+        try:
+            decoded = [base64.b64decode(k, validate=True) for k in node.password.split(":")]
+        except (binascii.Error, ValueError):
+            decoded = []
+        if not decoded or any(len(d) != expected for d in decoded):
+            warnings.append(IssueDraft(
+                IssueSeverity.ERROR,
+                f"{node.cipher} requires each colon-separated base64 key to encode {expected} bytes",
+                "password",
+            ))
     warnings.extend(check_allowed_option(
         node.plugin, proto_caps, "plugins", label="Plugin", field="plugin", platform="surge", plural="plugins",
     ))

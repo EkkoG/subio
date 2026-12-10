@@ -40,39 +40,35 @@ def make_target(policy) -> TargetAdapter:
     def common(node: Node) -> list[IssueDraft]:
         issues = []
         fields = []
-        if node.type != Protocol.VLESS:
-            if getattr(getattr(node, "smux", None), "enabled", False):
-                fields.append("smux")
-            transport = getattr(node, "transport", None)
-            if isinstance(transport, TransportSettings):
-                if transport.method not in {None, "GET"}:
-                    fields.append("transport.method")
-                for attr in ("max_early_data", "early_data_header_name"):
-                    if getattr(transport, attr) is not None:
-                        fields.append(f"transport.{attr}")
+        if getattr(getattr(node, "smux", None), "enabled", False):
+            fields.append("smux")
+        transport = getattr(node, "transport", None)
+        if isinstance(transport, TransportSettings):
+            if transport.method not in {None, "GET"}:
+                fields.append("transport.method")
+            for attr in ("max_early_data", "early_data_header_name"):
+                if getattr(transport, attr) is not None:
+                    fields.append(f"transport.{attr}")
         codec = SURGE_PROTOCOL_CODECS[node.type]
         automatic_udp = codec.udp_behavior == SurgeUdpBehavior.AUTOMATIC or (
             codec.udp_behavior == SurgeUdpBehavior.VERSIONED and (node.version or 1) >= 3
         )
         if automatic_udp and node.type != Protocol.VLESS and node.udp is False:
             fields.append("udp")
-        if node.type == Protocol.VMESS:
-            if node.packet_encoding is not None:
-                fields.append("packet_encoding")
-            if node.global_padding:
-                fields.append("global_padding")
         issues.extend(IssueDraft(
             IssueSeverity.ERROR, "Surge cannot preserve this setting", field,
             code="conversion.unsupported-platform-field",
         ) for field in fields)
         tls = getattr(node, "tls", None)
+        tls_attrs = ("certificate", "private_key", "ech_opts")
         if node.type != Protocol.VLESS:
-            issues.extend(
-                IssueDraft(IssueSeverity.ERROR, "Surge cannot preserve this TLS setting",
-                           f"tls.{attr}", code="conversion.unsupported-platform-field")
-                for attr in ("certificate", "private_key", "ech_opts", "client_fingerprint")
-                if getattr(tls, attr, None)
-            )
+            tls_attrs = (*tls_attrs, "client_fingerprint")
+        issues.extend(
+            IssueDraft(IssueSeverity.ERROR, "Surge cannot preserve this TLS setting",
+                       f"tls.{attr}", code="conversion.unsupported-platform-field")
+            for attr in tls_attrs
+            if getattr(tls, attr, None)
+        )
         return (
             issues
             + ignored_fields(

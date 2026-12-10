@@ -82,8 +82,7 @@ class MasqueCodec(StructuredClashProtocolCodec):
         return data, ()
 
     def check(self, node: Node, proto_caps: dict, platform: str) -> list[IssueDraft]:
-        if not isinstance(node, MasqueNode):
-            return []
+        assert isinstance(node, MasqueNode)
         warnings: list[IssueDraft] = [
             IssueDraft(
                 IssueSeverity.ERROR,

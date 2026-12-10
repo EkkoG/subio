@@ -159,13 +159,10 @@ class SurgeEmitter(BaseEmitter):
 
         return EmissionResult(content="\n".join(lines), supported_nodes=emitted_nodes, issues=issues)
 
-    def _encode_protocol(self, node: Node, protocol_emitter=None) -> tuple[str, SurgeNodeAttachments]:
+    def _encode_protocol(self, node: Node, protocol_emitter) -> tuple[str, SurgeNodeAttachments]:
         keystore_map: dict[int, str] = {}
         attachments = self._attachments_for_node(node, keystore_map)
-        line = self._emit_node(node, keystore_map, protocol_emitter)
-        if line is None:
-            raise _SurgeEmissionError("No Surge emitter is registered for this protocol", field="type")
-        return line, attachments
+        return self._emit_node(node, keystore_map, protocol_emitter), attachments
 
     def _attachments_for_node(self, node: Node, keystore_map: dict[int, str]) -> SurgeNodeAttachments:
         source = peek_surge_node_attachments(node)
@@ -220,10 +217,8 @@ class SurgeEmitter(BaseEmitter):
             )
         return result
 
-    def _emit_node(self, node: Node, keystore_map: dict[int, str] | None = None, protocol_emitter=None) -> str | None:
-        if protocol_emitter is None:
-            return None
-        config_parts = [*protocol_emitter(node, keystore_map or {}), *self._common_opts(node)]
+    def _emit_node(self, node: Node, keystore_map: dict[int, str], protocol_emitter) -> str:
+        config_parts = [*protocol_emitter(node, keystore_map), *self._common_opts(node)]
         proxy_type, *raw_parts = config_parts
         positional: list[str] = []
         parameters = [
@@ -273,10 +268,6 @@ class SurgeEmitter(BaseEmitter):
         for idx, peer in enumerate(node.effective_peers):
             values = dict(extension_peers[idx]) if idx < len(extension_peers) else {}
             server = peer.server if node.peers else _server_str(node)
-            if not server or not peer.port:
-                raise ValueError("WireGuard peer server and port are required")
-            if not peer.public_key:
-                raise ValueError("WireGuard peer public-key is required")
             allowed_ips = peer.allowed_ips or ["0.0.0.0/0", "::/0"]
             values["public-key"] = str(peer.public_key)
             values["allowed-ips"] = serialize_comma_separated(str(v) for v in allowed_ips)
@@ -377,13 +368,13 @@ class SurgeEmitter(BaseEmitter):
 
         if node.udp and isinstance(node, (ShadowsocksNode, Socks5Node)):
             parts.append("udp-relay=true")
-        if getattr(node, "tfo", False):
+        if node.tfo:
             parts.append("tfo=true")
-        if (ip_ver := getattr(node, "ip_version", None)) and ip_ver != "dual":
-            parts.append(f"ip-version={emit_surge_ip_version(ip_ver)}")
-        if getattr(node, "dialer_proxy", None):
+        if node.ip_version and node.ip_version != "dual":
+            parts.append(f"ip-version={emit_surge_ip_version(node.ip_version)}")
+        if node.dialer_proxy:
             parts.append(f"underlying-proxy={node.dialer_proxy}")
-        if getattr(node, "interface_name", None):
+        if node.interface_name:
             parts.append(f"interface={node.interface_name}")
 
         opts = node.surge_options

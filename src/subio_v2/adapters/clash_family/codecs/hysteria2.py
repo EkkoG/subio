@@ -40,8 +40,7 @@ class Hysteria2Codec(StructuredClashProtocolCodec):
         return convert_mbps_fields(data, (("up-speed", "up-speed"), ("down-speed", "down-speed")))
 
     def check(self, node: Node, proto_caps: dict, platform: str) -> list[IssueDraft]:
-        if not isinstance(node, Hysteria2Node):
-            return []
+        assert isinstance(node, Hysteria2Node)
         return check_hysteria2(node, proto_caps, platform)
 
 

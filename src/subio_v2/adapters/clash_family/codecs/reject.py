@@ -24,8 +24,7 @@ class RejectCodec(StructuredClashProtocolCodec):
         out.pop("udp", None)
 
     def check(self, node: Node, proto_caps: dict, platform: str) -> list[IssueDraft]:
-        if not isinstance(node, RejectNode):
-            return []
+        assert isinstance(node, RejectNode)
         warnings: list[IssueDraft] = []
         if node.mode.value not in proto_caps.get("modes", set()):
             warnings.append(IssueDraft(

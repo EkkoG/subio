@@ -57,8 +57,7 @@ class VmessCodec(StructuredClashProtocolCodec):
     )
 
     def check(self, node: Node, proto_caps: dict, platform: str) -> list[IssueDraft]:
-        if not isinstance(node, VmessNode):
-            return []
+        assert isinstance(node, VmessNode)
         return [
             *check_cipher(node.cipher, proto_caps, platform),
             *check_transport(node, proto_caps, platform, allow_mihomo_unknown=True),

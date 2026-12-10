@@ -3,7 +3,6 @@ from __future__ import annotations
 from subio_v2.adapters.surge.codecs._base import SurgeUdpBehavior, _spec
 from subio_v2.adapters.surge.codecs._shared import SurgeProtocolParseContext, _server_str
 from subio_v2.core.nodes import Node, Protocol, Socks5Node
-from subio_v2.core.results import IssueDraft, IssueSeverity
 
 
 def parse_socks5(context: SurgeProtocolParseContext) -> Node:
@@ -15,12 +14,6 @@ def parse_socks5(context: SurgeProtocolParseContext) -> Node:
         tls=context.build_tls(enabled=context.keyword == "socks5-tls"),
         udp=context.get_bool("udp-relay", False),
     )
-
-
-def check_socks5(node: Node, proto_caps: dict) -> list[IssueDraft]:
-    if isinstance(node, Socks5Node) and node.tls.enabled and "tls" not in proto_caps.get("features", set()):
-        return [IssueDraft(IssueSeverity.ERROR, "SOCKS5 TLS is not supported by surge", "tls")]
-    return []
 
 
 def emit_socks5(node: Node, _: dict[int, str]) -> list[str]:
@@ -35,7 +28,7 @@ def emit_socks5(node: Node, _: dict[int, str]) -> list[str]:
 
 CODECS = tuple(
     _spec(
-        kw, protocol=Protocol.SOCKS5, check=check_socks5, udp=SurgeUdpBehavior.EXPLICIT,
+        kw, protocol=Protocol.SOCKS5, udp=SurgeUdpBehavior.EXPLICIT,
         parser=parse_socks5, emitter=emit_socks5,
         consumed=("username", "password", "udp-relay"), constraints={"features": {"tls"}},
     )

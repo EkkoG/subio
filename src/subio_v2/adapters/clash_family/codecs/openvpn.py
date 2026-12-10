@@ -38,7 +38,8 @@ class OpenVPNCodec(StructuredClashProtocolCodec):
     )
 
     def check(self, node: Node, proto_caps: dict, platform: str) -> list[IssueDraft]:
-        if not isinstance(node, OpenVPNNode) or not isinstance(node.data_ciphers, list):
+        assert isinstance(node, OpenVPNNode)
+        if not isinstance(node.data_ciphers, list):
             return []
         unsupported = [cipher for cipher in node.data_ciphers if cipher not in _CIPHERS]
         if not unsupported:

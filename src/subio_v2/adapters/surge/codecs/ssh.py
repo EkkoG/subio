@@ -20,20 +20,13 @@ def parse_ssh(context: SurgeProtocolParseContext) -> Node:
     )
 
 
-def check_ssh(node: Node, proto_caps: dict) -> list[IssueDraft]:
-    if not isinstance(node, SSHNode):
-        return []
-    warnings = [
+def check_ssh(node: Node, _proto_caps: dict) -> list[IssueDraft]:
+    assert isinstance(node, SSHNode)
+    return [
         IssueDraft(IssueSeverity.ERROR, "Surge cannot preserve this SSH setting", attr, code="conversion.unsupported-platform-field")
         for attr in ("host_key", "host_key_algorithms", "private_key_passphrase")
         if getattr(node, attr)
     ]
-    supported_auth = proto_caps.get("auth_methods", set())
-    if node.private_key and "private_key" not in supported_auth:
-        warnings.append(IssueDraft(IssueSeverity.ERROR, "SSH private key authentication is not supported by surge", "private_key"))
-    if node.password and "password" not in supported_auth:
-        warnings.append(IssueDraft(IssueSeverity.ERROR, "SSH password authentication is not supported by surge", "password"))
-    return warnings
 
 
 def emit_ssh(node: Node, node_keystore_map: dict[int, str]) -> list[str]:

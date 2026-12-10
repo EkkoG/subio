@@ -11,7 +11,6 @@ from subio_v2.core.nodes import (
     RejectMode,
     RejectNode,
 )
-from subio_v2.core.results import IssueDraft, IssueSeverity
 
 
 def parse_reject(record: SurgeProxyRecord) -> RejectNode:
@@ -25,23 +24,6 @@ def parse_reject(record: SurgeProxyRecord) -> RejectNode:
     )
 
 
-def check_reject(node: Node, proto_caps: dict) -> list[IssueDraft]:
-    if not isinstance(node, RejectNode):
-        return []
-    supported_modes = proto_caps.get("modes", set())
-    warnings: list[IssueDraft] = []
-    if node.mode.value not in supported_modes:
-        warnings.append(
-            IssueDraft(
-                severity=IssueSeverity.ERROR,
-                message=f"Reject mode '{node.mode.value}' is not supported by surge",
-                field="mode",
-                code="conversion.unsupported-protocol-variant",
-            )
-        )
-    return warnings
-
-
 def emit_reject(node: Node, _: dict[int, str]) -> list[str]:
     assert isinstance(node, RejectNode)
     return [node.mode.value]
@@ -52,7 +34,6 @@ CODECS = (
         _spec(
             keyword,
             protocol=Protocol.REJECT,
-            check=check_reject,
             udp=SurgeUdpBehavior.UNSUPPORTED,
             parser=parse_reject,
             emitter=emit_reject,

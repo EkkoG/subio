@@ -58,8 +58,7 @@ class TailscaleCodec(StructuredClashProtocolCodec):
         return node
 
     def check(self, node: Node, proto_caps: dict, platform: str) -> list[IssueDraft]:
-        if not isinstance(node, TailscaleNode):
-            return []
+        assert isinstance(node, TailscaleNode)
         warnings: list[IssueDraft] = []
         label = "Stash" if platform == "stash" else "Mihomo"
         if node.interactive_login:

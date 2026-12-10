@@ -37,7 +37,8 @@ class ShadowsocksRCodec(StructuredClashProtocolCodec):
     )
 
     def check(self, node: Node, proto_caps: dict, platform: str) -> list[IssueDraft]:
-        if not isinstance(node, ShadowsocksRNode) or not proto_caps.get("ciphers"):
+        assert isinstance(node, ShadowsocksRNode)
+        if not proto_caps.get("ciphers"):
             return []
         return check_cipher(node.cipher, proto_caps, platform, with_suggestion=True)
 

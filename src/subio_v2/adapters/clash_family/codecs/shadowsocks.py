@@ -67,8 +67,7 @@ class ShadowsocksCodec(StructuredClashProtocolCodec):
         return data, tuple(sorted(dropped))
 
     def check(self, node: Node, proto_caps: dict, platform: str) -> list[IssueDraft]:
-        if not isinstance(node, ShadowsocksNode):
-            return []
+        assert isinstance(node, ShadowsocksNode)
         warnings: list[IssueDraft] = []
         if node.udp_port is not None:
             warnings.append(IssueDraft(

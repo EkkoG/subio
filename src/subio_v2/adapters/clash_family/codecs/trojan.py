@@ -35,8 +35,7 @@ class TrojanCodec(StructuredClashProtocolCodec):
         return data
 
     def check(self, node: Node, proto_caps: dict, platform: str) -> list[IssueDraft]:
-        if not isinstance(node, TrojanNode):
-            return []
+        assert isinstance(node, TrojanNode)
         warnings: list[IssueDraft] = []
         if not node.tls.enabled:
             warnings.append(IssueDraft(

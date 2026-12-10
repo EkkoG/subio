@@ -30,8 +30,7 @@ class SSHCodec(StructuredClashProtocolCodec):
     )
 
     def check(self, node: Node, proto_caps: dict, platform: str) -> list[IssueDraft]:
-        if not isinstance(node, SSHNode):
-            return []
+        assert isinstance(node, SSHNode)
         warnings: list[IssueDraft] = []
         if node.idle_timeout is not None:
             warnings.append(IssueDraft(

@@ -29,7 +29,8 @@ class AnyTLSCodec(StructuredClashProtocolCodec):
     )
 
     def check(self, node: Node, proto_caps: dict, platform: str) -> list[IssueDraft]:
-        if not isinstance(node, AnyTLSNode) or node.reuse or platform == "mihomo":
+        assert isinstance(node, AnyTLSNode)
+        if node.reuse or platform == "mihomo":
             return []
         return [
             IssueDraft(
