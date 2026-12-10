@@ -3,10 +3,12 @@ from __future__ import annotations
 import base64
 import binascii
 from collections.abc import Mapping
+from typing import Any
 
 from subio_v2.adapters.checks import check_allowed_option, check_cipher
 from subio_v2.adapters.surge.codecs._base import SurgeUdpBehavior, _spec
-from subio_v2.adapters.surge.codecs._shared import SurgeProtocolParseContext, _server_str
+from subio_v2.adapters.surge.codecs._fields import int_param, param_group, str_param
+from subio_v2.adapters.surge.syntax import SurgeParameter, SurgeProxyRecord
 from subio_v2.adapters.surge.validation import _error, _validate_node_obfs_uri
 from subio_v2.core.nodes import Node, Protocol, ShadowsocksNode
 from subio_v2.core.results import IssueDraft, IssueSeverity
@@ -22,19 +24,26 @@ _SS_CIPHERS = {
 }
 
 
-def parse_shadowsocks(context: SurgeProtocolParseContext) -> Node:
-    values = context.values
-    plugin = "obfs" if values.get("obfs") else None
-    return ShadowsocksNode(
-        name=context.record.name, type=Protocol.SHADOWSOCKS, server=context.server, port=context.port,
-        cipher=values.get("encrypt-method") or "chacha20-ietf-poly1305",
-        password=values.get("password") or "",
-        udp_port=context.get_int("udp-port"),
-        plugin=plugin,
-        plugin_opts={"mode": values["obfs"], "host": values.get("obfs-host", "")} if plugin else None,
-        udp=context.get_bool("udp-relay", False),
-        obfs_uri=values.get("obfs-uri"),
-    )
+def _parse_obfs(_record: SurgeProxyRecord, values: dict[str, str]) -> dict[str, Any]:
+    obfs = values.get("obfs")
+    return {
+        "plugin": "obfs" if obfs else None,
+        "plugin_opts": {"mode": obfs, "host": values.get("obfs-host", "")} if obfs else None,
+        "obfs_uri": values.get("obfs-uri"),
+    }
+
+
+def _emit_obfs(node: Node, _keystore: dict[int, str]) -> list[SurgeParameter]:
+    assert isinstance(node, ShadowsocksNode)
+    if node.plugin != "obfs":
+        return []
+    opts = node.plugin_opts or {}
+    out = [SurgeParameter("obfs", str(opts.get("mode", "http")))]
+    if host := opts.get("host", ""):
+        out.append(SurgeParameter("obfs-host", str(host)))
+    if node.obfs_uri:
+        out.append(SurgeParameter("obfs-uri", node.obfs_uri))
+    return out
 
 
 def check_shadowsocks(node: Node, proto_caps: dict) -> list[IssueDraft]:
@@ -58,24 +67,8 @@ def check_shadowsocks(node: Node, proto_caps: dict) -> list[IssueDraft]:
     return warnings
 
 
-def emit_shadowsocks(node: Node, _: dict[int, str]) -> list[str]:
+def validate_shadowsocks_fields(node: Node) -> list[IssueDraft]:
     assert isinstance(node, ShadowsocksNode)
-    parts = ["ss", _server_str(node), str(node.port), f"encrypt-method={node.cipher}"]
-    if node.password or node.cipher != "none":
-        parts.append(f"password={node.password}")
-    if node.udp_port is not None:
-        parts.append(f"udp-port={node.udp_port}")
-    if node.plugin == "obfs":
-        opts = node.plugin_opts or {}
-        parts.append(f"obfs={opts.get('mode', 'http')}")
-        if host := opts.get("host", ""):
-            parts.append(f"obfs-host={host}")
-        if node.obfs_uri:
-            parts.append(f"obfs-uri={node.obfs_uri}")
-    return parts
-
-
-def validate_shadowsocks_fields(node: ShadowsocksNode) -> list[IssueDraft]:
     errors: list[IssueDraft] = []
     if node.udp_port is not None and not is_valid_port(node.udp_port):
         errors.append(_error("udp_port must be between 1 and 65535", "udp_port"))
@@ -86,9 +79,29 @@ def validate_shadowsocks_fields(node: ShadowsocksNode) -> list[IssueDraft]:
 
 CODECS = (
     _spec(
-        "ss", protocol=Protocol.SHADOWSOCKS, precheck=validate_shadowsocks_fields, check=check_shadowsocks,
-        udp=SurgeUdpBehavior.EXPLICIT, parser=parse_shadowsocks, emitter=emit_shadowsocks,
-        consumed=("encrypt-method", "password", "udp-relay", "udp-port", "obfs", "obfs-host", "obfs-uri"),
+        "ss",
+        protocol=Protocol.SHADOWSOCKS,
+        precheck=validate_shadowsocks_fields,
+        check=check_shadowsocks,
+        udp=SurgeUdpBehavior.EXPLICIT,
+        params=(
+            str_param("encrypt-method", "cipher", default="chacha20-ietf-poly1305", emit_policy="always"),
+            param_group(
+                consumed_keys=("password",),
+                parse_kwargs=lambda _r, values: {"password": values.get("password") or ""},
+                emit_params=lambda node, _k: (
+                    [SurgeParameter("password", node.password)]
+                    if (node.password or node.cipher != "none")
+                    else []
+                ),
+            ),
+            int_param("udp-port", minimum=1, maximum=65535),
+            param_group(
+                consumed_keys=("obfs", "obfs-host", "obfs-uri"),
+                parse_kwargs=_parse_obfs,
+                emit_params=_emit_obfs,
+            ),
+        ),
         constraints={"ciphers": _SS_CIPHERS, "plugins": {"obfs"}},
         supported_fields=("cipher", "password", "udp_port", "plugin", "plugin_opts", "obfs_uri"),
     ),

@@ -35,7 +35,7 @@ def make_target(policy) -> TargetAdapter:
         return NodeTargetCodec(
             codec.protocol,
             check,
-            lambda node, context: context._encode_protocol(node, codec.emitter),
+            lambda node, context: context._encode_protocol(node, codec),
             codec.target_constraints,
             precheck=precheck,
             check_common=common,

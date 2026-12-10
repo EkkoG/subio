@@ -4,8 +4,8 @@ import hashlib
 from typing import List
 
 from subio_v2.adapters.base import BaseEmitter
-from subio_v2.adapters.surge.codecs import DEFAULT_SURGE_TARGET
-from subio_v2.adapters.surge.codecs._shared import _client_id_bytes, _server_str, _SurgeEmissionError
+from subio_v2.adapters.surge.codecs import DEFAULT_SURGE_TARGET, SurgeCodecSpec
+from subio_v2.adapters.surge.codecs._fields import SurgeEmissionError, emit_common_surge_options
 from subio_v2.adapters.surge.resources import (
     SurgeKeystoreEntry,
     SurgeNamedSection,
@@ -16,49 +16,15 @@ from subio_v2.adapters.surge.syntax import (
     SurgeParameter,
     SurgeParameters,
     SurgeProxyRecord,
-    serialize_comma_separated,
     serialize_parameter_list,
     serialize_proxy_line,
 )
-from subio_v2.adapters.surge.validation import (
-    SURGE_POLICY_BOOL_OPTIONS,
-    SURGE_POLICY_SCALAR_OPTIONS,
-    SURGE_TS_SECTION_KEYS,
-    SURGE_WG_PEER_ORDER,
-    SURGE_WG_SECTION_KEYS,
-    emit_surge_ip_version,
-)
-from subio_v2.core.nodes import (
-    MasqueNode,
-    Node,
-    ShadowsocksNode,
-    Socks5Node,
-    SSHNode,
-    TailscaleNode,
-    TrustTunnelNode,
-    VlessNode,
-    VmessNode,
-    WireguardNode,
-)
+from subio_v2.core.nodes import Node, SSHNode
 from subio_v2.core.results import EmissionResult, IssueSeverity
-
-_TS_KNOWN_KEYS = SURGE_TS_SECTION_KEYS
-_WG_KNOWN_KEYS = SURGE_WG_SECTION_KEYS
-_WG_PEER_ORDER = SURGE_WG_PEER_ORDER
 
 
 def legacy_policy_names(names: list[str]) -> str:
     return f"PROXY = select, {', '.join(names)}"
-
-
-def _append_unknown_section_lines(lines: list[str], existing: SurgeNamedSection | None, known_keys: set[str]) -> tuple[str, ...]:
-    for raw_line in existing.lines if existing else ():
-        stripped = raw_line.strip()
-        if not stripped or stripped.startswith(("#", "//")) or "=" not in stripped:
-            lines.append(raw_line)
-        elif stripped.split("=", 1)[0].strip().lower() not in known_keys:
-            lines.append(raw_line)
-    return tuple(lines)
 
 
 class SurgeEmitter(BaseEmitter):
@@ -75,21 +41,12 @@ class SurgeEmitter(BaseEmitter):
         source_name = node.source_extensions.get("surge", {}).get("section_name")
         name = source_name or node.name
         if name != name.strip() or name.splitlines() != [name] or "[" in name or "]" in name:
-            raise _SurgeEmissionError(
+            raise SurgeEmissionError(
                 "Surge section name cannot contain brackets, line breaks or surrounding whitespace",
                 field="source_extensions.surge.section_name" if source_name else "name",
                 code="conversion.invalid-value",
             )
         return name
-
-    @staticmethod
-    def _section_scalar(value: str, field: str) -> str:
-        if value != value.strip() or value.splitlines() != [value]:
-            raise _SurgeEmissionError(
-                "Surge section scalar cannot contain line breaks or surrounding whitespace",
-                field=field, code="conversion.invalid-value",
-            )
-        return value
 
     def emit_result(self, nodes: List[Node]) -> EmissionResult[str]:
         issues = []
@@ -159,19 +116,19 @@ class SurgeEmitter(BaseEmitter):
 
         return EmissionResult(content="\n".join(lines), supported_nodes=emitted_nodes, issues=issues)
 
-    def _encode_protocol(self, node: Node, protocol_emitter) -> tuple[str, SurgeNodeAttachments]:
+    def _encode_protocol(self, node: Node, codec: SurgeCodecSpec) -> tuple[str, SurgeNodeAttachments]:
         keystore_map: dict[int, str] = {}
-        attachments = self._attachments_for_node(node, keystore_map)
-        return self._emit_node(node, keystore_map, protocol_emitter), attachments
+        attachments = self._attachments_for_node(node, codec, keystore_map)
+        return self._emit_node(node, keystore_map, codec), attachments
 
-    def _attachments_for_node(self, node: Node, keystore_map: dict[int, str]) -> SurgeNodeAttachments:
+    def _attachments_for_node(self, node: Node, codec: SurgeCodecSpec, keystore_map: dict[int, str]) -> SurgeNodeAttachments:
         source = peek_surge_node_attachments(node)
         result = SurgeNodeAttachments()
 
         def require_keystore(key_id: str, field: str) -> None:
             entry = source.keystore.get(key_id) if source else None
             if entry is None:
-                raise _SurgeEmissionError(
+                raise SurgeEmissionError(
                     f"Referenced Surge Keystore entry '{key_id}' is missing",
                     field=field, code="conversion.missing-resource",
                 )
@@ -194,194 +151,34 @@ class SurgeEmitter(BaseEmitter):
         if (tls := getattr(node, "tls", None)) and tls.client_cert_ref:
             require_keystore(tls.client_cert_ref, "tls.client_cert_ref")
 
-        extension = node.source_extensions.get("surge", {})
-        if isinstance(node, (WireguardNode, TailscaleNode)):
-            kind, default_kind, build_lines = (
-                ("wireguard", "WireGuard", self._wireguard_section_lines)
-                if isinstance(node, WireguardNode)
-                else ("tailscale", "Tailscale", self._tailscale_section_lines)
-            )
+        if (sec := codec.section_codec) is not None:
+            extension = node.source_extensions.get("surge", {})
             section_name = self._section_name(node)
-            key = (kind, section_name)
+            key = (sec.kind, section_name)
             existing = source.named_sections.get(key) if source else None
             if extension.get("section_name") and existing is None:
-                raise _SurgeEmissionError(
-                    f"Referenced Surge {default_kind} section '{section_name}' is missing",
+                raise SurgeEmissionError(
+                    f"Referenced Surge {sec.default_header} section '{section_name}' is missing",
                     field="source_extensions.surge.section_name", code="conversion.missing-resource",
                 )
             result.named_sections[key] = SurgeNamedSection(
-                kind=existing.kind if existing else default_kind,
+                kind=existing.kind if existing else sec.default_header,
                 name=section_name,
-                lines=build_lines(node, existing),
+                lines=sec.emit_lines(node, existing),
                 order=existing.order if existing else int(extension.get("order", 0)),
             )
         return result
 
-    def _emit_node(self, node: Node, keystore_map: dict[int, str], protocol_emitter) -> str:
-        config_parts = [*protocol_emitter(node, keystore_map), *self._common_opts(node)]
-        proxy_type, *raw_parts = config_parts
-        positional: list[str] = []
-        parameters = [
+    @staticmethod
+    def _emit_node(node: Node, keystore_map: dict[int, str], codec: SurgeCodecSpec) -> str:
+        proxy_type, positional, proto_params = codec.emit_parts(node, keystore_map)
+        preserved = [
             SurgeParameter(k, v) for k, v in node.source_extensions.get("surge", {}).get("parameters", [])
         ]
-        for part in raw_parts:
-            if "=" not in part:
-                positional.append(part)
-            else:
-                k, v = part.split("=", 1)
-                parameters.append(SurgeParameter(k, v))
+        common_params = emit_common_surge_options(node)
         return serialize_proxy_line(SurgeProxyRecord(
-            name=node.name, type=proxy_type, positional=tuple(positional), parameters=SurgeParameters(parameters),
+            name=node.name,
+            type=proxy_type,
+            positional=positional,
+            parameters=SurgeParameters([*preserved, *proto_params, *common_params]),
         ))
-
-    @staticmethod
-    def _tailscale_section_lines(node: TailscaleNode, existing: SurgeNamedSection | None) -> tuple[str, ...]:
-        lines: list[str] = []
-        if node.auth_key:
-            lines.append("auth-key = " + SurgeEmitter._section_scalar(node.auth_key, "auth_key"))
-        elif node.interactive_login:
-            lines.append("interactive-login = true")
-        for key, attr in (("control-url", "control_url"), ("hostname", "hostname"), ("exit-node", "exit_node")):
-            if value := getattr(node, attr):
-                lines.append(f"{key} = {SurgeEmitter._section_scalar(value, attr)}")
-        if node.derp_only:
-            lines.append("derp-only = true")
-        if node.auto_add_magic_dns_rule is not None:
-            lines.append(f"auto-add-magic-dns-rule = {str(node.auto_add_magic_dns_rule).lower()}")
-        if node.idle_keepalive is not None:
-            lines.append(f"idle-keepalive = {node.idle_keepalive}")
-        if node.prefer_ipv6:
-            lines.append("prefer-ipv6 = true")
-        if node.dns_servers:
-            lines.append("dns-server = " + serialize_comma_separated(node.dns_servers))
-        if node.mtu is not None:
-            lines.append(f"mtu = {node.mtu}")
-        return _append_unknown_section_lines(lines, existing, _TS_KNOWN_KEYS)
-
-    @staticmethod
-    def _wireguard_peer_parameters(node: WireguardNode) -> list[SurgeParameters]:
-        surge_ext = node.source_extensions.get("surge", {})
-        extension_peers = surge_ext.get("wireguard", {}).get("peers", [])
-        heterogeneous_ka = "wireguard.peers.keepalive" in surge_ext.get("semantic_fields", [])
-
-        peers: list[SurgeParameters] = []
-        for idx, peer in enumerate(node.effective_peers):
-            values = dict(extension_peers[idx]) if idx < len(extension_peers) else {}
-            server = peer.server if node.peers else _server_str(node)
-            allowed_ips = peer.allowed_ips or ["0.0.0.0/0", "::/0"]
-            values["public-key"] = str(peer.public_key)
-            values["allowed-ips"] = serialize_comma_separated(str(v) for v in allowed_ips)
-            endpoint_server = str(server)
-            if endpoint_server.startswith("[") or (":" not in endpoint_server and endpoint_server != endpoint_server.lstrip()):
-                raise _SurgeEmissionError(
-                    "Surge WireGuard server cannot be represented faithfully as an endpoint",
-                    field=f"peers[{idx}].server" if node.peers else "server", code="conversion.invalid-value",
-                )
-            values["endpoint"] = f"[{endpoint_server}]:{peer.port}" if ":" in endpoint_server else f"{endpoint_server}:{peer.port}"
-            if peer.preshared_key:
-                values["preshared-key"] = str(peer.preshared_key)
-            else:
-                values.pop("preshared-key", None)
-
-            reserved = peer.reserved
-            orig_cid = values.pop("client-id", None)
-            if reserved is None and orig_cid and _client_id_bytes(orig_cid) is None:
-                values["client-id"] = orig_cid
-            if reserved:
-                if isinstance(reserved, list) and any("/" in str(v) for v in reserved):
-                    raise _SurgeEmissionError(
-                        "Surge client-id elements cannot contain slashes",
-                        field=f"peers[{idx}].reserved" if node.peers else "reserved", code="conversion.invalid-value",
-                    )
-                values["client-id"] = "/".join(str(v) for v in reserved) if isinstance(reserved, list) else str(reserved)
-
-            keepalive = node.persistent_keepalive
-            if not node.peers or not heterogeneous_ka or keepalive is not None:
-                values.pop("keepalive", None)
-            if keepalive is not None:
-                values["keepalive"] = str(keepalive)
-
-            params = [SurgeParameter(k, values.pop(k)) for k in _WG_PEER_ORDER if values.get(k) is not None]
-            params.extend(SurgeParameter(str(k), str(v)) for k, v in values.items())
-            peers.append(SurgeParameters(params))
-        return peers
-
-    def _wireguard_section_lines(self, node: WireguardNode, existing: SurgeNamedSection | None) -> tuple[str, ...]:
-        lines = ["private-key = " + self._section_scalar(node.private_key, "private_key")]
-        if node.interface_ip:
-            lines.append("self-ip = " + self._section_scalar(node.interface_ip, "interface_ip"))
-        if node.interface_ipv6:
-            lines.append("self-ip-v6 = " + self._section_scalar(node.interface_ipv6, "interface_ipv6"))
-        if node.dns_servers:
-            lines.append("dns-server = " + serialize_comma_separated(node.dns_servers))
-        if (prefer_ipv6 := node.source_extensions.get("surge", {}).get("wireguard", {}).get("prefer_ipv6")) is not None:
-            lines.append("prefer-ipv6 = " + self._section_scalar(prefer_ipv6, "source_extensions.surge.wireguard.prefer_ipv6"))
-        if node.mtu is not None:
-            lines.append(f"mtu = {node.mtu}")
-        lines.extend(
-            f"peer = ({serialize_parameter_list(peer, spaced_equals=True)})"
-            for peer in self._wireguard_peer_parameters(node)
-        )
-        return _append_unknown_section_lines(lines, existing, _WG_KNOWN_KEYS)
-
-    def _common_opts(self, node: Node) -> list[str]:
-        parts: list[str] = []
-        if (tls := getattr(node, "tls", None)) and tls.enabled:
-            if isinstance(node, (VmessNode, VlessNode)):
-                parts.append("tls=true")
-            if tls.skip_cert_verify:
-                parts.append("skip-cert-verify=true")
-            if tls.sni_disabled:
-                parts.append("sni=off")
-            elif tls.server_name:
-                if tls.server_name == "off":
-                    raise _SurgeEmissionError(
-                        "Surge cannot represent a literal SNI equal to its disable instruction",
-                        field="tls.server_name", code="conversion.invalid-value",
-                    )
-                parts.append(f"sni={tls.server_name}")
-            if tls.verify_name:
-                parts.append(f"server-cert-verify-name={tls.verify_name}")
-            if tls.certificate_sha256:
-                parts.append(f"server-cert-fingerprint-sha256={tls.certificate_sha256}")
-            if tls.alpn:
-                if (
-                    tls.alpn == [""]
-                    or any("," in v for v in tls.alpn)
-                    or ((len(tls.alpn) > 1 or isinstance(node, (MasqueNode, TrustTunnelNode)))
-                        and any(v != v.strip() for v in tls.alpn))
-                ):
-                    raise _SurgeEmissionError(
-                        "Surge cannot preserve these ALPN list elements",
-                        field="tls.alpn", code="conversion.invalid-value",
-                    )
-                parts.append("alpn=" + ",".join(tls.alpn))
-            if tls.client_cert_ref:
-                parts.append(f"client-cert={tls.client_cert_ref}")
-
-        if node.shadow_tls.enabled:
-            parts.append(f"shadow-tls-password={node.shadow_tls.password}")
-            if node.shadow_tls.server_name:
-                parts.append(f"shadow-tls-sni={node.shadow_tls.server_name}")
-            if node.shadow_tls.version != 2:
-                parts.append(f"shadow-tls-version={node.shadow_tls.version}")
-
-        if node.udp and isinstance(node, (ShadowsocksNode, Socks5Node)):
-            parts.append("udp-relay=true")
-        if node.tfo:
-            parts.append("tfo=true")
-        if node.ip_version and node.ip_version != "dual":
-            parts.append(f"ip-version={emit_surge_ip_version(node.ip_version)}")
-        if node.dialer_proxy:
-            parts.append(f"underlying-proxy={node.dialer_proxy}")
-        if node.interface_name:
-            parts.append(f"interface={node.interface_name}")
-
-        opts = node.surge_options
-        for key, attr in SURGE_POLICY_BOOL_OPTIONS:
-            if (value := getattr(opts, attr)) is not None:
-                parts.append(f"{key}={str(value).lower()}")
-        for key, attr in SURGE_POLICY_SCALAR_OPTIONS:
-            if (value := getattr(opts, attr)) is not None:
-                parts.append(f"{key}={value}")
-        return parts

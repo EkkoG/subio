@@ -1,51 +1,60 @@
 from __future__ import annotations
 
 from subio_v2.adapters.surge.codecs._base import SurgeUdpBehavior, _spec
-from subio_v2.adapters.surge.codecs._shared import SurgeProtocolParseContext, _server_str, _SurgeEmissionError
+from subio_v2.adapters.surge.codecs._fields import (
+    SurgeEmissionError,
+    int_param,
+    param_group,
+    str_param,
+)
+from subio_v2.adapters.surge.syntax import SurgeParameter
 from subio_v2.core.nodes import Node, Protocol, SSHNode
 
 
-def parse_ssh(context: SurgeProtocolParseContext) -> Node:
-    values = context.values
-    return SSHNode(
-        name=context.record.name, type=Protocol.SSH, server=context.server, port=context.port,
-        username=values.get("username", ""), password=values.get("password"),
-        private_key=None, keystore_id=values.get("private-key") or None,
-        idle_timeout=context.get_int("idle-timeout"),
-        server_fingerprints=[
-            fp for val in context.record.parameters.get_all("server-fingerprint") for fp in val.split(",") if fp
-        ] or None,
-        udp=False,
-    )
-
-
-def emit_ssh(node: Node, node_keystore_map: dict[int, str]) -> list[str]:
+def _emit_fingerprints(node: Node, _keystore: dict[int, str]) -> list[SurgeParameter]:
     assert isinstance(node, SSHNode)
-    parts = ["ssh", _server_str(node), str(node.port)]
-    if node.username:
-        parts.append(f"username={node.username}")
-    if node.password:
-        parts.append(f"password={node.password}")
-    if key_ref := node.keystore_id or node_keystore_map.get(id(node)) or node.private_key:
-        parts.append(f"private-key={key_ref}")
-    if node.idle_timeout is not None:
-        parts.append(f"idle-timeout={node.idle_timeout}")
+    out: list[SurgeParameter] = []
     for fp in node.server_fingerprints or []:
         if not fp or "," in fp:
-            raise _SurgeEmissionError(
+            raise SurgeEmissionError(
                 "Surge server fingerprints cannot contain commas or empty elements",
-                field="server_fingerprints", code="conversion.invalid-value",
+                field="server_fingerprints",
+                code="conversion.invalid-value",
             )
-        parts.append(f"server-fingerprint={fp}")
-    return parts
+        out.append(SurgeParameter("server-fingerprint", fp))
+    return out
 
 
 CODECS = (
     _spec(
-        "ssh", protocol=Protocol.SSH, udp=SurgeUdpBehavior.UNSUPPORTED,
-        parser=parse_ssh, emitter=emit_ssh,
-        consumed=("username", "password", "private-key", "idle-timeout", "server-fingerprint"),
-        multi=("server-fingerprint",), constraints={"auth_methods": {"password", "private_key"}},
+        "ssh",
+        protocol=Protocol.SSH,
+        udp=SurgeUdpBehavior.UNSUPPORTED,
+        params=(
+            str_param("username", default=""),
+            str_param("password"),
+            param_group(
+                consumed_keys=("private-key",),
+                parse_kwargs=lambda _r, values: {"private_key": None, "keystore_id": values.get("private-key") or None},
+                emit_params=lambda node, keystore: (
+                    [SurgeParameter("private-key", key_ref)]
+                    if (key_ref := node.keystore_id or keystore.get(id(node)) or node.private_key)
+                    else []
+                ),
+            ),
+            int_param("idle-timeout", strict_parse_error=False),
+            param_group(
+                consumed_keys=("server-fingerprint",),
+                multi_value_keys=("server-fingerprint",),
+                parse_kwargs=lambda record, _v: {
+                    "server_fingerprints": [
+                        fp for val in record.parameters.get_all("server-fingerprint") for fp in val.split(",") if fp
+                    ] or None
+                },
+                emit_params=_emit_fingerprints,
+            ),
+        ),
+        constraints={"auth_methods": {"password", "private_key"}},
         supported_fields=("username", "password", "private_key", "keystore_id", "idle_timeout", "server_fingerprints"),
     ),
 )

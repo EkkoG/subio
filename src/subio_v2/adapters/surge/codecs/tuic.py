@@ -1,24 +1,36 @@
 from __future__ import annotations
 
+from typing import Any
+
 from subio_v2.adapters.checks import TlsMode, check_tuic_version
 from subio_v2.adapters.surge.codecs._base import SurgeUdpBehavior, _spec
-from subio_v2.adapters.surge.codecs._shared import SurgeProtocolParseContext, _server_str
+from subio_v2.adapters.surge.codecs._fields import int_param, param_group, str_param, tls_param
+from subio_v2.adapters.surge.syntax import SurgeParameter, SurgeProxyRecord
 from subio_v2.core.nodes import Node, Protocol, TUICNode
 from subio_v2.core.results import IssueDraft
 
 
-def parse_tuic(context: SurgeProtocolParseContext) -> Node:
-    values = context.values
+def _parse_tuic_auth(record: SurgeProxyRecord, values: dict[str, str]) -> dict[str, Any]:
     try:
-        version = 5 if context.keyword == "tuic-v5" else (int(values["version"]) if values.get("version") else None)
+        version = 5 if record.type.lower() == "tuic-v5" else (int(values["version"]) if values.get("version") else None)
     except (TypeError, ValueError):
         version = None
-    return TUICNode(
-        name=context.record.name, type=Protocol.TUIC, server=context.server, port=context.port,
-        token=values.get("token"), password=values.get("password"), uuid=values.get("uuid"),
-        version=version, ports=values.get("port-hopping"), hop_interval=context.get_int("port-hopping-interval"),
-        tls=context.build_tls(enabled=True), udp=True,
+    return {
+        "token": values.get("token"),
+        "password": values.get("password"),
+        "uuid": values.get("uuid"),
+        "version": version,
+    }
+
+
+def _emit_tuic_auth(node: Node, _keystore: dict[int, str]) -> list[SurgeParameter]:
+    assert isinstance(node, TUICNode)
+    pairs = (
+        (("password", node.password), ("uuid", node.uuid))
+        if node.effective_version == 5
+        else (("token", node.token), ("version", str(node.version) if node.version else None))
     )
+    return [SurgeParameter(key, val) for key, val in pairs if val]
 
 
 def check_tuic(node: Node, proto_caps: dict) -> list[IssueDraft]:
@@ -26,32 +38,23 @@ def check_tuic(node: Node, proto_caps: dict) -> list[IssueDraft]:
     return check_tuic_version(node, proto_caps, "surge", check_port_hopping=True)
 
 
-def emit_tuic(node: Node, _: dict[int, str]) -> list[str]:
-    assert isinstance(node, TUICNode)
-    if node.effective_version == 5:
-        parts = ["tuic-v5", _server_str(node), str(node.port)]
-        if node.password:
-            parts.append(f"password={node.password}")
-        if node.uuid:
-            parts.append(f"uuid={node.uuid}")
-    else:
-        parts = ["tuic", _server_str(node), str(node.port)]
-        if node.token:
-            parts.append(f"token={node.token}")
-        if node.version:
-            parts.append(f"version={node.version}")
-    if node.ports:
-        parts.append(f"port-hopping={node.ports}")
-    if node.hop_interval is not None:
-        parts.append(f"port-hopping-interval={node.hop_interval}")
-    return parts
-
-
 CODECS = tuple(
     _spec(
-        kw, protocol=Protocol.TUIC, check=check_tuic, udp=SurgeUdpBehavior.AUTOMATIC,
-        parser=parse_tuic, emitter=emit_tuic,
-        consumed=(*auth_keys, "port-hopping", "port-hopping-interval"),
+        kw,
+        protocol=Protocol.TUIC,
+        check=check_tuic,
+        udp=SurgeUdpBehavior.AUTOMATIC,
+        resolve_keyword=lambda node: "tuic-v5" if node.effective_version == 5 else "tuic",
+        params=(
+            param_group(
+                consumed_keys=auth_keys,
+                parse_kwargs=_parse_tuic_auth,
+                emit_params=_emit_tuic_auth,
+            ),
+            str_param("port-hopping", "ports"),
+            int_param("port-hopping-interval", "hop_interval", strict_parse_error=False),
+            tls_param(),
+        ),
         constraints={"versions": {4, 5}},
         supported_fields=("token", "password", "uuid", "version", "ports", "hop_interval"),
         tls_mode=TlsMode.REQUIRED,

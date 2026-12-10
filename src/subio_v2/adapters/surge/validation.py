@@ -45,17 +45,7 @@ GENERIC_IP_VERSION_TO_SURGE: Mapping[str, str] = {
     "dual": "dual", "ipv4": "v4-only", "ipv6": "v6-only", "ipv4-prefer": "prefer-v4", "ipv6-prefer": "prefer-v6",
 }
 
-SURGE_BOOLEAN_PARAMETERS = frozenset({
-    "allow-other-interface", "dns-follow-interface", "no-error-alert", "tfo", "skip-cert-verify",
-    "tls", "vmess-aead", "reuse", "udp-relay", "h3", "ws", "grpc", "always-use-connect",
-})
-SURGE_ENUM_PARAMETERS: Mapping[str, frozenset[str]] = {
-    "hybrid": frozenset({"auto", "on", "off", "true", "false"}),
-    "ecn": frozenset({"auto", "on", "off", "true", "false"}),
-    "block-quic": frozenset({"auto", "on", "off"}),
-}
 SURGE_VMESS_CIPHERS = frozenset({"aes-128-gcm", "chacha20-ietf-poly1305"})
-SURGE_SNELL_VERSIONS = frozenset(range(1, 7))
 SURGE_SNELL_MODES = SNELL_V6_MODES
 SURGE_SHADOW_TLS_PROTOCOLS = frozenset({
     Protocol.SHADOWSOCKS, Protocol.VMESS, Protocol.VLESS, Protocol.TROJAN, Protocol.SOCKS5,
@@ -65,7 +55,6 @@ SURGE_RESERVED_POLICY_NAMES = frozenset({
     "DIRECT", "REJECT", "REJECT-DROP", "REJECT-NO-DROP", "REJECT-TINYGIF",
     "CELLULAR", "CELLULAR-ONLY", "HYBRID", "NO-HYBRID",
 })
-SURGE_BUILTIN_POLICY_TYPES = frozenset({"direct", "reject", "reject-drop", "reject-no-drop", "reject-tinygif"})
 _SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 _TOS_RE = re.compile(r"^(?:0[xX][0-9a-fA-F]+|[0-9]+)$")
 _UUID_RE = re.compile(r"[0-9a-fA-F]{8}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{12}")
@@ -156,49 +145,11 @@ def _validate_fingerprint(value: object, key: str) -> None:
         raise ValueError(f"{key} must contain exactly 64 hexadecimal characters")
 
 
-def validate_surge_parameters(values: Mapping[str, str], p_type: str) -> None:
-    """Validate raw Surge parameter syntax and raw-only rules before node construction."""
-    p_type = p_type.lower()
-    vless_bool_fields = {"grpc": "transport.network", "ws": "transport.network", "tls": "tls.enabled"}
-    for key in SURGE_BOOLEAN_PARAMETERS:
-        if key in values:
-            try:
-                _strict_bool(values[key], key)
-            except ValueError as exc:
-                if p_type == "vless":
-                    raise SurgeVlessParameterError(str(exc), vless_bool_fields.get(key, key)) from exc
-                raise
-
-    if p_type == "vless":
-        normalize_vless_uuid(values.get("username", ""))
-        if values.get("encryption", "none") != "none":
-            raise SurgeVlessParameterError("Surge VLESS only supports encryption=none", "encryption")
-        if values.get("ws") == "true" and values.get("grpc") == "true":
-            raise SurgeVlessParameterError("VLESS ws and grpc are mutually exclusive", "transport.network")
-        if "reality-short-id" in values and "reality-public-key" not in values:
-            raise SurgeVlessParameterError("REALITY short ID requires a public key", "tls.reality_opts.short-id")
-        for key in ("grpc-service-name", "grpc-mode", "grpc-authority"):
-            if key in values and values.get("grpc") != "true":
-                raise SurgeVlessParameterError("gRPC parameters require grpc=true", "transport." + key.replace("-", "_"))
-        for key, attr in (("ws-path", "path"), ("ws-headers", "headers")):
-            if key in values and values.get("ws") != "true":
-                raise SurgeVlessParameterError("WebSocket parameters require ws=true", f"transport.{attr}")
-
-    if "always-use-connect" in values and p_type not in {"http", "https"}:
-        raise ValueError("always-use-connect is only supported by Surge http/https")
-    if "ip-version" in values:
-        parse_surge_ip_version(values["ip-version"])
-    for key in ("test-timeout", "shadow-tls-version"):
-        if key in values:
-            _strict_int(values[key], key)
-    if {"shadow-tls-password", "shadow-tls-sni", "shadow-tls-version"} & values.keys() and not values.get("shadow-tls-password"):
-        raise ValueError("shadow-tls-password is required for Shadow TLS")
-    if p_type == "vmess" and "encrypt-method" in values and values["encrypt-method"] not in SURGE_VMESS_CIPHERS:
-        raise ValueError("Surge VMess encrypt-method must be aes-128-gcm or chacha20-ietf-poly1305")
-    if p_type in {"snell", "ss"} and "udp-port" in values:
-        _strict_int(values["udp-port"], "udp-port", minimum=1, maximum=65535)
-    if p_type == "snell" and "version" in values:
-        _strict_int(values["version"], "version")
+SURGE_ENUM_PARAMETERS: Mapping[str, frozenset[str]] = {
+    "hybrid": frozenset({"auto", "on", "off", "true", "false"}),
+    "ecn": frozenset({"auto", "on", "off", "true", "false"}),
+    "block-quic": frozenset({"auto", "on", "off"}),
+}
 
 
 def _error(message: str, field: str) -> IssueDraft:

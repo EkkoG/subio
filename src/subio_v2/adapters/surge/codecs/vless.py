@@ -4,16 +4,23 @@ import base64
 import binascii
 import re
 from collections.abc import Mapping
+from typing import Any
 
 from subio_v2.adapters.checks import TlsMode, UdpMode, grpc_parameters
 from subio_v2.adapters.surge.codecs._base import SurgeUdpBehavior, _spec
-from subio_v2.adapters.surge.codecs._shared import (
-    SurgeProtocolParseContext,
-    _emit_ws_transport,
-    _server_str,
+from subio_v2.adapters.surge.codecs._fields import (
+    SurgeParseError,
+    emit_ws_params,
+    param_group,
+    parse_headers,
+    str_param,
+    tls_param,
 )
+from subio_v2.adapters.surge.syntax import SurgeParameter, SurgeProxyRecord
 from subio_v2.adapters.surge.validation import (
+    SurgeVlessParameterError,
     _error,
+    _strict_bool,
     normalize_vless_uuid,
     validate_surge_common,
 )
@@ -25,52 +32,69 @@ _SNI_LABEL_RE = re.compile(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?")
 _VLESS_FLOWS = frozenset({"xtls-rprx-vision", "xtls-rprx-vision-udp443"})
 
 
-def parse_vless(context: SurgeProtocolParseContext) -> Node:
-    values = context.values
-    tls = context.build_tls()
-    if values.get("reality-public-key") is not None:
-        tls.enabled = True
-        tls.reality_opts = {"public-key": values["reality-public-key"], "short-id": values.get("reality-short-id", "")}
-        # Surge ignores certificate-store checks during the REALITY handshake.
-        tls.skip_cert_verify = False
-        tls.certificate_sha256 = None
-        tls.verify_name = None
-    transport = context.build_transport()
-    if context.get_bool("grpc"):
-        transport = TransportSettings(
-            network=Network.GRPC,
-            grpc_service_name=values.get("grpc-service-name"),
-            grpc_mode=values.get("grpc-mode"),
-            grpc_authority=values.get("grpc-authority"),
-        )
-    return VlessNode(
-        name=context.record.name, type=Protocol.VLESS, server=context.server, port=context.port,
-        uuid=normalize_vless_uuid(values.get("username", "")), flow=values.get("flow"),
-        tls=tls, transport=transport, udp=True, packet_encoding="xudp",
-    )
+def _validate_raw_vless(values: dict[str, str], _keyword: str) -> None:
+    for key in ("ws", "grpc"):
+        if key in values:
+            try:
+                _strict_bool(values[key], key)
+            except ValueError as exc:
+                raise SurgeParseError(str(exc), field="transport.network", raw_message=True) from exc
+    try:
+        normalize_vless_uuid(values.get("username", ""))
+    except SurgeVlessParameterError as exc:
+        raise SurgeParseError(str(exc), field=exc.field, raw_message=True) from exc
+    if values.get("encryption", "none") != "none":
+        raise SurgeParseError("Surge VLESS only supports encryption=none", field="encryption", raw_message=True)
+    if values.get("ws") == "true" and values.get("grpc") == "true":
+        raise SurgeParseError("VLESS ws and grpc are mutually exclusive", field="transport.network", raw_message=True)
+    for key in ("grpc-service-name", "grpc-mode", "grpc-authority"):
+        if key in values and values.get("grpc") != "true":
+            raise SurgeParseError(
+                "gRPC parameters require grpc=true",
+                field="transport." + key.replace("-", "_"),
+                raw_message=True,
+            )
+    for key, attr in (("ws-path", "path"), ("ws-headers", "headers")):
+        if key in values and values.get("ws") != "true":
+            raise SurgeParseError("WebSocket parameters require ws=true", field=f"transport.{attr}", raw_message=True)
 
 
-def emit_vless(node: Node, _: dict[int, str]) -> list[str]:
+def _parse_vless_transport(_record: SurgeProxyRecord, values: dict[str, str]) -> dict[str, Any]:
+    if values.get("grpc") == "true":
+        return {
+            "transport": TransportSettings(
+                network=Network.GRPC,
+                grpc_service_name=values.get("grpc-service-name"),
+                grpc_mode=values.get("grpc-mode"),
+                grpc_authority=values.get("grpc-authority"),
+            )
+        }
+    if values.get("ws") == "true":
+        return {
+            "transport": TransportSettings(
+                network=Network.WS,
+                path=values.get("ws-path"),
+                headers=parse_headers(values["ws-headers"]) if values.get("ws-headers") else None,
+            )
+        }
+    return {"transport": TransportSettings()}
+
+
+def _emit_vless_transport(node: Node, _keystore: dict[int, str]) -> list[SurgeParameter]:
     assert isinstance(node, VlessNode)
-    parts = ["vless", _server_str(node), str(node.port), f"username={normalize_vless_uuid(node.uuid)}"]
-    if node.flow:
-        parts.append(f"flow={node.flow}")
-    if node.tls.reality_opts:
-        parts.append(f"reality-public-key={node.tls.reality_opts['public-key']}")
-        if node.tls.reality_opts.get("short-id"):
-            parts.append(f"reality-short-id={node.tls.reality_opts['short-id']}")
     if node.transport.network == Network.WS:
-        _emit_ws_transport(parts, node.transport, allow_empty_path=True)
-    elif node.transport.network == Network.GRPC:
-        parts.append("grpc=true")
-        for key, val in (
-            ("grpc-service-name", node.transport.grpc_service_name),
-            ("grpc-mode", node.transport.grpc_mode),
-            ("grpc-authority", node.transport.grpc_authority),
-        ):
-            if val is not None:
-                parts.append(f"{key}={val}")
-    return parts
+        return emit_ws_params(node.transport, allow_empty_path=True)
+    if node.transport.network != Network.GRPC:
+        return []
+    out = [SurgeParameter("grpc", "true")]
+    for key, val in (
+        ("grpc-service-name", node.transport.grpc_service_name),
+        ("grpc-mode", node.transport.grpc_mode),
+        ("grpc-authority", node.transport.grpc_authority),
+    ):
+        if val is not None:
+            out.append(SurgeParameter(key, val))
+    return out
 
 
 def _is_valid_sni(server_name: object) -> bool:
@@ -83,7 +107,8 @@ def _is_valid_sni(server_name: object) -> bool:
     return 0 < len(hostname) <= 253 and all(_SNI_LABEL_RE.fullmatch(lbl) for lbl in hostname.split("."))
 
 
-def validate_vless(node: VlessNode) -> list[IssueDraft]:
+def validate_vless(node: Node) -> list[IssueDraft]:
+    assert isinstance(node, VlessNode)
     issues: list[IssueDraft] = []
     try:
         normalize_vless_uuid(node.uuid)
@@ -147,23 +172,28 @@ def validate_surge_node(node: VlessNode) -> list[IssueDraft]:
     return validate_surge_common(node) + validate_vless(node)
 
 
-_VLESS_EMITTED = (
-    "username", "flow", "tls", "ws", "ws-path", "ws-headers",
-    "grpc", "grpc-service-name", "grpc-mode", "grpc-authority",
-    "reality-public-key", "reality-short-id",
-)
-
 CODECS = (
     _spec(
         "vless",
         protocol=Protocol.VLESS,
         precheck=validate_vless,
         udp=SurgeUdpBehavior.AUTOMATIC,
-        parser=parse_vless,
-        emitter=emit_vless,
-        consumed=(*_VLESS_EMITTED, "encryption"),
-        emitted=_VLESS_EMITTED,
-        normalized=(("encryption", "omitted (none)"),),
+        raw_validator=_validate_raw_vless,
+        extra_kwargs=lambda _r: {"packet_encoding": "xudp"},
+        params=(
+            param_group(
+                consumed_keys=("username", "encryption"),
+                parse_kwargs=lambda _r, values: {"uuid": normalize_vless_uuid(values.get("username", ""))},
+                emit_params=lambda node, _k: [SurgeParameter("username", normalize_vless_uuid(node.uuid))],
+            ),
+            str_param("flow"),
+            tls_param(mode="optional", reality=True),
+            param_group(
+                consumed_keys=("ws", "ws-path", "ws-headers", "grpc", "grpc-service-name", "grpc-mode", "grpc-authority"),
+                parse_kwargs=_parse_vless_transport,
+                emit_params=_emit_vless_transport,
+            ),
+        ),
         constraints={
             "transports": {"tcp", "ws", "grpc"},
             "features": {"reality"},
