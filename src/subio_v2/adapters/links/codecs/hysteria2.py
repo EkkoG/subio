@@ -1,13 +1,13 @@
-import urllib.parse
-
+from subio_v2.adapters.checks import check_hysteria2
 from subio_v2.adapters.links.codecs._base import (
     LinkCodec,
     add_tls_params,
     build_uri,
     check_no_port_hopping,
+    format_token_userinfo,
 )
 from subio_v2.core.nodes import Hysteria2Node, Node, Protocol
-from subio_v2.core.results import IssueDraft, IssueSeverity
+from subio_v2.core.results import IssueDraft
 
 
 def build(node: Node) -> str:
@@ -24,16 +24,15 @@ def build(node: Node) -> str:
         params["down"] = node.down
     return build_uri(
         "hysteria2", node.server, node.port, node.name,
-        userinfo=f"{urllib.parse.quote(node.password, safe='')}@", path="/", params=params,
+        userinfo=format_token_userinfo(node.password), path="/", params=params,
     )
 
 
-def check(node: Node, _constraints: dict, _target: str) -> list[IssueDraft]:
+def check(node: Node, constraints: dict, target: str) -> list[IssueDraft]:
     assert isinstance(node, Hysteria2Node)
-    issues = check_no_port_hopping(node)
-    if node.obfs and not node.obfs_password:
-        issues.append(IssueDraft(IssueSeverity.ERROR, "Hysteria2 obfs requires a password", "obfs_password"))
-    return issues
+    return check_no_port_hopping(node) + check_hysteria2(
+        node, constraints, target, check_port_hopping=False
+    )
 
 
 CODEC = LinkCodec(

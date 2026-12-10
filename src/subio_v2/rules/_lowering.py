@@ -5,7 +5,32 @@ from __future__ import annotations
 import ipaddress
 
 from subio_v2.core.dialect import DialectContext
+from subio_v2.core.errors import ConfigError
 from subio_v2.core.rule_model import LogicalExpression, Predicate, RuleExpression
+
+LINE_BREAKS = frozenset("\r\n\v\f\x1c\x1d\x1e\x85\u2028\u2029")
+
+
+def decode_ruleset_utf8(content: bytes, name: str) -> str:
+    """Decode raw ruleset bytes as UTF-8 (accepting a BOM)."""
+    if not isinstance(content, bytes):
+        raise ConfigError(f"Ruleset {name!r} loader must return bytes")
+    try:
+        return content.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise ConfigError(f"Ruleset {name!r} is not valid UTF-8") from exc
+
+
+def leading_dot_domain_suffix(matcher: str, *, source_line: int) -> LogicalExpression:
+    """Expand a leading-dot domain suffix (.example.com) into subdomains-only AST."""
+    return LogicalExpression(
+        operator="AND",
+        operands=(
+            Predicate("DOMAIN-SUFFIX", matcher, source_line=source_line),
+            LogicalExpression("NOT", (Predicate("DOMAIN", matcher, source_line=source_line),), source_line=source_line),
+        ),
+        source_line=source_line,
+    )
 
 
 def canonical_process_matcher(matcher: str) -> tuple[str, str]:

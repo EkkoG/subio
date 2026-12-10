@@ -19,19 +19,20 @@ from subio_v2.core.rule_model import (
     RuleComment, RuleExpression, RuleRenderResult,
 )
 from subio_v2.rules._lowering import (
+    LINE_BREAKS,
     canonical_source_form as _canonical_source_form,
     lower_src_ip_option as _lower_src_ip_option,
 )
 from subio_v2.rules.parser import (
     MAX_LOGIC_DEPTH,
     MIHOMO_PREDICATES,
+    PORT_FRAGMENT_RE,
+    PORT_RULE_TYPES,
     STASH_PREDICATES,
+    SURGE_CLASSICAL_SPEC,
     SURGE_PREDICATES,
 )
 from subio_v2.rules.singbox import render_singbox_ruleset
-
-_LINE_SEPARATORS = frozenset("\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029")
-_PORT_RULE_TYPES = frozenset({"DST-PORT", "SRC-PORT", "DEST-PORT", "IN-PORT"})
 
 LowerExpression: TypeAlias = Callable[[RuleExpression, DialectContext], tuple[str, str, tuple[str, ...]]]
 SerializeExpression: TypeAlias = Callable[[RuleExpression, str, str, tuple[str, ...], str | None, tuple[str, ...]], str]
@@ -64,6 +65,7 @@ class RuleOutputDialect:
     serialize_expression: SerializeExpression
     option_prefixes: tuple[str, ...] = ()
     line_prefix: str = ""
+    max_logic_depth: int = MAX_LOGIC_DEPTH
     validate_values: Callable[[str, str, str | None], str | None] | None = None
 
     def render_ruleset(
@@ -73,7 +75,7 @@ class RuleOutputDialect:
         lines: list[str] = []
         for entry in ruleset.entries:
             if isinstance(entry, RuleComment):
-                if any(c in _LINE_SEPARATORS or (not c.isprintable() and c != "\t") for c in entry.content):
+                if any(c in LINE_BREAKS or (not c.isprintable() and c != "\t") for c in entry.content):
                     issues.append(_issue(
                         ruleset.name, entry, self.name, "ruleset.invalid-target-value",
                         "Rule comments must contain a single printable line",
@@ -108,14 +110,13 @@ class RuleOutputDialect:
     ) -> tuple[str | None, tuple[ConversionIssue, ...]]:
         if isinstance(expression, LogicalExpression):
             logic_depth += 1
-            limit = 10 if self.name == "surge" else MAX_LOGIC_DEPTH
-            if logic_depth > limit:
+            if logic_depth > self.max_logic_depth:
                 return None, (_issue(
                     source, expression, self.name, "ruleset.unsupported-target-rule",
-                    f"Logical rule exceeds {self.name}'s max nesting depth ({limit})",
+                    f"Logical rule exceeds {self.name}'s max nesting depth ({self.max_logic_depth})",
                 ),)
         rule_type, matcher, options = self.lower_expression(expression, source_context)
-        if any(c in _LINE_SEPARATORS for value in (matcher, policy or "", *options) for c in value):
+        if any(c in LINE_BREAKS for value in (matcher, policy or "", *options) for c in value):
             return None, (_issue(source, expression, self.name, "ruleset.invalid-target-value", "Rule values cannot contain line breaks"),)
         if not self.supports_rule(rule_type):
             return None, (_issue(source, expression, self.name, "ruleset.unsupported-target-rule", f"Unsupported rule {rule_type} for {self.name}"),)
@@ -190,7 +191,7 @@ def _serialize_expression(
     else:
         fields = [rule_type, *([_serialize_matcher(rule_type, matcher)] if matcher else [])]
     if policy is not None:
-        fields.append(_serialize_token(policy, force_quote=bool(re.fullmatch(r"\d+(?:-\d+)?", policy))))
+        fields.append(_serialize_token(policy, force_quote=bool(PORT_FRAGMENT_RE.fullmatch(policy))))
     fields.extend(_serialize_option(opt) for opt in options)
     return ",".join(fields)
 
@@ -218,11 +219,9 @@ def _serialize_token(value: str, *, force_quote: bool = False) -> str:
 
 
 def _serialize_matcher(rule_type: str, matcher: str) -> str:
-    if rule_type in _PORT_RULE_TYPES:
+    if rule_type in PORT_RULE_TYPES:
         fragments = matcher.split(",")
-        if fragments and all(
-            f.isdigit() or ("-" in f and all(p.isdigit() for p in f.split("-", 1))) for f in fragments
-        ):
+        if fragments and all(PORT_FRAGMENT_RE.fullmatch(f) for f in fragments):
             return matcher
     return _serialize_token(matcher)
 
@@ -267,7 +266,8 @@ RULE_OUTPUT_DIALECTS: Mapping[str, RuleOutputDialect] = MappingProxyType({
     "surge": RuleOutputDialect(
         name="surge", rule_types=(SURGE_PREDICATES - {"SCRIPT"}) | {"FINAL", "AND", "OR", "NOT"},
         option_names=frozenset({"no-resolve", "extended-matching", "requires-resolve"}),
-        option_prefixes=("notification-text=", "notification-interval=", "always-capture="),
+        option_prefixes=SURGE_CLASSICAL_SPEC.option_prefixes,
+        max_logic_depth=SURGE_CLASSICAL_SPEC.max_logic_depth or MAX_LOGIC_DEPTH,
         lower_expression=_lower_with_renames(_SURGE_RENAMES), serialize_expression=_serialize_expression,
     ),
     "dae": RuleOutputDialect(

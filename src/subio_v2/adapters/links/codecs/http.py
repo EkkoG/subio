@@ -25,12 +25,7 @@ def check(node: Node, _constraints: dict, target: str) -> list[IssueDraft]:
                 (bool(tls.server_name and tls.server_name != node.server), "sni"),
                 (tls.skip_cert_verify, "skip-cert-verify"),
                 (bool(tls.alpn), "alpn"),
-                (bool(tls.certificate_sha256), "fingerprint"),
-                (bool(tls.client_fingerprint), "client-fingerprint"),
-                (bool(tls.verify_name), "name-cert-verify"),
                 (bool(tls.reality_opts), "reality-opts"),
-                (bool(tls.ech_opts), "ech-opts"),
-                (bool(tls.certificate or tls.private_key), "client-certificate"),
             )
             if present
         ]

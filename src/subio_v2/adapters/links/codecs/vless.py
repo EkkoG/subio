@@ -11,10 +11,13 @@ from subio_v2.adapters.links.codecs._base import (
     add_tls_params,
     add_transport_params,
     build_uri,
+    format_token_userinfo,
     parse_link_name,
+    parse_query_tls,
     parse_query_transport,
+    parse_single_query,
 )
-from subio_v2.core.nodes import Node, Protocol, TLSSettings, VlessNode
+from subio_v2.core.nodes import GRPC_MODES, Node, Protocol, VlessNode
 from subio_v2.core.results import IssueDraft
 
 
@@ -30,8 +33,6 @@ def build(node: Node) -> str:
                 params["sid"] = node.tls.reality_opts["short-id"]
         else:
             params["security"] = "tls"
-        if node.tls.server_name:
-            params["sni"] = node.tls.server_name
         if node.tls.client_fingerprint:
             params["fp"] = node.tls.client_fingerprint
         add_tls_params(params, node.tls, insecure_key="allowInsecure")
@@ -42,37 +43,30 @@ def build(node: Node) -> str:
     add_transport_params(params, node.transport, include_grpc_extra=True, include_http=True)
     return build_uri(
         "vless", node.server, node.port, node.name,
-        userinfo=f"{urllib.parse.quote(node.uuid, safe='')}@", params=params,
+        userinfo=format_token_userinfo(node.uuid), params=params,
     )
 
 
 def parse(line: str) -> Node | None:
     try:
         url = urllib.parse.urlparse(line)
-        query = urllib.parse.parse_qs(url.query, keep_blank_values=True)
-        if any(len(v) != 1 for v in query.values()) or query.get("encryption", ["none"])[0] != "none":
+        query = parse_single_query(url.query)
+        if query is None or query.get("encryption", "none") != "none":
             return None
-        security = query.get("security", ["none"])[0]
-        if security not in {"none", "tls", "reality"}:
+        if any(query.get(k, "") for k in ("pcs", "vcn", "ech", "pqv", "fm")) or "spx" in query:
             return None
-        if any(query.get(k, [""])[0] for k in ("pcs", "vcn", "ech", "pqv", "fm")) or "spx" in query:
+        tls = parse_query_tls(
+            query, url.hostname, default_security="none",
+            allowed_securities=frozenset({"none", "tls", "reality"}),
+        )
+        if tls is None:
             return None
-        if security != "reality" and any(k in query for k in ("pbk", "sid")):
-            return None
-        if security == "reality" and not query.get("pbk", [""])[0]:
-            return None
-        insecure = query.get("allowInsecure", ["0"])[0]
-        if insecure not in {"0", "1"} or (insecure == "1" and security == "none"):
-            return None
-        alpn = query["alpn"][0].split(",") if "alpn" in query else None
-        if alpn is not None and any(not v or v != v.strip() for v in alpn):
-            return None
-        network = "tcp" if (raw_net := query.get("type", ["tcp"])[0]) == "raw" else raw_net
-        if network == "tcp" and (query.get("headerType", ["none"])[0] != "none" or any(k in query for k in ("host", "path"))):
+        network = "tcp" if (raw_net := query.get("type", "tcp")) == "raw" else raw_net
+        if network == "tcp" and (query.get("headerType", "none") != "none" or any(k in query for k in ("host", "path"))):
             return None
         if any(k in query for k in ("authority", "serviceName")) and network != "grpc":
             return None
-        if "mode" in query and (network not in {"grpc", "xhttp"} or (network == "grpc" and query["mode"][0] not in {"gun", "multi"})):
+        if "mode" in query and (network not in {"grpc", "xhttp"} or (network == "grpc" and query["mode"] not in GRPC_MODES)):
             return None
         return VlessNode(
             name=parse_link_name(url, url.hostname, url.port),
@@ -80,19 +74,9 @@ def parse(line: str) -> Node | None:
             server=url.hostname,
             port=url.port,
             uuid=urllib.parse.unquote(url.username) if url.username else url.username,
-            flow=query.get("flow", [None])[0] or None,
-            transport=parse_query_transport(network, query, include_http_xhttp=True),
-            tls=TLSSettings(
-                enabled=security in {"tls", "reality"},
-                server_name=query.get("sni", [url.hostname if security == "reality" else None])[0],
-                skip_cert_verify=insecure == "1",
-                alpn=alpn,
-                client_fingerprint=query.get("fp", [None])[0],
-                reality_opts=(
-                    {"public-key": query.get("pbk", [""])[0], "short-id": query.get("sid", [""])[0]}
-                    if security == "reality" else None
-                ),
-            ),
+            flow=query.get("flow") or None,
+            transport=parse_query_transport(network, query, include_http=True, include_xhttp=True),
+            tls=tls,
         )
     except Exception:  # noqa: BLE001
         return None

@@ -70,6 +70,10 @@ def format_userinfo(username: str | None, password: str | None) -> str:
     return f"{urllib.parse.quote(username or '', safe='')}:{urllib.parse.quote(password or '', safe='')}@"
 
 
+def format_token_userinfo(secret: str | None) -> str:
+    return f"{urllib.parse.quote(secret or '', safe='')}@"
+
+
 def build_uri(
     scheme: str,
     server: str,
@@ -112,6 +116,51 @@ def check_no_port_hopping(node: Node) -> list[IssueDraft]:
     ]
 
 
+def parse_single_query(raw_query: str) -> dict[str, str] | None:
+    query = urllib.parse.parse_qs(raw_query, keep_blank_values=True)
+    if any(len(values) != 1 for values in query.values()):
+        return None
+    return {key: values[0] for key, values in query.items()}
+
+
+def parse_query_tls(
+    query: Mapping[str, str],
+    hostname: str | None,
+    *,
+    default_security: str,
+    allowed_securities: frozenset[str],
+    default_sni_for_tls: bool = False,
+) -> TLSSettings | None:
+    security = query.get("security", default_security)
+    if security not in allowed_securities:
+        return None
+    if security != "reality" and any(key in query for key in ("pbk", "sid")):
+        return None
+    if security == "reality" and not query.get("pbk"):
+        return None
+    insecure = query.get("allowInsecure", "0")
+    if insecure not in {"0", "1"} or (insecure == "1" and security == "none"):
+        return None
+    alpn = query["alpn"].split(",") if "alpn" in query else None
+    if alpn is not None and any(not value or value != value.strip() for value in alpn):
+        return None
+    if "sni" in query:
+        server_name = query["sni"] or (hostname if default_sni_for_tls else None)
+    else:
+        server_name = hostname if (security == "reality" or (default_sni_for_tls and security == "tls")) else None
+    return TLSSettings(
+        enabled=security in {"tls", "reality"},
+        server_name=server_name,
+        skip_cert_verify=insecure == "1",
+        alpn=alpn,
+        client_fingerprint=query.get("fp"),
+        reality_opts=(
+            {"public-key": query.get("pbk", ""), "short-id": query.get("sid", "")}
+            if security == "reality" else None
+        ),
+    )
+
+
 def add_transport_params(
     params: dict[str, str],
     transport: TransportSettings,
@@ -119,6 +168,7 @@ def add_transport_params(
     include_type: bool = False,
     include_grpc_extra: bool = False,
     include_http: bool = False,
+    grpc_service_key: str = "serviceName",
 ) -> None:
     net = transport.network
     if net == Network.WS:
@@ -133,14 +183,14 @@ def add_transport_params(
             params["type"] = "grpc"
         if include_grpc_extra:
             for key, val in (
-                ("serviceName", transport.grpc_service_name),
+                (grpc_service_key, transport.grpc_service_name),
                 ("mode", transport.grpc_mode),
                 ("authority", transport.grpc_authority),
             ):
                 if val is not None:
                     params[key] = val
         elif transport.grpc_service_name:
-            params["serviceName"] = transport.grpc_service_name
+            params[grpc_service_key] = transport.grpc_service_name
     elif net == Network.H2:
         if include_type:
             params["type"] = "h2"
@@ -158,7 +208,13 @@ def add_transport_params(
 
 
 def parse_query_transport(
-    network: str, query: Mapping[str, list[str]], *, include_http_xhttp: bool = False,
+    network: str,
+    query: Mapping[str, Any],
+    *,
+    include_http: bool = False,
+    include_xhttp: bool = False,
+    grpc_service_key: str = "serviceName",
+    include_grpc_extra: bool = True,
 ) -> TransportSettings:
     try:
         network_value: Network | str = Network(network)
@@ -166,24 +222,25 @@ def parse_query_transport(
         network_value = network
     transport = TransportSettings(network=network_value)
     if network == Network.WS.value:
-        transport.path = query.get("path", [None])[0]
+        transport.path = query.get("path")
         if query.get("host"):
-            transport.headers = {"Host": query["host"][0]}
+            transport.headers = {"Host": query["host"]}
     elif network == Network.H2.value:
-        transport.path = query.get("path", [None])[0]
+        transport.path = query.get("path")
         if query.get("host"):
-            transport.host = query["host"][0].split(",")
+            transport.host = query["host"].split(",")
     elif network == Network.GRPC.value:
-        transport.grpc_service_name = query.get("serviceName", [None])[0]
-        transport.grpc_mode = query.get("mode", [None])[0]
-        transport.grpc_authority = query.get("authority", [None])[0]
-    elif include_http_xhttp and network == Network.HTTP.value:
-        path = query.get("path", [None])[0]
+        transport.grpc_service_name = query.get(grpc_service_key)
+        if include_grpc_extra:
+            transport.grpc_mode = query.get("mode")
+            transport.grpc_authority = query.get("authority")
+    elif include_http and network == Network.HTTP.value:
+        path = query.get("path")
         transport.path = path.split(",") if path else None
         if query.get("host"):
-            transport.headers = {"Host": query["host"][0]}
-    elif include_http_xhttp and network == Network.XHTTP.value:
-        transport.path = query.get("path", [None])[0]
-        transport.host = query.get("host", [None])[0]
-        transport.xhttp_mode = query.get("mode", [None])[0]
+            transport.headers = {"Host": query["host"]}
+    elif include_xhttp and network == Network.XHTTP.value:
+        transport.path = query.get("path")
+        transport.host = query.get("host")
+        transport.xhttp_mode = query.get("mode")
     return transport

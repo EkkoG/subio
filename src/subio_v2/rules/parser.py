@@ -25,8 +25,8 @@ from subio_v2.core.rule_model import (
 IDENTIFIER_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
 POLICY_PLACEHOLDER_RE = re.compile(r"^\{\{\s*([A-Za-z][A-Za-z0-9_]*)\s*\}\}$")
 RULE_TYPE_RE = re.compile(r"^[A-Z][A-Z0-9-]*$")
-_PORT_FRAGMENT_RE = re.compile(r"\d+(?:-\d+)?")
-_PORT_RULE_TYPES = frozenset({"DST-PORT", "SRC-PORT", "DEST-PORT", "IN-PORT"})
+PORT_FRAGMENT_RE = re.compile(r"\d+(?:-\d+)?")
+PORT_RULE_TYPES = frozenset({"DST-PORT", "SRC-PORT", "DEST-PORT", "IN-PORT"})
 LOGICAL_RULES = frozenset({"AND", "OR", "NOT"})
 MAX_LOGIC_DEPTH = 64
 
@@ -373,9 +373,9 @@ class ClassicalRuleParser:
         if not values:
             return "", ()
         remaining = list(values)
-        if rule_type in _PORT_RULE_TYPES:
+        if rule_type in PORT_RULE_TYPES:
             parts = [_decode_token(remaining.pop(0))]
-            while remaining and _PORT_FRAGMENT_RE.fullmatch(remaining[0]):
+            while remaining and PORT_FRAGMENT_RE.fullmatch(remaining[0]):
                 parts.append(remaining.pop(0))
             return ",".join(parts).strip(), tuple(remaining)
         return _decode_token(remaining.pop(0)), tuple(remaining)

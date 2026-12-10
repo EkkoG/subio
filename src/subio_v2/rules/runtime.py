@@ -28,7 +28,12 @@ from subio_v2.infrastructure.logging import (
     friendly_error_reason,
     logger,
 )
-from subio_v2.infrastructure.remote import RemoteLoadError, RemoteMetadata, RunRemoteLoader
+from subio_v2.infrastructure.remote import (
+    REMOTE_STATE_LABELS,
+    RemoteLoadError,
+    RemoteMetadata,
+    RunRemoteLoader,
+)
 from subio_v2.rules.codecs import (
     DEFAULT_RULESET_CODEC_REGISTRY,
     RuleSetInputCodecCatalog,
@@ -40,13 +45,6 @@ from subio_v2.rules.parser import (
     parse_argument_names,
     validate_identifier,
 )
-
-_STATE_TAGS = {
-    "memory": "reused",
-    "cache": "cached",
-    "not-modified": "cached (304)",
-    "stale": "stale cache",
-}
 
 
 @dataclass
@@ -188,7 +186,7 @@ def load_remote_resource(
 def _normalize_ruleset_entry(config: RuleSetConfig | dict[str, Any]) -> tuple[str, str, str | None, RuleSetInputSelection]:
     if isinstance(config, RuleSetConfig):
         name, url, user_agent = config.name, config.url, config.user_agent
-        selection = RuleSetInputSelection(config.dialect, config.behavior, config.format)
+        selection = RuleSetInputSelection.from_values(config.dialect, config.behavior, config.format)
     else:
         if not isinstance(config, dict):
             raise ConfigError("Entries in 'ruleset' must be objects")
@@ -244,7 +242,7 @@ def load_rulesets(
         elapsed = time.monotonic() - started_at
         rule_count = sum(1 for entry in model.entries if isinstance(entry, BoundRule))
         meta = metadata_sink.get(name) if metadata_sink is not None else None
-        state_label = _STATE_TAGS.get(meta.state if meta is not None else "network") or format_duration(elapsed)
+        state_label = REMOTE_STATE_LABELS.get(meta.state if meta is not None else "network") or format_duration(elapsed)
         logger.success(f"Ruleset {name}: {rule_count} rules ({format_bytes(len(content))}, {state_label})")
         store.register(callable_name, RuleSet(model))
     return store

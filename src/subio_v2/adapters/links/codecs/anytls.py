@@ -1,6 +1,9 @@
-import urllib.parse
-
-from subio_v2.adapters.links.codecs._base import LinkCodec, add_tls_params, build_uri
+from subio_v2.adapters.links.codecs._base import (
+    LinkCodec,
+    add_tls_params,
+    build_uri,
+    format_token_userinfo,
+)
 from subio_v2.core.nodes import AnyTLSNode, Node, Protocol
 from subio_v2.core.results import IssueDraft, IssueSeverity
 
@@ -11,7 +14,7 @@ def build(node: Node) -> str:
     add_tls_params(params, node.tls, insecure_key="insecure")
     return build_uri(
         "anytls", node.server, node.port, node.name,
-        userinfo=f"{urllib.parse.quote(node.password, safe='')}@", path="/", params=params,
+        userinfo=format_token_userinfo(node.password), path="/", params=params,
     )
 
 

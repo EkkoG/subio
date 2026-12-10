@@ -4,6 +4,9 @@ from collections.abc import Mapping
 from typing import Any
 
 from subio_v2.core.nodes import (
+    GRPC_MODES,
+    HttpNode,
+    HttpVariant,
     Network,
     Node,
     SnellNode,
@@ -25,7 +28,7 @@ def extension_semantic_fields(extension: Mapping[str, Any]) -> tuple[str, ...]:
     return tuple(sorted(fields))
 
 
-def grpc_parameters(node: Node) -> list[IssueDraft]:
+def grpc_parameters(node: Node, *, unsupported_target: str | None = None) -> list[IssueDraft]:
     transport = getattr(node, "transport", None)
     issues: list[IssueDraft] = []
     for attr in ("grpc_mode", "grpc_authority"):
@@ -35,8 +38,13 @@ def grpc_parameters(node: Node) -> list[IssueDraft]:
         field = f"transport.{attr}"
         if transport.network_value != "grpc":
             issues.append(IssueDraft(IssueSeverity.ERROR, "gRPC parameters require the gRPC transport", field))
-        elif not isinstance(value, str) or (attr == "grpc_mode" and value not in {"gun", "multi"}):
+        elif not isinstance(value, str) or (attr == "grpc_mode" and value not in GRPC_MODES):
             issues.append(IssueDraft(IssueSeverity.ERROR, "Invalid gRPC parameter", field))
+        elif unsupported_target is not None:
+            issues.append(IssueDraft(
+                IssueSeverity.ERROR, f"Unsupported gRPC field for {unsupported_target}",
+                field, code="conversion.unsupported-platform-field",
+            ))
     return issues
 
 
@@ -79,20 +87,34 @@ def foreign_surge_options(node: Node) -> list[str]:
 
 
 def unsupported_grpc_parameters(node: Node, target: str) -> list[IssueDraft]:
-    issues = grpc_parameters(node)
-    transport = getattr(node, "transport", None)
-    for attr in ("grpc_mode", "grpc_authority"):
-        value = getattr(transport, attr, None)
-        if (
-            value is not None
-            and transport.network_value == "grpc"
-            and isinstance(value, str)
-            and (attr != "grpc_mode" or value in {"gun", "multi"})
-        ):
-            issues.append(IssueDraft(
-                IssueSeverity.ERROR, f"Unsupported gRPC field for {target}",
-                f"transport.{attr}", code="conversion.unsupported-platform-field",
-            ))
+    return grpc_parameters(node, unsupported_target=target)
+
+
+def check_unsupported_fields(
+    node: Node,
+    fields: tuple[str, ...] | list[str],
+    *,
+    message_template: str,
+    severity: IssueSeverity = IssueSeverity.WARNING,
+    code: str = "conversion.unconsumed-source-field",
+) -> list[IssueDraft]:
+    return [
+        IssueDraft(severity, message_template.format(field=field), field, code=code)
+        for field in fields
+        if (value := getattr(node, field, None)) is not None and value is not False
+    ]
+
+
+def check_http(node: HttpNode, proto_caps: dict, platform: str) -> list[IssueDraft]:
+    issues: list[IssueDraft] = []
+    features = proto_caps.get("features", set())
+    if node.variant == HttpVariant.H2_CONNECT:
+        if "h2-connect" not in features:
+            issues.append(IssueDraft(IssueSeverity.ERROR, f"HTTP/2 CONNECT is not supported by {platform}", "variant"))
+        elif node.connect_udp and "connect-udp" not in features:
+            issues.append(IssueDraft(IssueSeverity.ERROR, f"HTTP/2 CONNECT-UDP is not supported by {platform}", "connect_udp"))
+    elif node.tls.enabled and "tls" not in features:
+        issues.append(IssueDraft(IssueSeverity.ERROR, f"HTTPS is not supported by {platform}", "tls.enabled"))
     return issues
 
 
@@ -242,7 +264,9 @@ def check_tuic_version(node: TUICNode, proto_caps: dict, platform: str) -> list[
     )]
 
 
-def check_hysteria2(node: Node, proto_caps: dict, platform: str) -> list[IssueDraft]:
+def check_hysteria2(
+    node: Node, proto_caps: dict, platform: str, *, check_port_hopping: bool = True,
+) -> list[IssueDraft]:
     warnings: list[IssueDraft] = []
     if node.obfs and "obfs" not in proto_caps.get("features", set()):
         warnings.append(IssueDraft(IssueSeverity.ERROR, f"Obfs is not supported for Hysteria2 on {platform}", "obfs"))
@@ -252,6 +276,6 @@ def check_hysteria2(node: Node, proto_caps: dict, platform: str) -> list[IssueDr
             warnings.append(IssueDraft(IssueSeverity.ERROR, f"Hysteria2 obfs mode '{node.obfs}' is not supported by {platform}", "obfs"))
         if not node.obfs_password:
             warnings.append(IssueDraft(IssueSeverity.ERROR, "Hysteria2 obfs requires a password", "obfs_password"))
-    if platform != "stash" and node.dialer_proxy and node.ports:
+    if check_port_hopping and platform != "stash" and node.dialer_proxy and node.ports:
         warnings.append(IssueDraft(IssueSeverity.ERROR, "Hysteria2 port hopping cannot be combined with underlying-proxy", "ports"))
     return warnings

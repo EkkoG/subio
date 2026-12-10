@@ -10,6 +10,9 @@ from typing import Any, Mapping, Union, get_args, get_origin, get_type_hints
 
 import subio_v2.protocols as protocol_registry
 from subio_v2.core.nodes import (
+    GENERIC_IP_VERSION_ORDER,
+    GRPC_MODES,
+    TUIC_VERSIONS,
     BaseNode,
     Network,
     Protocol,
@@ -119,14 +122,14 @@ PUBLIC_MAPPING_FIELDS: dict[tuple[type, str], str] = {
 }
 
 PUBLIC_FIELD_ENUMS: dict[tuple[type, str], tuple[Any, ...]] = {
-    (BaseNode, "ip_version"): ("dual", "ipv4", "ipv6", "ipv4-prefer", "ipv6-prefer"),
+    (BaseNode, "ip_version"): GENERIC_IP_VERSION_ORDER,
     (TransportSettings, "network"): tuple(item.value for item in Network),
-    (TransportSettings, "grpc_mode"): ("gun", "multi"),
+    (TransportSettings, "grpc_mode"): GRPC_MODES,
     (SmuxSettings, "protocol"): ("smux", "yamux", "h2mux"),
     (ShadowTLSSettings, "version"): (1, 2, 3),
     (ShadowsocksNode, "plugin"): ("obfs", "v2ray-plugin", "shadow-tls", "restls", "jls", "gost-plugin", "kcptun"),
     (SnellNode, "version"): (1, 2, 3, 4, 5, 6),
-    (TUICNode, "version"): (4, 5),
+    (TUICNode, "version"): TUIC_VERSIONS,
 }
 
 NON_PUBLIC_NESTED_FIELDS: dict[type, frozenset[str]] = {TLSSettings: frozenset({"client_cert_ref"})}

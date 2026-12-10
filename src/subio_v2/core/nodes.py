@@ -7,9 +7,10 @@ from typing import Any, Dict, List, Optional, Union
 from subio_v2.core.dialect import DialectContext
 
 
-GENERIC_IP_VERSION_VALUES = frozenset(
-    {"dual", "ipv4", "ipv6", "ipv4-prefer", "ipv6-prefer"}
-)
+GENERIC_IP_VERSION_ORDER = ("dual", "ipv4", "ipv6", "ipv4-prefer", "ipv6-prefer")
+GENERIC_IP_VERSION_VALUES = frozenset(GENERIC_IP_VERSION_ORDER)
+GRPC_MODES = ("gun", "multi")
+TUIC_VERSIONS = (4, 5)
 
 
 class Protocol(StrEnum):

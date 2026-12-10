@@ -20,7 +20,11 @@ from subio_v2.core.rule_model import (
     RuleRenderResult,
     RuleSetParseResult,
 )
-from subio_v2.rules._lowering import canonical_source_form as _canonical_source_form
+from subio_v2.rules._lowering import (
+    canonical_source_form as _canonical_source_form,
+    decode_ruleset_utf8,
+    leading_dot_domain_suffix,
+)
 from subio_v2.rules.parser import MAX_LOGIC_DEPTH
 from subio_v2.rules.singbox_regex import (
     UnsupportedRegexError,
@@ -138,12 +142,7 @@ def _unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
 
 
 def _load_source_document(content: bytes, name: str) -> dict[str, Any]:
-    if not isinstance(content, bytes):
-        raise ConfigError(f"Ruleset {name!r} loader must return bytes")
-    try:
-        text = content.decode("utf-8-sig")
-    except UnicodeDecodeError as exc:
-        raise ConfigError(f"Ruleset {name!r} is not valid UTF-8") from exc
+    text = decode_ruleset_utf8(content, name)
     try:
         document = json.loads(
             text,
@@ -278,13 +277,7 @@ def _domain_suffix_predicates(rule: dict[str, Any], path: str, source_line: int)
         if value.startswith("..") or value == ".":
             raise _UnsupportedRule(f"{path}.domain_suffix", "Sing-box Source leading-dot domain suffix must name a domain")
         if value.startswith("."):
-            suffix = value[1:]
-            predicates.append(LogicalExpression(
-                "AND",
-                (Predicate("DOMAIN-SUFFIX", suffix, source_line=source_line),
-                 LogicalExpression("NOT", (Predicate("DOMAIN", suffix, source_line=source_line),), source_line=source_line)),
-                source_line=source_line,
-            ))
+            predicates.append(leading_dot_domain_suffix(value[1:], source_line=source_line))
         else:
             predicates.append(Predicate("DOMAIN-SUFFIX", value, source_line=source_line))
     return predicates
