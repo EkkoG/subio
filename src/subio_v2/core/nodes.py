@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Any, Dict, List, Optional, Union
+from types import MappingProxyType
+from typing import Any, ClassVar, Dict, List, Optional, Union
 
 from subio_v2.core.dialect import DialectContext
 
@@ -137,8 +139,24 @@ class RejectMode(StrEnum):
     TINYGIF = "reject-tinygif"
 
 
+TRANSPORT_OPTION_ATTRS = (
+    "path", "headers", "host", "method", "grpc_service_name",
+    "grpc_mode", "grpc_authority", "xhttp_mode",
+    "max_early_data", "early_data_header_name",
+)
+
+
 @dataclass
 class TransportSettings:
+    ACTIVE_FIELDS_BY_NETWORK: ClassVar[Mapping[str, frozenset[str]]] = MappingProxyType({
+        "tcp": frozenset(),
+        "ws": frozenset({"path", "headers", "max_early_data", "early_data_header_name"}),
+        "http": frozenset({"method", "path", "headers"}),
+        "h2": frozenset({"host", "path"}),
+        "grpc": frozenset({"grpc_service_name", "grpc_mode", "grpc_authority"}),
+        "xhttp": frozenset({"xhttp_mode", "path", "host", "headers"}),
+    })
+
     network: Union[Network, str] = Network.TCP
     path: Optional[Union[str, List[str]]] = None  # ws/h2/http path
     headers: Optional[Dict[str, Any]] = field(default=None, repr=False)  # ws/http headers
@@ -164,6 +182,24 @@ class TransportSettings:
     @property
     def path_list(self) -> list[str]:
         return [self.path] if isinstance(self.path, str) else list(self.path or ())
+
+    def is_non_default_attr(self, attr: str) -> bool:
+        value = getattr(self, attr)
+        if attr == "method":
+            return value not in {None, "GET"}
+        return bool(value) if attr in {"headers", "host"} else value is not None
+
+    def non_default_attrs(self, *, exclude: Collection[str] = ()) -> tuple[str, ...]:
+        return tuple(attr for attr in TRANSPORT_OPTION_ATTRS if attr not in exclude and self.is_non_default_attr(attr))
+
+    def inapplicable_set_attrs(self, *, allowed_attrs: Collection[str] = TRANSPORT_OPTION_ATTRS) -> tuple[str, ...]:
+        active = self.ACTIVE_FIELDS_BY_NETWORK.get(self.network_value, frozenset())
+        return tuple(
+            attr
+            for attr in allowed_attrs
+            if attr not in active
+            and (getattr(self, attr) not in {None, "GET"} if attr == "method" else getattr(self, attr) is not None)
+        )
 
 
 @dataclass
@@ -318,18 +354,24 @@ class WireguardNode(BaseNode):
     refresh_server_ip_interval: Optional[int] = None
     smux: SmuxSettings = field(default_factory=SmuxSettings)
 
+    def peer_entries(self) -> list[tuple[str, WireguardPeer]]:
+        if self.peers:
+            return [(f"peers[{idx}].", peer) for idx, peer in enumerate(self.peers)]
+        return [(
+            "",
+            WireguardPeer(
+                server=self.server or "",
+                port=self.port or 0,
+                public_key=self.public_key,
+                allowed_ips=list(self.allowed_ips or ()),
+                preshared_key=self.preshared_key,
+                reserved=self.reserved,
+            ),
+        )]
+
     @property
     def effective_peers(self) -> list[WireguardPeer]:
-        if self.peers:
-            return self.peers
-        return [WireguardPeer(
-            server=self.server or "",
-            port=self.port or 0,
-            public_key=self.public_key,
-            allowed_ips=list(self.allowed_ips or ()),
-            preshared_key=self.preshared_key,
-            reserved=self.reserved,
-        )]
+        return [peer for _, peer in self.peer_entries()]
 
 
 @dataclass

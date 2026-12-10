@@ -126,14 +126,12 @@ def validate_vless(node: Node) -> list[IssueDraft]:
     if node.flow is not None and (node.flow not in _VLESS_FLOWS or network != "tcp" or not tls.enabled):
         issues.append(_error("VLESS Vision requires TCP with TLS or REALITY and a supported flow", "flow"))
 
-    for attr in ("path", "headers", "host", "xhttp_mode"):
-        if getattr(transport, attr) is not None and not (network == "ws" and attr in {"path", "headers"}):
-            issues.append(_error("Surge VLESS cannot preserve this transport field", f"transport.{attr}"))
+    for attr in transport.inapplicable_set_attrs(allowed_attrs=("path", "headers", "host", "xhttp_mode", "grpc_service_name")):
+        msg = "gRPC parameters require the gRPC transport" if attr == "grpc_service_name" else "Surge VLESS cannot preserve this transport field"
+        issues.append(_error(msg, f"transport.{attr}"))
     if transport.path is not None and not isinstance(transport.path, str):
         issues.append(_error("VLESS WebSocket path must be a string", "transport.path"))
     issues.extend(grpc_parameters(node))
-    if transport.grpc_service_name is not None and network != "grpc":
-        issues.append(_error("gRPC parameters require the gRPC transport", "transport.grpc_service_name"))
     if not tls.enabled:
         for attr in ("alpn", "skip_cert_verify", "client_fingerprint", "verify_name", "certificate_sha256", "client_cert_ref"):
             if getattr(tls, attr):

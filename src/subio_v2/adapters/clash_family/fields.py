@@ -44,9 +44,6 @@ _TRANSPORT_MODELED_KEYS = {
     block_key: {out_key for out_key, _ in mappings}
     for block_key, mappings in _TRANSPORT_EMIT_SPECS.values()
 }
-_TRANSPORT_OPTION_KEY = {
-    network: block_key for network, (block_key, _) in _TRANSPORT_EMIT_SPECS.items()
-}
 
 
 def parse_strict_bool(data: Dict[str, Any], key: str, default: bool = False) -> bool:
@@ -127,26 +124,15 @@ def parse_transport(data: Dict[str, Any]) -> TransportSettings:
                 raise ClashParseError(f"{key} must be a mapping")
             option_blocks[key] = value
 
-    active_key = _TRANSPORT_OPTION_KEY.get(str(net))
+    active_key, mappings = _TRANSPORT_EMIT_SPECS.get(str(net), (None, ()))
     active = option_blocks.get(active_key, {}) if active_key else {}
     extra = {
         k: {nk: copy.deepcopy(nv) for nk, nv in v.items() if k != active_key or nk not in _TRANSPORT_MODELED_KEYS[k]}
         for k, v in option_blocks.items()
     }
     extra = {k: v for k, v in extra.items() if v}
-
-    return TransportSettings(
-        network=network,
-        path=active.get("path") if net in {"ws", "h2", "http", "xhttp"} else None,
-        headers=active.get("headers") if net in {"ws", "http", "xhttp"} else None,
-        host=active.get("host") if net in {"h2", "xhttp"} else None,
-        method=active.get("method") if net == "http" else "GET",
-        grpc_service_name=active.get("grpc-service-name") if net == "grpc" else None,
-        xhttp_mode=active.get("mode") if net == "xhttp" else None,
-        max_early_data=active.get("max-early-data") if net == "ws" else None,
-        early_data_header_name=active.get("early-data-header-name") if net == "ws" else None,
-        extra=extra,
-    )
+    active_kwargs = {attr: active.get(out_key) for out_key, attr in mappings}
+    return TransportSettings(network=network, extra=extra, **active_kwargs)
 
 
 def parse_smux(data: Dict[str, Any]) -> SmuxSettings:

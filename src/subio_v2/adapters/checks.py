@@ -27,10 +27,6 @@ _LIFECYCLE_AND_SPECIAL_FIELDS = frozenset({
     "name", "type", "original_name", "extra", "source_extensions",
     "source_provider", "source_context", "udp",
 })
-_TRANSPORT_PROJECTION_ATTRS = (
-    "path", "headers", "host", "method", "grpc_service_name",
-    "xhttp_mode", "max_early_data", "early_data_header_name",
-)
 
 
 def _field_names(obj: Any) -> tuple[str, ...]:
@@ -74,15 +70,6 @@ class FieldProjection:
     supports_transport: bool = False
     supported_transport_fields: frozenset[str] = frozenset()
     smux_mode: Literal["supported", "error", "warn_unconsumed", "ignore"] = "error"
-
-
-def _is_non_default_transport_attr(transport: TransportSettings, attr: str) -> bool:
-    value = getattr(transport, attr)
-    if attr == "method":
-        return value not in {None, "GET"}
-    if attr in {"headers", "host"}:
-        return bool(value)
-    return value is not None
 
 
 def project_node_fields(node: Node, proj: FieldProjection, target: str) -> list[IssueDraft]:
@@ -179,7 +166,7 @@ def project_node_fields(node: Node, proj: FieldProjection, target: str) -> list[
                 "transport", code="conversion.unsupported-platform-field",
             ))
         else:
-            active_tr = [attr for attr in _TRANSPORT_PROJECTION_ATTRS if _is_non_default_transport_attr(transport, attr)]
+            active_tr = transport.non_default_attrs(exclude=("grpc_mode", "grpc_authority"))
             if not proj.supports_transport:
                 if transport.network_value != "tcp" or active_tr:
                     issues.append(IssueDraft(

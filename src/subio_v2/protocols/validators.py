@@ -348,23 +348,17 @@ def validate_wireguard(node: Node) -> list[NodeValidationError]:
     if not isinstance(node.private_key, str) or not node.private_key:
         errors.append(NodeValidationError("private_key", "Required field 'private_key' is missing"))
     if node.peers is not None and not isinstance(node.peers, list):
-        errors.append(NodeValidationError("peers", "WireGuard peers must be a list"))
-    elif node.peers:
-        for idx, peer in enumerate(node.peers):
-            if not isinstance(peer, WireguardPeer):
-                errors.append(NodeValidationError(f"peers[{idx}]", "WireGuard peer must be an object"))
-                continue
-            if not peer.server:
-                errors.append(NodeValidationError(f"peers[{idx}].server", "WireGuard peer requires 'server'"))
-            if not is_valid_port(peer.port):
-                errors.append(NodeValidationError(f"peers[{idx}].port", "WireGuard peer port must be between 1 and 65535"))
-            for field, val in (("public_key", peer.public_key), ("allowed_ips", peer.allowed_ips)):
-                if not val:
-                    errors.append(NodeValidationError(f"peers[{idx}].{field}", f"WireGuard peer requires '{field}'"))
-    else:
-        for field, val in (("server", node.server), ("public_key", node.public_key)):
-            if not val:
-                errors.append(NodeValidationError(field, f"Required field '{field}' is missing"))
-        if not is_valid_port(node.port):
-            errors.append(NodeValidationError("port", "Port must be between 1 and 65535"))
+        return [*errors, NodeValidationError("peers", "WireGuard peers must be a list")]
+    for prefix, peer in node.peer_entries():
+        if not isinstance(peer, WireguardPeer):
+            errors.append(NodeValidationError(prefix.rstrip("."), "WireGuard peer must be an object"))
+            continue
+        if not peer.server:
+            errors.append(NodeValidationError(f"{prefix}server", "WireGuard peer requires 'server'" if prefix else "Required field 'server' is missing"))
+        if not is_valid_port(peer.port):
+            errors.append(NodeValidationError(f"{prefix}port", "WireGuard peer port must be between 1 and 65535" if prefix else "Port must be between 1 and 65535"))
+        if not peer.public_key:
+            errors.append(NodeValidationError(f"{prefix}public_key", "WireGuard peer requires 'public_key'" if prefix else "Required field 'public_key' is missing"))
+        if prefix and not peer.allowed_ips:
+            errors.append(NodeValidationError(f"{prefix}allowed_ips", "WireGuard peer requires 'allowed_ips'"))
     return errors

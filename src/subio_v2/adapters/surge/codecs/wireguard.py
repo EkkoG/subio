@@ -124,9 +124,9 @@ def _wireguard_peer_parameters(node: WireguardNode) -> list[SurgeParameters]:
     heterogeneous_ka = "wireguard.peers.keepalive" in surge_ext.get("semantic_fields", [])
 
     peers: list[SurgeParameters] = []
-    for idx, peer in enumerate(node.effective_peers):
+    for idx, (prefix, peer) in enumerate(node.peer_entries()):
         values = dict(extension_peers[idx]) if idx < len(extension_peers) else {}
-        server = peer.server if node.peers else server_str(node)
+        server = peer.server if prefix else server_str(node)
         allowed_ips = peer.allowed_ips or ["0.0.0.0/0", "::/0"]
         values["public-key"] = str(peer.public_key)
         values["allowed-ips"] = serialize_comma_separated(str(v) for v in allowed_ips)
@@ -134,7 +134,7 @@ def _wireguard_peer_parameters(node: WireguardNode) -> list[SurgeParameters]:
         if endpoint_server.startswith("[") or (":" not in endpoint_server and endpoint_server != endpoint_server.lstrip()):
             raise SurgeEmissionError(
                 "Surge WireGuard server cannot be represented faithfully as an endpoint",
-                field=f"peers[{idx}].server" if node.peers else "server",
+                field=f"{prefix}server",
                 code="conversion.invalid-value",
             )
         values["endpoint"] = f"[{endpoint_server}]:{peer.port}" if ":" in endpoint_server else f"{endpoint_server}:{peer.port}"
@@ -151,13 +151,13 @@ def _wireguard_peer_parameters(node: WireguardNode) -> list[SurgeParameters]:
             if isinstance(reserved, list) and any("/" in str(v) for v in reserved):
                 raise SurgeEmissionError(
                     "Surge client-id elements cannot contain slashes",
-                    field=f"peers[{idx}].reserved" if node.peers else "reserved",
+                    field=f"{prefix}reserved",
                     code="conversion.invalid-value",
                 )
             values["client-id"] = "/".join(str(v) for v in reserved) if isinstance(reserved, list) else str(reserved)
 
         keepalive = node.persistent_keepalive
-        if not node.peers or not heterogeneous_ka or keepalive is not None:
+        if not prefix or not heterogeneous_ka or keepalive is not None:
             values.pop("keepalive", None)
         if keepalive is not None:
             values["keepalive"] = str(keepalive)
