@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Dict
 
-from subio_v2.adapters.checks import check_tuic_version, tuic_effective_version
+from subio_v2.adapters.checks import check_tuic_version
 from subio_v2.adapters.clash_family.codecs._base import StructuredClashProtocolCodec
 from subio_v2.adapters.clash_family.codecs._dialects import stash_fields
 from subio_v2.adapters.clash_family.codecs._fields import EmitPolicy, scalar_field, smux_group, tls_group
@@ -45,7 +45,7 @@ class TUICCodec(StructuredClashProtocolCodec):
     def post_stash_emit(
         self, data: dict[str, object], node: Node
     ) -> tuple[dict[str, object], tuple[str, ...]]:
-        data["version"] = tuic_effective_version(node) or 4
+        data["version"] = node.effective_version or 4
         return data, ()
 
     def prepare_parse_kwargs(

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Collection
+import re
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -74,19 +75,22 @@ def _check_enum(
         errors.append(NodeValidationError(field, f"Unsupported {prefix} {display}: {value}"))
 
 
+_OPENCONNECT_AUTHORITY_RE = re.compile(r"(?:\[[^\]]+\]|[^:\[\]]+)(?::[0-9]*)?\Z", re.ASCII)
+
+
 def validate_http(node: Node) -> list[NodeValidationError]:
-    if not isinstance(node, HttpNode) or node.variant == HttpVariant.AUTO:
+    assert isinstance(node, HttpNode)
+    if node.variant == HttpVariant.AUTO:
         return []
     expected_tls = node.variant in {HttpVariant.HTTPS, HttpVariant.H2_CONNECT}
-    if bool(node.tls and node.tls.enabled) != expected_tls:
+    if node.tls.enabled != expected_tls:
         return [NodeValidationError("tls.enabled", "Explicit HTTP variant must agree with TLS enabled state")]
     return []
 
 
 def validate_masque(node: Node) -> list[NodeValidationError]:
+    assert isinstance(node, MasqueNode)
     errors: list[NodeValidationError] = []
-    if not isinstance(node, MasqueNode):
-        return errors
     if node.mode == MasqueMode.FORWARD_PROXY:
         if bool(node.username) != bool(node.password):
             errors.append(NodeValidationError("username", "MASQUE Basic authentication requires both username and password"))
@@ -114,9 +118,8 @@ def _valid_port_range(value: str | None) -> bool:
 
 
 def validate_mieru(node: Node) -> list[NodeValidationError]:
+    assert isinstance(node, MieruNode)
     errors: list[NodeValidationError] = []
-    if not isinstance(node, MieruNode):
-        return errors
     if not isinstance(node.server, str) or not node.server:
         errors.append(NodeValidationError("server", "Server is required"))
     has_port = node.port is not None
@@ -139,26 +142,19 @@ def is_valid_openconnect_server(value: Any) -> bool:
         hostname = parsed.hostname
     except ValueError:
         return False
-    authority = parsed.netloc
-    if authority.startswith("["):
-        port_suffix = authority[authority.rfind("]") + 1:]
-        valid_port = not port_suffix or (
-            port_suffix.startswith(":") and (not port_suffix[1:] or (port_suffix[1:].isascii() and port_suffix[1:].isdecimal()))
-        )
-    elif authority.count(":") <= 1:
-        port = authority.rpartition(":")[2] if ":" in authority else ""
-        valid_port = not port or (port.isascii() and port.isdecimal())
-    else:
-        valid_port = False
     return (
-        parsed.scheme.lower() == "https" and hostname is not None and valid_port
-        and parsed.username is None and parsed.password is None and not parsed.query and not parsed.fragment
+        parsed.scheme.lower() == "https"
+        and hostname is not None
+        and _OPENCONNECT_AUTHORITY_RE.fullmatch(parsed.netloc) is not None
+        and parsed.username is None
+        and parsed.password is None
+        and not parsed.query
+        and not parsed.fragment
     )
 
 
 def validate_openconnect(node: Node) -> list[NodeValidationError]:
-    if not isinstance(node, OpenConnectNode):
-        return []
+    assert isinstance(node, OpenConnectNode)
     errors: list[NodeValidationError] = []
     if not is_valid_openconnect_server(node.server):
         errors.append(NodeValidationError(
@@ -177,9 +173,8 @@ def validate_openconnect(node: Node) -> list[NodeValidationError]:
 
 
 def validate_openvpn(node: Node) -> list[NodeValidationError]:
+    assert isinstance(node, OpenVPNNode)
     errors: list[NodeValidationError] = []
-    if not isinstance(node, OpenVPNNode):
-        return errors
     for field, val, allowed, optional in (
         ("proto", node.proto, _OPENVPN_PROTOS, False),
         ("dev", node.dev, _OPENVPN_DEVICES, False),
@@ -215,28 +210,30 @@ def validate_openvpn(node: Node) -> list[NodeValidationError]:
 
 
 def validate_rematch(node: Node) -> list[NodeValidationError]:
-    if isinstance(node, RematchNode) and node.target_rematch_name is None and node.target_sub_rule is None:
+    assert isinstance(node, RematchNode)
+    if node.target_rematch_name is None and node.target_sub_rule is None:
         return [NodeValidationError("target_rematch_name", "Rematch requires target-rematch-name or target-sub-rule")]
     return []
 
 
 def validate_shadowquic(node: Node) -> list[NodeValidationError]:
+    assert isinstance(node, ShadowQUICNode)
     errors: list[NodeValidationError] = []
-    if not isinstance(node, ShadowQUICNode):
-        return errors
     _check_enum(errors, "congestion_controller", node.congestion_controller, _SHADOWQUIC_CC, "ShadowQUIC", optional=True, label="congestion controller")
     _check_enum(errors, "bbr_profile", node.bbr_profile, _SHADOWQUIC_BBR_PROFILES, "ShadowQUIC", optional=True, label="BBR profile")
     return errors
 
 
 def validate_shadowsocks(node: Node) -> list[NodeValidationError]:
-    if isinstance(node, ShadowsocksNode) and node.cipher != "none" and not node.password:
+    assert isinstance(node, ShadowsocksNode)
+    if node.cipher != "none" and not node.password:
         return [NodeValidationError("password", "Required field 'password' is missing")]
     return []
 
 
 def validate_ssh(node: Node) -> list[NodeValidationError]:
-    if isinstance(node, SSHNode) and not (node.password or node.private_key or node.keystore_id):
+    assert isinstance(node, SSHNode)
+    if not (node.password or node.private_key or node.keystore_id):
         return [NodeValidationError("password", "SSH requires password or private key authentication")]
     return []
 
@@ -246,9 +243,8 @@ def _valid_sudoku_table(value: object) -> bool:
 
 
 def validate_sudoku(node: Node) -> list[NodeValidationError]:
+    assert isinstance(node, SudokuNode)
     errors: list[NodeValidationError] = []
-    if not isinstance(node, SudokuNode):
-        return errors
     for field, val, allowed, optional in (
         ("aead_method", node.aead_method, _SUDOKU_AEAD_METHODS, False),
         ("table_type", node.table_type, _SUDOKU_TABLE_TYPES, False),
@@ -285,9 +281,8 @@ def validate_sudoku(node: Node) -> list[NodeValidationError]:
 
 
 def validate_trusttunnel(node: Node) -> list[NodeValidationError]:
+    assert isinstance(node, TrustTunnelNode)
     errors: list[NodeValidationError] = []
-    if not isinstance(node, TrustTunnelNode):
-        return errors
     if node.max_streams is not None and (node.max_connections is not None or node.min_streams is not None):
         errors.append(NodeValidationError("max_streams", "Trust Tunnel max-streams conflicts with max-connections/min-streams"))
     if node.quic and node.websocket:
@@ -296,28 +291,28 @@ def validate_trusttunnel(node: Node) -> list[NodeValidationError]:
 
 
 def validate_tuic(node: Node) -> list[NodeValidationError]:
-    errors: list[NodeValidationError] = []
-    if not isinstance(node, TUICNode):
-        return errors
+    assert isinstance(node, TUICNode)
     if node.version is not None and (type(node.version) is not int or node.version not in {4, 5}):
         return [NodeValidationError("version", "TUIC version must be 4 or 5")]
-    if node.version == 4:
+    has_v5_creds = bool(node.uuid or node.password)
+    if node.version is None and node.token and has_v5_creds:
+        return [NodeValidationError("token", "TUIC cannot mix v4 token with v5 UUID/password credentials")]
+    effective = node.effective_version
+    if effective is None:
+        return [NodeValidationError("token", "TUIC requires either a v4 token or v5 UUID/password")]
+    errors: list[NodeValidationError] = []
+    if effective == 4:
         if not node.token:
             errors.append(NodeValidationError("token", "TUIC v4 requires a token"))
-        if node.uuid or node.password:
+        if has_v5_creds:
             errors.append(NodeValidationError("uuid", "TUIC v4 cannot use v5 UUID/password credentials"))
-        return errors
-    if node.version is None and node.token and (node.uuid or node.password):
-        return [NodeValidationError("token", "TUIC cannot mix v4 token with v5 UUID/password credentials")]
-    if node.version == 5 or node.uuid or node.password:
+    else:
         if not node.uuid:
             errors.append(NodeValidationError("uuid", "TUIC v5 requires a UUID"))
         if not node.password:
             errors.append(NodeValidationError("password", "TUIC v5 requires a password"))
-        if node.version == 5 and node.token:
+        if node.token:
             errors.append(NodeValidationError("token", "TUIC v5 cannot use a v4 token"))
-    elif not node.token:
-        errors.append(NodeValidationError("token", "TUIC requires either a v4 token or v5 UUID/password"))
     return errors
 
 

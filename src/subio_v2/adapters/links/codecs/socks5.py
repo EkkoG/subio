@@ -15,7 +15,7 @@ def build(node: Node) -> str | None:
 
 def check(node: Node, _proto_caps: dict, platform: str) -> list[IssueDraft]:
     assert isinstance(node, Socks5Node)
-    if node.tls and node.tls.enabled:
+    if node.tls.enabled:
         return [IssueDraft(IssueSeverity.ERROR, f"SOCKS5 TLS is not supported by {platform}", "tls")]
     return []
 

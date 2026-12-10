@@ -18,7 +18,7 @@ def parse_socks5(context: SurgeProtocolParseContext) -> Node:
 
 
 def check_socks5(node: Node, proto_caps: dict) -> list[IssueDraft]:
-    if isinstance(node, Socks5Node) and node.tls and node.tls.enabled and "tls" not in proto_caps.get("features", set()):
+    if isinstance(node, Socks5Node) and node.tls.enabled and "tls" not in proto_caps.get("features", set()):
         return [IssueDraft(IssueSeverity.ERROR, "SOCKS5 TLS is not supported by surge", "tls")]
     return []
 

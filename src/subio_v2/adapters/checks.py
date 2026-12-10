@@ -114,7 +114,7 @@ def check_http(node: HttpNode, proto_caps: dict, platform: str) -> list[IssueDra
             return [IssueDraft(IssueSeverity.ERROR, f"HTTP/2 CONNECT is not supported by {platform}", "variant")]
         if node.udp and "connect-udp" not in features:
             return [IssueDraft(IssueSeverity.ERROR, f"CONNECT-UDP is not supported by {platform}", "udp")]
-    if node.tls and node.tls.enabled and "tls" not in features:
+    if node.tls.enabled and "tls" not in features:
         return [IssueDraft(IssueSeverity.ERROR, f"HTTP TLS is not supported by {platform}", "tls")]
     return []
 
@@ -183,14 +183,14 @@ def check_transport(
 def check_reality(
     node: Node, proto_caps: dict, platform: str, *, protocol_label: str | None = None,
 ) -> list[IssueDraft]:
-    if not (node.tls and node.tls.reality_opts) or "reality" in proto_caps.get("features", set()):
+    if not node.tls.reality_opts or "reality" in proto_caps.get("features", set()):
         return []
     msg = f"Reality is not supported for {protocol_label} on {platform}" if protocol_label else f"Reality is not supported by {platform}"
     return [IssueDraft(IssueSeverity.ERROR, msg, "reality")]
 
 
 def check_smux(node: Node, proto_caps: dict, platform: str) -> list[IssueDraft]:
-    if not (node.smux and node.smux.enabled) or "smux" in proto_caps.get("features", set()):
+    if not node.smux.enabled or "smux" in proto_caps.get("features", set()):
         return []
     return [IssueDraft(IssueSeverity.WARNING, f"SMUX is not supported by {platform} (ignored)", "smux")]
 
@@ -246,19 +246,11 @@ def check_snell_options(
     return warnings
 
 
-def tuic_effective_version(node: TUICNode) -> int | None:
-    if node.version is not None:
-        return node.version
-    if node.uuid or node.password:
-        return 5
-    return 4 if node.token else None
-
-
 def check_tuic_version(
     node: TUICNode, proto_caps: dict, platform: str, *, check_port_hopping: bool = False,
 ) -> list[IssueDraft]:
     issues: list[IssueDraft] = []
-    actual = tuic_effective_version(node)
+    actual = node.effective_version
     supported = proto_caps.get("versions", set())
     if actual and supported and actual not in supported:
         issues.append(IssueDraft(

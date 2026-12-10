@@ -17,7 +17,7 @@ def check(node: Node, _constraints: dict, target: str) -> list[IssueDraft]:
     issues: list[IssueDraft] = []
     if node.variant == HttpVariant.H2_CONNECT:
         issues.append(IssueDraft(IssueSeverity.ERROR, f"HTTP/2 CONNECT is not supported by {target}", "variant"))
-    elif node.tls and node.tls.enabled:
+    elif node.tls.enabled:
         tls = node.tls
         unsupported = [
             label

@@ -1,7 +1,7 @@
 import base64
 import copy
 import hashlib
-from typing import Any, List
+from typing import List
 
 from subio_v2.adapters.base import BaseEmitter
 from subio_v2.adapters.surge.codecs import DEFAULT_SURGE_TARGET
@@ -268,51 +268,31 @@ class SurgeEmitter(BaseEmitter):
         surge_ext = node.source_extensions.get("surge", {})
         extension_peers = surge_ext.get("wireguard", {}).get("peers", [])
         heterogeneous_ka = "wireguard.peers.keepalive" in surge_ext.get("semantic_fields", [])
-        peer_models: list[dict[str, Any]] = (
-            [
-                {
-                    "server": p.server, "port": p.port, "public_key": p.public_key,
-                    "preshared_key": p.preshared_key, "allowed_ips": p.allowed_ips,
-                    "reserved": p.reserved, "keepalive": node.persistent_keepalive,
-                }
-                for p in node.peers
-            ]
-            if node.peers
-            else [{
-                "server": _server_str(node), "port": node.port, "public_key": node.public_key,
-                "preshared_key": node.preshared_key, "allowed_ips": node.allowed_ips,
-                "reserved": node.reserved, "keepalive": node.persistent_keepalive,
-            }]
-        )
 
         peers: list[SurgeParameters] = []
-        for idx, model in enumerate(peer_models):
+        for idx, peer in enumerate(node.effective_peers):
             values = dict(extension_peers[idx]) if idx < len(extension_peers) else {}
-            server, port = model["server"], model["port"]
-            if not server or not port:
+            server = peer.server if node.peers else _server_str(node)
+            if not server or not peer.port:
                 raise ValueError("WireGuard peer server and port are required")
-            if not model["public_key"]:
+            if not peer.public_key:
                 raise ValueError("WireGuard peer public-key is required")
-            allowed_ips = model["allowed_ips"] or ["0.0.0.0/0", "::/0"]
-            values["public-key"] = str(model["public_key"])
-            values["allowed-ips"] = (
-                serialize_comma_separated(str(v) for v in allowed_ips)
-                if isinstance(allowed_ips, list)
-                else str(allowed_ips)
-            )
+            allowed_ips = peer.allowed_ips or ["0.0.0.0/0", "::/0"]
+            values["public-key"] = str(peer.public_key)
+            values["allowed-ips"] = serialize_comma_separated(str(v) for v in allowed_ips)
             endpoint_server = str(server)
             if endpoint_server.startswith("[") or (":" not in endpoint_server and endpoint_server != endpoint_server.lstrip()):
                 raise _SurgeEmissionError(
                     "Surge WireGuard server cannot be represented faithfully as an endpoint",
                     field=f"peers[{idx}].server" if node.peers else "server", code="conversion.invalid-value",
                 )
-            values["endpoint"] = f"[{endpoint_server}]:{port}" if ":" in endpoint_server else f"{endpoint_server}:{port}"
-            if model["preshared_key"]:
-                values["preshared-key"] = str(model["preshared_key"])
+            values["endpoint"] = f"[{endpoint_server}]:{peer.port}" if ":" in endpoint_server else f"{endpoint_server}:{peer.port}"
+            if peer.preshared_key:
+                values["preshared-key"] = str(peer.preshared_key)
             else:
                 values.pop("preshared-key", None)
 
-            reserved = model["reserved"]
+            reserved = peer.reserved
             orig_cid = values.pop("client-id", None)
             if reserved is None and orig_cid and _client_id_bytes(orig_cid) is None:
                 values["client-id"] = orig_cid
@@ -324,7 +304,7 @@ class SurgeEmitter(BaseEmitter):
                     )
                 values["client-id"] = "/".join(str(v) for v in reserved) if isinstance(reserved, list) else str(reserved)
 
-            keepalive = model["keepalive"]
+            keepalive = node.persistent_keepalive
             if not node.peers or not heterogeneous_ka or keepalive is not None:
                 values.pop("keepalive", None)
             if keepalive is not None:
@@ -374,7 +354,7 @@ class SurgeEmitter(BaseEmitter):
             if tls.certificate_sha256:
                 parts.append(f"server-cert-fingerprint-sha256={tls.certificate_sha256}")
             if tls.alpn:
-                if isinstance(tls.alpn, list) and (
+                if (
                     tls.alpn == [""]
                     or any("," in v for v in tls.alpn)
                     or ((len(tls.alpn) > 1 or isinstance(node, (MasqueNode, TrustTunnelNode)))
@@ -384,7 +364,7 @@ class SurgeEmitter(BaseEmitter):
                         "Surge cannot preserve these ALPN list elements",
                         field="tls.alpn", code="conversion.invalid-value",
                     )
-                parts.append("alpn=" + (",".join(tls.alpn) if isinstance(tls.alpn, list) else str(tls.alpn)))
+                parts.append("alpn=" + ",".join(tls.alpn))
             if tls.client_cert_ref:
                 parts.append(f"client-cert={tls.client_cert_ref}")
 

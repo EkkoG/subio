@@ -197,12 +197,10 @@ def add_transport_params(
         if transport.path:
             params["path"] = str(transport.path)
         if transport.host:
-            host = transport.host if isinstance(transport.host, list) else [transport.host]
-            params["host"] = join_comma_values(host, field="transport.host")
+            params["host"] = join_comma_values(transport.host_list, field="transport.host")
     elif include_http and net == Network.HTTP:
         if transport.path:
-            path = [transport.path] if isinstance(transport.path, str) else transport.path
-            params["path"] = join_comma_values(path, field="transport.path")
+            params["path"] = join_comma_values(transport.path_list, field="transport.path")
         if transport.headers and "Host" in transport.headers:
             params["host"] = transport.headers["Host"]
 

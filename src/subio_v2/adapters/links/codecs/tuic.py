@@ -1,4 +1,4 @@
-from subio_v2.adapters.checks import check_tuic_version, tuic_effective_version
+from subio_v2.adapters.checks import check_tuic_version
 from subio_v2.adapters.links.codecs._base import (
     LinkCodec,
     add_tls_params,
@@ -17,7 +17,7 @@ def build(node: Node) -> str:
     add_tls_params(params, node.tls, insecure_key="allow_insecure")
     userinfo = (
         format_userinfo(node.uuid, node.password)
-        if tuic_effective_version(node) == 5
+        if node.effective_version == 5
         else format_token_userinfo(node.token)
     )
     return build_uri("tuic", node.server, node.port, node.name, userinfo=userinfo, params=params)

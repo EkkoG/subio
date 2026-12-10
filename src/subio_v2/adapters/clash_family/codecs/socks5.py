@@ -21,7 +21,7 @@ class Socks5Codec(StructuredClashProtocolCodec):
     )
 
     def check(self, node: Node, proto_caps: dict, platform: str) -> list[IssueDraft]:
-        if isinstance(node, Socks5Node) and node.tls and node.tls.enabled and "tls" not in proto_caps.get("features", set()):
+        if isinstance(node, Socks5Node) and node.tls.enabled and "tls" not in proto_caps.get("features", set()):
             return [IssueDraft(IssueSeverity.ERROR, f"SOCKS5 TLS is not supported by {platform}", "tls")]
         return []
 

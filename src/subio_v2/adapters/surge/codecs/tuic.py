@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from subio_v2.adapters.checks import check_tuic_version, tuic_effective_version
+from subio_v2.adapters.checks import check_tuic_version
 from subio_v2.adapters.surge.codecs._base import SurgeUdpBehavior, _spec
 from subio_v2.adapters.surge.codecs._shared import SurgeProtocolParseContext, _server_str
 from subio_v2.core.nodes import Node, Protocol, TUICNode
@@ -29,7 +29,7 @@ def check_tuic(node: Node, proto_caps: dict) -> list[IssueDraft]:
 
 def emit_tuic(node: Node, _: dict[int, str]) -> list[str]:
     assert isinstance(node, TUICNode)
-    if tuic_effective_version(node) == 5:
+    if node.effective_version == 5:
         parts = ["tuic-v5", _server_str(node), str(node.port)]
         if node.password:
             parts.append(f"password={node.password}")

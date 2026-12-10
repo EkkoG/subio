@@ -242,9 +242,7 @@ def emit_transport(base: Dict[str, Any], transport: Optional[TransportSettings])
     for out_key, attr in mappings:
         value = getattr(transport, attr)
         if value is not None:
-            if network == Network.HTTP.value and out_key == "path" and isinstance(value, str):
-                value = [value]
-            opts[out_key] = value
+            opts[out_key] = transport.path_list if network == Network.HTTP.value and out_key == "path" else value
     if opts:
         base[block_key] = opts
 

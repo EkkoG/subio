@@ -157,6 +157,14 @@ class TransportSettings:
     def network_value(self) -> str:
         return self.network.value if isinstance(self.network, Network) else self.network
 
+    @property
+    def host_list(self) -> list[str]:
+        return [self.host] if isinstance(self.host, str) else list(self.host or ())
+
+    @property
+    def path_list(self) -> list[str]:
+        return [self.path] if isinstance(self.path, str) else list(self.path or ())
+
 
 @dataclass
 class SmuxSettings:
@@ -305,6 +313,19 @@ class WireguardNode(BaseNode):
     dns_servers: Optional[List[str]] = None
     refresh_server_ip_interval: Optional[int] = None
     smux: SmuxSettings = field(default_factory=SmuxSettings)
+
+    @property
+    def effective_peers(self) -> list[WireguardPeer]:
+        if self.peers:
+            return self.peers
+        return [WireguardPeer(
+            server=self.server or "",
+            port=self.port or 0,
+            public_key=self.public_key,
+            allowed_ips=list(self.allowed_ips or ()),
+            preshared_key=self.preshared_key,
+            reserved=self.reserved,
+        )]
 
 
 @dataclass
@@ -650,6 +671,14 @@ class TUICNode(BaseNode):
     hop_interval: Optional[int] = None
     tls: TLSSettings = field(default_factory=lambda: TLSSettings(enabled=True))
     smux: SmuxSettings = field(default_factory=SmuxSettings)
+
+    @property
+    def effective_version(self) -> int | None:
+        if self.version is not None:
+            return self.version
+        if self.uuid or self.password:
+            return 5
+        return 4 if self.token else None
 
 
 @dataclass
