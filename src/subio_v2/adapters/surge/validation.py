@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
+import ipaddress
 import re
 from collections.abc import Mapping
 from uuid import UUID, uuid5
 
-from subio_v2.adapters.surge.syntax import validate_proxy_name
+from subio_v2.adapters.surge.syntax import split_comma_separated, validate_proxy_name
 from subio_v2.core.nodes import (
     GENERIC_IP_VERSION_VALUES,
     Node,
@@ -16,12 +19,18 @@ from subio_v2.core.nodes import (
 from subio_v2.core.results import IssueDraft, IssueSeverity
 from subio_v2.protocols.validators import SNELL_V6_MODES
 
-SURGE_WG_SECTION_KEYS = frozenset({"private-key", "self-ip", "self-ip-v6", "dns-server", "prefer-ipv6", "mtu", "peer"})
+SURGE_WG_SECTION_KEYS = frozenset({
+    "private-key", "private-key-keystore-name", "self-ip", "self-ip-v6",
+    "dns-server", "prefer-ipv6", "mtu", "listen-port", "allow-peer-access",
+    "accept-incoming", "peer-passthrough-ports", "peer",
+})
 SURGE_WG_PEER_ORDER = ("public-key", "allowed-ips", "endpoint", "preshared-key", "keepalive", "client-id")
 SURGE_WG_PEER_KEYS = frozenset(SURGE_WG_PEER_ORDER)
 SURGE_TS_SECTION_KEYS = frozenset({
     "auth-key", "interactive-login", "control-url", "hostname", "derp-only",
-    "auto-add-magic-dns-rule", "exit-node", "idle-keepalive", "prefer-ipv6", "dns-server", "mtu",
+    "auto-add-magic-dns-rule", "magic-dns-short-name", "exit-node", "idle-keepalive",
+    "prefer-ipv6", "dns-server", "mtu", "listen-port", "allow-peer-access",
+    "accept-incoming", "peer-passthrough-ports", "advertise-exit-node", "advertise-routes",
 })
 SURGE_POLICY_BOOL_OPTIONS = (
     ("allow-other-interface", "allow_other_interface"),
@@ -47,6 +56,11 @@ GENERIC_IP_VERSION_TO_SURGE: Mapping[str, str] = {
 
 SURGE_VMESS_CIPHERS = frozenset({"aes-128-gcm", "chacha20-ietf-poly1305"})
 SURGE_SNELL_MODES = SNELL_V6_MODES
+SURGE_CLIENT_FINGERPRINTS = frozenset({"auto", "apple-26", "chromium-155", "none"})
+SURGE_TCP_TLS_PROTOCOLS = frozenset({
+    Protocol.HTTP, Protocol.SOCKS5, Protocol.TROJAN, Protocol.VMESS,
+    Protocol.VLESS, Protocol.ANYTLS, Protocol.TRUSTTUNNEL,
+})
 SURGE_SHADOW_TLS_PROTOCOLS = frozenset({
     Protocol.SHADOWSOCKS, Protocol.VMESS, Protocol.VLESS, Protocol.TROJAN, Protocol.SOCKS5,
     Protocol.HTTP, Protocol.ANYTLS, Protocol.SNELL, Protocol.SSH, Protocol.TRUSTTUNNEL,
@@ -143,10 +157,65 @@ def _validate_fingerprint(value: str, key: str) -> None:
         raise ValueError(f"{key} must contain exactly 64 hexadecimal characters")
 
 
+def extract_ech_config_base64(value: str) -> str | None:
+    if not isinstance(value, str):
+        return None
+    stripped = value.strip()
+    if stripped.startswith("-----BEGIN ECH CONFIGS-----") and stripped.endswith("-----END ECH CONFIGS-----"):
+        body = stripped.removeprefix("-----BEGIN ECH CONFIGS-----").removesuffix("-----END ECH CONFIGS-----")
+        stripped = "".join(body.split())
+    if not stripped or any(c.isspace() for c in stripped):
+        return None
+    try:
+        decoded = base64.b64decode(stripped + "=" * (-len(stripped) % 4), altchars=b"-_", validate=True)
+    except (ValueError, binascii.Error):
+        return None
+    return stripped if decoded else None
+
+
+def is_valid_wireguard_key(value: str) -> bool:
+    if not isinstance(value, str) or not value or any(c.isspace() for c in value):
+        return False
+    if _SHA256_RE.fullmatch(value):
+        return True
+    try:
+        decoded = base64.b64decode(value + "=" * (-len(value) % 4), altchars=b"-_", validate=True)
+    except (ValueError, binascii.Error):
+        return False
+    return len(decoded) == 32
+
+
+def validate_passthrough_ports(value: str, key: str = "peer-passthrough-ports") -> str:
+    items = [part.strip() for part in split_comma_separated(value)]
+    if not items or any(not item for item in items):
+        raise ValueError(f"{key} must be a non-empty comma-separated list of ports or port ranges")
+    for item in items:
+        parts = item.split("-")
+        if len(parts) not in {1, 2} or not all(p.isascii() and p.isdigit() and len(p) <= 5 for p in parts):
+            raise ValueError(f"{key} contains an invalid port or range")
+        start, end = int(parts[0]), int(parts[-1])
+        if not 1 <= start <= end <= 65535:
+            raise ValueError(f"{key} ports must be between 1 and 65535")
+    return ", ".join(items)
+
+
+def validate_advertise_routes(value: str) -> str:
+    items = [part.strip() for part in split_comma_separated(value)]
+    if not items or any(not item for item in items):
+        raise ValueError("advertise-routes must be a non-empty comma-separated list of CIDR prefixes")
+    for item in items:
+        if "/" not in item:
+            raise ValueError("advertise-routes entries must be CIDR prefixes")
+        net = ipaddress.ip_network(item, strict=True)
+        if net.prefixlen == 0:
+            raise ValueError("advertise-routes cannot contain default routes; use advertise-exit-node instead")
+    return ", ".join(items)
+
+
 SURGE_ENUM_PARAMETERS: Mapping[str, frozenset[str]] = {
     "hybrid": frozenset({"auto", "on", "off", "true", "false"}),
     "ecn": frozenset({"auto", "on", "off", "true", "false"}),
-    "block-quic": frozenset({"auto", "on", "off"}),
+    "block-quic": frozenset({"auto", "on", "off", "adaptive"}),
 }
 
 
@@ -186,9 +255,37 @@ def validate_surge_common(node: Node) -> list[IssueDraft]:
             lambda v: _validate_fingerprint(v, "server-cert-fingerprint-sha256"),
             tls.certificate_sha256, "tls.certificate_sha256", errors,
         )
+        if not tls.enabled:
+            if tls.client_fingerprint and node.type != Protocol.VLESS:
+                errors.append(_error("Surge client-fingerprint requires TLS to be enabled", "tls.client_fingerprint"))
+            if tls.ech_opts and tls.ech_opts.get("enable") is not False:
+                errors.append(_error("Surge ech-config requires TLS to be enabled", "tls.ech_opts"))
+        if tls.client_fingerprint is not None and node.type in SURGE_TCP_TLS_PROTOCOLS:
+            if tls.client_fingerprint not in SURGE_CLIENT_FINGERPRINTS:
+                errors.append(IssueDraft(
+                    severity=IssueSeverity.ERROR,
+                    message="Surge client-fingerprint must be one of auto, apple-26, chromium-155, none",
+                    field="tls.client_fingerprint",
+                    code="conversion.unsupported-platform-field",
+                ))
+        if tls.ech_opts is not None:
+            ech = tls.ech_opts
+            if tls.reality_opts:
+                errors.append(_error("Surge ech-config cannot be combined with REALITY", "tls.ech_opts"))
+            elif any(k not in {"enable", "config"} for k in ech):
+                errors.append(IssueDraft(
+                    severity=IssueSeverity.ERROR,
+                    message="Surge ech-config only supports an explicit ECHConfigList",
+                    field="tls.ech_opts",
+                    code="conversion.unsupported-platform-field",
+                ))
+            elif ech.get("enable") is not False:
+                cfg = ech.get("config")
+                if not isinstance(cfg, str) or extract_ech_config_base64(cfg) is None:
+                    errors.append(_error("Surge ech-config requires a valid base64 or base64url ECHConfigList", "tls.ech_opts"))
 
-    if node.type in {Protocol.WIREGUARD, Protocol.TAILSCALE} and node.interface_name:
-        errors.append(_error(f"interface is not supported by Surge {node.type.value}", "interface_name"))
+    if node.type == Protocol.WIREGUARD and node.interface_name:
+        errors.append(_error("interface is not supported by Surge wireguard", "interface_name"))
     if node.type in {Protocol.DIRECT, Protocol.REJECT}:
         if options.no_error_alert is not None:
             errors.append(_error("no-error-alert is only supported by proxy policies", "surge_options.no_error_alert"))

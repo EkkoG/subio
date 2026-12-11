@@ -748,3 +748,64 @@ providers = ["first", "second"]
     assert result.errors == []
     output = (tmp_path / "dist" / "out.conf").read_text()
     assert "[Keystore]" not in output
+
+
+def test_surge_wireguard_keystore_hex_client_id_listen_port_and_tailscale_6_options():
+    wg_b64 = base64.b64encode(b"\x22" * 32).decode()
+    content = f"""
+[Proxy]
+wg-ks = wireguard, section-name=office-ks
+wg-srv = wireguard, section-name=home-server
+ts-full = tailscale, section-name=home-ts, interface=en0
+
+[Keystore]
+wg-key = type = wireguard-private-key, base64 = {wg_b64}
+
+[WireGuard office-ks]
+private-key-keystore-name = wg-key
+self-ip = 10.20.0.2
+allow-peer-access = true
+peer-passthrough-ports = 5900-5909, 49152
+peer = (public-key = peer-pub, allowed-ips = 0.0.0.0/0, endpoint = vpn.example.com:51820, client-id = 530ceb)
+
+[WireGuard home-server]
+private-key = {wg_b64}
+self-ip = 10.8.0.1
+listen-port = 51820
+peer = (public-key = phone-pub, allowed-ips = 10.8.0.2/32)
+
+[Tailscale home-ts]
+auth-key = tskey-auth-example
+magic-dns-short-name = true
+listen-port = 41641
+allow-peer-access = true
+peer-passthrough-ports = 5900-5909, 55000-55400
+advertise-exit-node = true
+advertise-routes = 192.168.1.0/24, fd00:1::/64
+"""
+    parsed = SurgeParser(source_kind="local").parse_result(content)
+    assert parsed.issues == []
+    assert len(parsed.nodes) == 3
+    wg_ks, wg_srv, ts_full = parsed.nodes
+    assert wg_ks.private_key == wg_b64
+    assert wg_ks.reserved == [0x53, 0x0C, 0xEB]
+
+    # Surge -> Surge preserves keystore reference, listen-port peer without endpoint, and Tailscale 6.13 keys
+    emitted = SurgeEmitter().emit_result(parsed.nodes)
+    assert emitted.errors == []
+    assert "private-key-keystore-name = wg-key" in emitted.content
+    assert "type = wireguard-private-key" in emitted.content
+    assert "listen-port = 51820" in emitted.content
+    assert "magic-dns-short-name = true" in emitted.content
+    assert "advertise-routes = 192.168.1.0/24, fd00:1::/64" in emitted.content
+    reparsed = SurgeParser(source_kind="local").parse_result("[Proxy]\n" + emitted.content)
+    assert reparsed.issues == []
+    assert len(reparsed.nodes) == 3
+
+    # wg-ks converts to Mihomo using decoded keystore key (with semantic_fields warning for Surge-only section keys),
+    # while endpoint-less wg-srv is rejected on Mihomo.
+    to_mihomo = ClashEmitter().emit_result([wg_ks, wg_srv])
+    assert [n.name for n in to_mihomo.supported_nodes] == ["wg-ks"]
+    assert to_mihomo.content["proxies"][0]["private-key"] == wg_b64
+    assert to_mihomo.content["proxies"][0]["reserved"] == [0x53, 0x0C, 0xEB]
+    assert any(i.node == "wg-srv" and i.code == "conversion.unsupported-protocol-variant" for i in to_mihomo.errors)

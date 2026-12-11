@@ -19,7 +19,7 @@ from subio_v2.adapters.surge.syntax import (
     serialize_parameter_list,
     serialize_proxy_line,
 )
-from subio_v2.core.nodes import Node, SSHNode
+from subio_v2.core.nodes import Node, SSHNode, WireguardNode
 from subio_v2.core.results import EmissionResult, IssueSeverity
 
 
@@ -147,6 +147,13 @@ class SurgeEmitter(BaseEmitter):
                     values=values, tokens=SurgeParameters(SurgeParameter(k, v) for k, v in values.items()),
                 )
                 keystore_map[id(node)] = key_id
+
+        if isinstance(node, WireguardNode):
+            wg_ks = node.source_extensions.get("surge", {}).get("wireguard", {}).get("private_key_keystore_name")
+            if wg_ks:
+                entry = source.keystore.get(wg_ks) if source else None
+                if entry is None or entry.values.get("base64") == node.private_key:
+                    require_keystore(wg_ks, "source_extensions.surge.wireguard.private_key_keystore_name")
 
         if (tls := getattr(node, "tls", None)) and tls.client_cert_ref:
             require_keystore(tls.client_cert_ref, "tls.client_cert_ref")

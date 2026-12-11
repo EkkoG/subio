@@ -11,6 +11,7 @@ from subio_v2.core.nodes import (
     SourcePassthroughNode,
     SSHNode,
     TailscaleNode,
+    WireguardNode,
     ZeroTierNode,
 )
 from subio_v2.core.results import ConversionIssue, IssueSeverity, ParseResult
@@ -104,6 +105,10 @@ def _blocked_credential_fields(node: Node) -> Iterator[str]:
             yield "planet"
     if isinstance(node, EasyTierNode) and node.state_dir:
         yield "state_dir"
+    if isinstance(node, WireguardNode):
+        wg_ks = node.source_extensions.get("surge", {}).get("wireguard", {}).get("private_key_keystore_name")
+        if wg_ks and not _has_inline_surge_keystore(node, wg_ks):
+            yield "private_key"
 
     yield from _scan_mapping(node.raw if isinstance(node, SourcePassthroughNode) else node.extra, "")
     if isinstance(node.source_extensions, Mapping):

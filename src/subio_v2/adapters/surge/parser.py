@@ -30,10 +30,11 @@ from subio_v2.adapters.surge.syntax import (
 from subio_v2.adapters.surge.validation import (
     SURGE_RESERVED_POLICY_NAMES,
     SURGE_SHADOW_TLS_PROTOCOLS,
+    is_valid_wireguard_key,
     validate_surge_common,
 )
 from subio_v2.core.dialect import DialectContext
-from subio_v2.core.nodes import Node, SSHNode, VlessNode
+from subio_v2.core.nodes import Node, SSHNode, VlessNode, WireguardNode
 from subio_v2.core.results import ConversionIssue, IssueSeverity, ParseResult
 
 _NAMED_SECTION_KINDS = frozenset(
@@ -242,6 +243,13 @@ class SurgeParser:
         refs = []
         if isinstance(node, SSHNode) and node.keystore_id:
             refs.append(node.keystore_id)
+        wg_ks = (
+            node.source_extensions.get("surge", {}).get("wireguard", {}).get("private_key_keystore_name")
+            if isinstance(node, WireguardNode)
+            else None
+        )
+        if wg_ks:
+            refs.append(wg_ks)
         if (tls := getattr(node, "tls", None)) and tls.client_cert_ref:
             refs.append(tls.client_cert_ref)
 
@@ -263,6 +271,11 @@ class SurgeParser:
                     node.private_key = base64.b64decode(entry.values["base64"], validate=True).decode("utf-8")
                 except (binascii.Error, UnicodeDecodeError) as exc:
                     raise ValueError(f"Surge Keystore entry '{key_id}' has invalid OpenSSH key data") from exc
+            if isinstance(node, WireguardNode) and wg_ks == key_id:
+                raw_wg_key = entry.values.get("base64", "")
+                if entry.values.get("type") != "wireguard-private-key" or not is_valid_wireguard_key(raw_wg_key):
+                    raise ValueError(f"Surge Keystore entry '{key_id}' has invalid WireGuard private key data")
+                node.private_key = raw_wg_key
 
     @staticmethod
     def _line_identity(line: str) -> tuple[str | None, str | None]:

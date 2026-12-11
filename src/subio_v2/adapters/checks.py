@@ -20,8 +20,10 @@ from subio_v2.core.nodes import (
     TLSSettings,
     TransportSettings,
     TUICNode,
+    WireguardNode,
 )
 from subio_v2.core.results import IssueDraft, IssueSeverity
+from subio_v2.core.validation import is_valid_port
 
 _LIFECYCLE_AND_SPECIAL_FIELDS = frozenset({
     "name", "type", "original_name", "extra", "source_extensions",
@@ -275,6 +277,15 @@ def check_http(node: HttpNode, proto_caps: dict, platform: str) -> list[IssueDra
 
 
 def wireguard_peer_keepalive(node: Node) -> list[IssueDraft]:
+    if isinstance(node, WireguardNode):
+        for prefix, peer in node.peer_entries():
+            if not peer.server or not is_valid_port(peer.port):
+                return [IssueDraft(
+                    IssueSeverity.ERROR,
+                    "Target requires an explicit endpoint for every WireGuard peer",
+                    f"{prefix}server" if not peer.server else f"{prefix}port",
+                    code="conversion.unsupported-protocol-variant",
+                )]
     if "wireguard.peers.keepalive" not in extension_semantic_fields(node.source_extensions.get("surge", {})):
         return []
     return [IssueDraft(

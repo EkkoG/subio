@@ -129,6 +129,7 @@ def test_surge_common_enum_parameters_accept_official_values():
         "block-quic=auto",
         "block-quic=on",
         "block-quic=off",
+        "block-quic=adaptive",
     ):
         result = parser.parse_result(f"node = https, example.com, 443, {parameter}")
         assert result.issues == [], parameter
@@ -846,3 +847,70 @@ def test_valid_neighbors_roundtrip(factory, fields):
     assert not result.errors and result.supported_nodes
     parsed = get_parser("surge").parse_result("[Proxy]\n" + result.content)
     assert not parsed.issues and parsed.nodes
+
+
+def test_surge_6_tls_httpupgrade_tuic_trusttunnel_and_tailscale_interface():
+    lines = "\n".join([
+        "[Proxy]",
+        "tuic5 = tuic, example.com, 443, uuid=11111111-1111-4111-8111-111111111111, password=secret, ech-config=YWJjZA==",
+        "tr-up = trojan, example.com, 443, password=secret, ws=true, ws-http-upgrade=true, ws-path=/up, client-fingerprint=apple-26",
+        "vm-up = vmess, example.com, 443, username=11111111-1111-4111-8111-111111111111, tls=true, ws=true, ws-http-upgrade=true, client-fingerprint=chromium-155",
+        "tt-auth = trust-tunnel, example.com, 443, username=u, password=p, client-random-auth-key=deadbeef, client-fingerprint=auto",
+        "tt-pfx = trust-tunnel, example.com, 443, username=u, password=p, client-random-prefix=abcd/ffff",
+        "ts = tailscale, section-name=corp, interface=en0, block-quic=adaptive",
+        "[Tailscale corp]",
+        "auth-key = tskey-auth-123",
+    ])
+    parsed = SurgeParser().parse_result(lines)
+    assert parsed.issues == []
+    assert len(parsed.nodes) == 6
+    by_name = {n.name: n for n in parsed.nodes}
+
+    # tuic keyword with v5 credentials must NOT leak uuid/password into surge extension parameters
+    assert by_name["tuic5"].effective_version == 5
+    assert by_name["tuic5"].source_extensions.get("surge", {}).get("parameters", []) == []
+    assert by_name["tr-up"].transport.network.value == "httpupgrade"
+    assert by_name["vm-up"].transport.network.value == "httpupgrade"
+    assert by_name["tt-auth"].client_random_auth_key == "deadbeef"
+    assert by_name["tt-pfx"].client_random_prefix == "abcd/ffff"
+    assert by_name["ts"].interface_name == "en0"
+    assert by_name["ts"].surge_options.block_quic == "adaptive"
+
+    # Cross-platform tuic5 -> mihomo produces zero unconsumed-source-field issues
+    to_mihomo = ClashEmitter().emit_result([by_name["tuic5"]])
+    assert to_mihomo.issues == []
+
+    # Surge round-trip
+    emitted = SurgeEmitter().emit_result(parsed.nodes)
+    assert emitted.errors == []
+    assert "client-fingerprint=apple-26" in emitted.content
+    assert "ech-config=YWJjZA==" in emitted.content
+    assert "ws-http-upgrade=true" in emitted.content
+    assert "client-random-auth-key=deadbeef" in emitted.content
+    assert "client-random-prefix=abcd/ffff" in emitted.content
+    assert "interface=en0" in emitted.content
+    assert "block-quic=adaptive" in emitted.content
+
+    # PEM ECHConfigList from sing-box converts cleanly to Surge ech-config
+    pem_ech = "-----BEGIN ECH CONFIGS-----\nYWJj\nZA==\n-----END ECH CONFIGS-----"
+    hy2 = Hysteria2Node(
+        name="hy2", server="example.com", port=443, password="p", up="50 Mbps", down="200 Mbps",
+    )
+    hy2.tls.ech_opts = {"enable": True, "config": pem_ech}
+    hy2_out = SurgeEmitter().emit_result([hy2])
+    assert hy2_out.errors == []
+    assert "ech-config=YWJjZA==" in hy2_out.content
+    assert "upload-bandwidth=" not in hy2_out.content
+    assert any(i.field == "up" for i in hy2_out.issues)
+
+    # QUIC rejects client-fingerprint; TrustTunnel rejects client-random-auth-key + sni=off
+    bad_quic = SurgeParser().parse_result("hy2 = hysteria2, example.com, 443, password=p, client-fingerprint=auto")
+    assert bad_quic.nodes == []
+    bad_tt = SurgeParser().parse_result(
+        "tt = trust-tunnel, example.com, 443, username=u, password=p, client-random-auth-key=deadbeef, sni=off"
+    )
+    assert bad_tt.nodes == []
+    bad_hop = SurgeParser().parse_result(
+        "hy2 = hysteria2, example.com, 443, password=p, port-hopping=5000-6000, underlying-proxy=base"
+    )
+    assert bad_hop.nodes == []

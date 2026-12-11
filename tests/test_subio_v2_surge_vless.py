@@ -357,3 +357,87 @@ def test_surge_vless_official_fixture():
     assert parsed.issues == []
     assert len(parsed.nodes) == 4
     assert SurgeEmitter().emit_result(parsed.nodes).errors == []
+
+
+def test_surge_vless_encryption_xhttp_httpupgrade_and_mldsa65_round_trip():
+    mldsa = base64.urlsafe_b64encode(b"\x11" * 64).decode().rstrip("=")
+    enc = "mlkem768x25519plus.native.0rtt.100-111-1111.dwrjY6KiAMPxKdlF7T4AWFXXBtsxeHCXtBQYeCOdZV4"
+    lines = "\n".join([
+        "[Proxy]",
+        (
+            f"enc-xhttp = vless, 1.2.3.4, 443, username={USER_ID}, flow=xtls-rprx-vision, "
+            f"encryption={enc}, xhttp=true, xhttp-path=/xhttp, xhttp-host=cdn.example.com, "
+            "xhttp-mode=packet-up, xhttp-headers=User-Agent:chrome|X-Tag:one, "
+            "xhttp-padding-bytes=100-1000, xhttp-padding-obfs=true, xhttp-no-grpc-header=true, "
+            "xhttp-xmux-max-concurrency=16-32, xhttp-xmux-keep-alive=15"
+        ),
+        (
+            f"reality-mldsa = vless, 1.2.3.4, 443, username={USER_ID}, sni=www.example.com, "
+            f"reality-public-key={PUBLIC_KEY}, reality-short-id=01ab, reality-mldsa65-verify={mldsa}, "
+            "client-fingerprint=chromium-155, xhttp=true, xhttp-path=/r"
+        ),
+        (
+            f"httpup = vless, cdn.example.com, 443, username={USER_ID}, tls=true, "
+            "ws=true, ws-http-upgrade=true, ws-path=/up, ws-headers=Host:cdn.example.com, "
+            "ech-config=AEX+DQBBpQAgACCr"
+        ),
+    ])
+    parsed = SurgeParser().parse_result(lines)
+    assert parsed.issues == []
+    assert len(parsed.nodes) == 3
+
+    xhttp_node, reality_node, httpup_node = parsed.nodes
+    assert xhttp_node.encryption == enc
+    assert xhttp_node.flow == "xtls-rprx-vision"
+    assert xhttp_node.transport.network == Network.XHTTP
+    assert xhttp_node.transport.xhttp_extra == {
+        "x-padding-bytes": "100-1000",
+        "x-padding-obfs-mode": True,
+        "no-grpc-header": True,
+        "reuse-settings": {"max-concurrency": "16-32", "h-keep-alive-period": 15},
+    }
+    assert reality_node.tls.reality_opts["mldsa65-verify"] == mldsa
+    assert reality_node.tls.client_fingerprint == "chromium-155"
+    assert httpup_node.transport.network == Network.HTTPUPGRADE
+    assert httpup_node.tls.ech_opts == {"enable": True, "config": "AEX+DQBBpQAgACCr"}
+
+    # Cross-platform to Mihomo preserves encryption, xhttp-opts, and httpupgrade
+    to_mihomo = get_emitter("mihomo").emit_result([xhttp_node, httpup_node])
+    assert to_mihomo.errors == []
+    m_xhttp, m_httpup = to_mihomo.content["proxies"]
+    assert m_xhttp["encryption"] == enc
+    assert m_xhttp["xhttp-opts"]["x-padding-obfs-mode"] is True
+    assert m_xhttp["xhttp-opts"]["reuse-settings"] == {"max-concurrency": "16-32", "h-keep-alive-period": 15}
+    assert m_httpup["network"] == "ws"
+    assert m_httpup["ws-opts"]["v2ray-http-upgrade"] is True
+
+    emitted = SurgeEmitter().emit_result(parsed.nodes)
+    assert emitted.errors == []
+    reparsed = SurgeParser().parse_result("[Proxy]\n" + emitted.content)
+    assert reparsed.issues == []
+    assert reparsed.nodes == parsed.nodes
+
+
+def test_surge_vless_rejects_invalid_new_combinations():
+    enc = "mlkem768x25519plus.native.0rtt.dwrjY6KiAMPxKdlF7T4AWFXXBtsxeHCXtBQYeCOdZV4"
+    for suffix, expected_field in (
+        (", ws-http-upgrade=true", "transport.network"),
+        (", xhttp-path=/x", "transport.path"),
+        (", xhttp=true, ws=true", "transport.network"),
+        (", xhttp=true, xhttp-mode=invalid", "transport.xhttp_mode"),
+        (", reality-mldsa65-verify=YWJjZA", "tls.reality_opts.mldsa65-verify"),
+        (f", reality-public-key={PUBLIC_KEY}, sni=www.example.com, ech-config=YWJjZA==", "tls.ech_opts"),
+        (f", encryption={enc}, grpc=true, tls=true, flow=xtls-rprx-vision", "flow"),
+    ):
+        res = SurgeParser().parse_result(BASE + suffix)
+        assert res.nodes == [], suffix
+        assert any(issue.field == expected_field for issue in res.issues), (suffix, res.issues)
+
+    # XHTTP download-settings from Mihomo is explicitly rejected on Surge
+    dl_node = VlessNode(
+        name="dl", type=Protocol.VLESS, server="example.com", port=443, uuid=USER_ID,
+        transport=TransportSettings(network=Network.XHTTP, xhttp_extra={"download-settings": {"path": "/dl"}}),
+    )
+    out = SurgeEmitter().emit_result([dl_node])
+    assert out.supported_nodes == []
+    assert any(issue.field == "transport.xhttp_extra.download-settings" for issue in out.errors)

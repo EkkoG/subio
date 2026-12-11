@@ -34,6 +34,11 @@ def _emit_obfs(node: Node, _keystore: dict[int, str]) -> list[SurgeParameter]:
     return []
 
 
+def _validate_raw_hysteria2(values: dict[str, str], _keyword: str) -> None:
+    if values.get("port-hopping") and values.get("underlying-proxy"):
+        raise ValueError("port-hopping cannot be combined with underlying-proxy")
+
+
 def check_hysteria2(node: Node, proto_caps: dict) -> list[IssueDraft]:
     return _check_hysteria2(node, proto_caps, "surge") if isinstance(node, Hysteria2Node) else []
 
@@ -43,11 +48,11 @@ CODECS = (
         "hysteria2",
         protocol=Protocol.HYSTERIA2,
         check=check_hysteria2,
+        raw_validator=_validate_raw_hysteria2,
         udp=SurgeUdpBehavior.AUTOMATIC,
         params=(
             str_param("password", default=""),
             str_param("download-bandwidth", "down", aliases=("down",)),
-            str_param("upload-bandwidth", "up", aliases=("up",)),
             param_group(
                 consumed_keys=("salamander-password", "gecko-password", "obfs", "obfs-password"),
                 parse_kwargs=_parse_obfs,
@@ -58,7 +63,8 @@ CODECS = (
             tls_param(),
         ),
         constraints={"features": {"obfs"}, "obfs_modes": {"salamander", "gecko"}},
-        supported_fields=("password", "ports", "hop_interval", "up", "down", "obfs", "obfs_password"),
+        supported_fields=("password", "ports", "hop_interval", "down", "obfs", "obfs_password"),
+        dropped_warning_fields=("up", "handshake_timeout"),
         tls_mode=TlsMode.REQUIRED,
     ),
 )

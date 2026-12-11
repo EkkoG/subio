@@ -33,6 +33,11 @@ def _emit_tuic_auth(node: Node, _keystore: dict[int, str]) -> list[SurgeParamete
     return [SurgeParameter(key, val) for key, val in pairs if val]
 
 
+def _validate_raw_tuic(values: dict[str, str], _keyword: str) -> None:
+    if values.get("port-hopping") and values.get("underlying-proxy"):
+        raise ValueError("port-hopping cannot be combined with underlying-proxy")
+
+
 def check_tuic(node: Node, proto_caps: dict) -> list[IssueDraft]:
     assert isinstance(node, TUICNode)
     return check_tuic_version(node, proto_caps, "surge", check_port_hopping=True)
@@ -43,6 +48,7 @@ CODECS = tuple(
         kw,
         protocol=Protocol.TUIC,
         check=check_tuic,
+        raw_validator=_validate_raw_tuic,
         udp=SurgeUdpBehavior.AUTOMATIC,
         resolve_keyword=lambda node: "tuic-v5" if node.effective_version == 5 else "tuic",
         params=(
@@ -59,5 +65,5 @@ CODECS = tuple(
         supported_fields=("token", "password", "uuid", "version", "ports", "hop_interval"),
         tls_mode=TlsMode.REQUIRED,
     )
-    for kw, auth_keys in (("tuic", ("token", "version")), ("tuic-v5", ("uuid", "password")))
+    for kw, auth_keys in (("tuic", ("token", "version", "uuid", "password")), ("tuic-v5", ("uuid", "password", "version")))
 )

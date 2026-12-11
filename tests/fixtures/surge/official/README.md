@@ -1,6 +1,6 @@
 # Surge official proxy fixtures
 
-Sources were reviewed on 2026-08-21:
+Sources were reviewed on 2026-12-11:
 
 - https://manual.nssurge.com/policies/overview.html
 - https://manual.nssurge.com/policies/reject.html
@@ -12,12 +12,17 @@ Sources were reviewed on 2026-08-21:
 - https://manual.nssurge.com/policies/built-in.html
 - https://manual.nssurge.com/policies/masque.html
 - https://manual.nssurge.com/policies/trust-tunnel.html
+- https://manual.nssurge.com/policies/tuic.html
+- https://manual.nssurge.com/policies/hysteria2.html
+- https://manual.nssurge.com/policies/vmess.html
+- https://manual.nssurge.com/policies/trojan.html
 - https://manual.nssurge.com/policies/external.html
+- https://manual.nssurge.com/profile/keystore.html
 - https://wiki.metacubex.one/config/proxies/tailscale/
 - https://wiki.metacubex.one/config/proxies/masque/
 - https://wiki.metacubex.one/config/proxies/trusttunnel/
 
-VLESS sources were reviewed on 2026-11-12:
+VLESS sources were reviewed on 2026-12-11:
 
 - https://manual.nssurge.com/policies/vless.html
 - https://manual.nssurge.com/policies/tls.html

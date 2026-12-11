@@ -341,11 +341,13 @@ def validate_wireguard(node: Node) -> list[NodeValidationError]:
     errors: list[NodeValidationError] = []
     if not node.private_key:
         errors.append(NodeValidationError("private_key", "Required field 'private_key' is missing"))
+    has_listen_port = bool(node.source_extensions.get("surge", {}).get("wireguard", {}).get("listen_port"))
     for prefix, peer in node.peer_entries():
-        if not peer.server:
-            errors.append(NodeValidationError(f"{prefix}server", "WireGuard peer requires 'server'" if prefix else "Required field 'server' is missing"))
-        if not is_valid_port(peer.port):
-            errors.append(NodeValidationError(f"{prefix}port", "WireGuard peer port must be between 1 and 65535" if prefix else "Port must be between 1 and 65535"))
+        if not (has_listen_port and not peer.server and peer.port in {None, 0}):
+            if not peer.server:
+                errors.append(NodeValidationError(f"{prefix}server", "WireGuard peer requires 'server'" if prefix else "Required field 'server' is missing"))
+            if not is_valid_port(peer.port):
+                errors.append(NodeValidationError(f"{prefix}port", "WireGuard peer port must be between 1 and 65535" if prefix else "Port must be between 1 and 65535"))
         if not peer.public_key:
             errors.append(NodeValidationError(f"{prefix}public_key", "WireGuard peer requires 'public_key'" if prefix else "Required field 'public_key' is missing"))
         if prefix and not peer.allowed_ips:

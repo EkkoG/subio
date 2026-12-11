@@ -17,7 +17,7 @@ from subio_v2.adapters.surge.codecs._fields import (
 )
 from subio_v2.adapters.surge.resources import SurgeNamedSection
 from subio_v2.adapters.surge.syntax import SurgeParameter, SurgeProxyRecord
-from subio_v2.adapters.surge.validation import _strict_bool
+from subio_v2.adapters.surge.validation import SURGE_TCP_TLS_PROTOCOLS, _strict_bool
 from subio_v2.core.nodes import BaseNode, Node, Protocol
 from subio_v2.core.results import IssueDraft
 from subio_v2.core.validation import is_valid_port
@@ -27,7 +27,7 @@ DEFAULT_SURGE_TARGET = "latest"
 _SURGE_BASE_FIELDS = frozenset({"server", "port", "ip_version", "interface_name", "surge_options", "shadow_tls"})
 SURGE_TLS_FIELDS = frozenset({
     "server_name", "alpn", "skip_cert_verify", "sni_disabled",
-    "verify_name", "certificate_sha256", "client_cert_ref",
+    "verify_name", "certificate_sha256", "client_cert_ref", "ech_opts",
 })
 _SURGE_IGNORED_FIELDS = frozenset({"routing_mark", "users"})
 
@@ -210,6 +210,7 @@ def _spec(
     supported_transport_fields: Iterable[str] = (),
     **kwargs: Any,
 ) -> SurgeCodecSpec:
+    tcp_tls = frozenset({"client_fingerprint"}) if protocol in SURGE_TCP_TLS_PROTOCOLS else frozenset()
     return SurgeCodecSpec(
         keyword=keyword,
         protocol=protocol,
@@ -220,7 +221,7 @@ def _spec(
         equivalent_defaults=MappingProxyType(dict(equivalent_defaults or {})),
         error_codes=MappingProxyType(dict(error_codes or {})),
         tls_mode=tls_mode,
-        supported_tls_fields=(SURGE_TLS_FIELDS | frozenset(extra_tls_fields)) if tls_mode != TlsMode.NONE else frozenset(),
+        supported_tls_fields=(SURGE_TLS_FIELDS | tcp_tls | frozenset(extra_tls_fields)) if tls_mode != TlsMode.NONE else frozenset(),
         warn_tls_fields=frozenset(warn_tls_fields),
         supported_transport_fields=frozenset(supported_transport_fields),
         **kwargs,

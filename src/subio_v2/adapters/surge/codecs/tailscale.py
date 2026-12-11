@@ -19,7 +19,13 @@ from subio_v2.adapters.surge.codecs._fields import (
 )
 from subio_v2.adapters.surge.resources import SurgeNamedSection, get_surge_node_attachments
 from subio_v2.adapters.surge.syntax import SurgeParameter, SurgeParameters, SurgeProxyRecord
-from subio_v2.adapters.surge.validation import SURGE_TS_SECTION_KEYS, _strict_bool
+from subio_v2.adapters.surge.validation import (
+    SURGE_TS_SECTION_KEYS,
+    _strict_bool,
+    _strict_int,
+    validate_advertise_routes,
+    validate_passthrough_ports,
+)
 from subio_v2.core.nodes import Node, Protocol, TailscaleNode
 from subio_v2.core.results import IssueDraft, IssueSeverity
 
@@ -86,17 +92,51 @@ def parse_tailscale_section(
             kwargs.update(spec.parse_kwargs(sec_record, last))
         except ValueError as exc:
             raise ValueError(str(exc)) from exc
+
+    ts_extra: dict[str, Any] = {}
+    semantic = sorted(set(values) - SURGE_TS_SECTION_KEYS)
+    if "magic-dns-short-name" in values:
+        ts_extra["magic-dns-short-name"] = _strict_bool(values["magic-dns-short-name"][-1], "magic-dns-short-name")
+        semantic.append("magic-dns-short-name")
+    if "listen-port" in values:
+        ts_extra["listen-port"] = _strict_int(values["listen-port"][-1], "listen-port", minimum=1, maximum=65535)
+        semantic.append("listen-port")
+    for alias in ("accept-incoming", "allow-peer-access"):
+        if alias in values:
+            ts_extra[alias] = _strict_bool(values[alias][-1], alias)
+            semantic.append(alias)
+    if "peer-passthrough-ports" in values:
+        ts_extra["peer-passthrough-ports"] = validate_passthrough_ports(values["peer-passthrough-ports"][-1])
+        semantic.append("peer-passthrough-ports")
+    if "advertise-exit-node" in values:
+        ts_extra["advertise-exit-node"] = _strict_bool(values["advertise-exit-node"][-1], "advertise-exit-node")
+        semantic.append("advertise-exit-node")
+    if "advertise-routes" in values:
+        ts_extra["advertise-routes"] = validate_advertise_routes(values["advertise-routes"][-1])
+        semantic.append("advertise-routes")
+
     node = TailscaleNode(name=record.name, type=Protocol.TAILSCALE, server=None, port=None, udp=True, **kwargs)
     ext = node.source_extensions.setdefault("surge", {})
     ext.update({"section_name": section_name, "interactive_state_reference": node.interactive_login})
-    if unknown := sorted(set(values) - SURGE_TS_SECTION_KEYS):
-        ext["semantic_fields"] = unknown
+    if ts_extra:
+        ext["tailscale"] = ts_extra
+    if semantic:
+        ext["semantic_fields"] = sorted(set(semantic))
     get_surge_node_attachments(node).named_sections[section_key] = copy.deepcopy(section)
     return node
 
 
 def emit_tailscale_section(node: Node, existing: SurgeNamedSection | None) -> tuple[str, ...]:
     lines = [f"{p.key} = {p.value}" for spec in _TS_FIELDS for p in spec.emit_params(node, {})]
+    ts_extra = node.source_extensions.get("surge", {}).get("tailscale", {})
+    for key in (
+        "magic-dns-short-name", "listen-port", "accept-incoming", "allow-peer-access",
+        "peer-passthrough-ports", "advertise-exit-node", "advertise-routes",
+    ):
+        if key in ts_extra:
+            val = ts_extra[key]
+            formatted = str(val).lower() if isinstance(val, bool) else section_scalar(str(val), f"source_extensions.surge.tailscale.{key}")
+            lines.append(f"{key} = {formatted}")
     return append_unknown_section_lines(lines, existing, SURGE_TS_SECTION_KEYS)
 
 

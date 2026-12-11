@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import re
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from enum import StrEnum
@@ -17,11 +18,13 @@ from subio_v2.adapters.surge.syntax import (
     split_comma_separated,
 )
 from subio_v2.adapters.surge.validation import (
+    SURGE_CLIENT_FINGERPRINTS,
     SURGE_POLICY_BOOL_OPTIONS,
     SURGE_POLICY_SCALAR_OPTIONS,
     _strict_bool,
     _strict_int,
     emit_surge_ip_version,
+    extract_ech_config_base64,
     parse_surge_ip_version,
 )
 from subio_v2.core.nodes import (
@@ -49,9 +52,14 @@ SURGE_COMMON_PARAMETERS = frozenset({
     "interface", "allow-other-interface", "dns-follow-interface", "no-error-alert",
     "ip-version", "hybrid", "tfo", "tos", "ecn", "block-quic", "test-url", "test-timeout",
     "test-udp", "underlying-proxy", "skip-cert-verify", "sni", "server-cert-verify-name",
-    "server-cert-fingerprint-sha256", "alpn", "client-cert", "shadow-tls-password",
-    "shadow-tls-sni", "shadow-tls-version",
+    "server-cert-fingerprint-sha256", "alpn", "client-cert", "client-fingerprint", "ech-config",
+    "shadow-tls-password", "shadow-tls-sni", "shadow-tls-version",
 })
+_SURGE_TLS_TCP_KEYWORDS = frozenset({
+    "https", "h2-connect", "socks5-tls", "trojan", "anytls", "trust-tunnel", "vmess", "vless",
+})
+_SURGE_TLS_ALL_KEYWORDS = _SURGE_TLS_TCP_KEYWORDS | frozenset({"tuic", "tuic-v5", "hysteria2", "masque"})
+_CLIENT_ID_HEX_RE = re.compile(r"^(?:0[xX])?([0-9a-fA-F]{6})$")
 
 
 class EndpointMode(StrEnum):
@@ -291,6 +299,8 @@ def build_surge_tls(
         if alpn and ("," in alpn or strip_single_alpn)
         else ([alpn] if alpn else None)
     )
+    ech_raw = values.get("ech-config")
+    ech_b64 = extract_ech_config_base64(ech_raw) if ech_raw is not None else None
     return TLSSettings(
         enabled=enabled,
         server_name=None if sni == "off" else sni,
@@ -300,6 +310,8 @@ def build_surge_tls(
         verify_name=values.get("server-cert-verify-name"),
         certificate_sha256=values.get("server-cert-fingerprint-sha256"),
         client_cert_ref=values.get("client-cert"),
+        client_fingerprint=values.get("client-fingerprint"),
+        ech_opts={"enable": True, "config": ech_b64} if ech_b64 else None,
     )
 
 
@@ -312,7 +324,7 @@ def tls_param(
 ) -> SurgeParamSpec:
     kw_set = frozenset(enabled_keywords)
     consumed = (
-        ("tls", "reality-public-key", "reality-short-id")
+        ("tls", "reality-public-key", "reality-short-id", "reality-mldsa65-verify")
         if reality
         else (("tls",) if mode == "optional" else ())
     )
@@ -332,12 +344,21 @@ def tls_param(
                     field="tls.reality_opts.short-id",
                     raw_message=True,
                 )
+            if "reality-mldsa65-verify" in values and "reality-public-key" not in values:
+                raise SurgeParseError(
+                    "REALITY ML-DSA-65 verification key requires a public key",
+                    field="tls.reality_opts.mldsa65-verify",
+                    raw_message=True,
+                )
             if "reality-public-key" in values:
                 tls.enabled = True
-                tls.reality_opts = {
+                reality_opts: dict[str, str | bool] = {
                     "public-key": values["reality-public-key"],
                     "short-id": values.get("reality-short-id", ""),
                 }
+                if "reality-mldsa65-verify" in values:
+                    reality_opts["mldsa65-verify"] = values["reality-mldsa65-verify"]
+                tls.reality_opts = reality_opts
                 tls.skip_cert_verify = False
                 tls.certificate_sha256 = None
                 tls.verify_name = None
@@ -346,22 +367,50 @@ def tls_param(
     def emit_params(node: Node, _keystore: dict[int, str]) -> list[SurgeParameter]:
         if not reality or not node.tls.reality_opts:
             return []
-        out = [SurgeParameter("reality-public-key", node.tls.reality_opts["public-key"])]
+        out = [SurgeParameter("reality-public-key", str(node.tls.reality_opts["public-key"]))]
         if sid := node.tls.reality_opts.get("short-id"):
-            out.append(SurgeParameter("reality-short-id", sid))
+            out.append(SurgeParameter("reality-short-id", str(sid)))
+        if mldsa := node.tls.reality_opts.get("mldsa65-verify"):
+            out.append(SurgeParameter("reality-mldsa65-verify", str(mldsa)))
         return out
 
     return SurgeParamSpec(frozenset(consumed), parse_kwargs=parse_kwargs, emit_params=emit_params)
 
 
 def emit_ws_params(transport: TransportSettings, *, allow_empty_path: bool = False) -> list[SurgeParameter]:
-    if transport.network != Network.WS:
+    if transport.network not in {Network.WS, Network.HTTPUPGRADE}:
         return []
     out = [SurgeParameter("ws", "true")]
+    if transport.network == Network.HTTPUPGRADE:
+        out.append(SurgeParameter("ws-http-upgrade", "true"))
+    if isinstance(transport.path, list):
+        raise SurgeEmissionError(
+            "Surge WebSocket/HTTPUpgrade requires a single path",
+            field="transport.path",
+            code="conversion.invalid-value",
+        )
     if (transport.path is not None) if allow_empty_path else bool(transport.path):
         out.append(SurgeParameter("ws-path", str(transport.path)))
-    if transport.headers:
-        out.append(SurgeParameter("ws-headers", serialize_headers(transport.headers, separator="|", field="transport.headers")))
+    headers = dict(transport.headers or {})
+    if transport.network == Network.HTTPUPGRADE and transport.host:
+        if isinstance(transport.host, list) and len(transport.host) != 1:
+            raise SurgeEmissionError(
+                "Surge HTTPUpgrade requires a single Host value",
+                field="transport.host",
+                code="conversion.invalid-value",
+            )
+        host_val = transport.host[0] if isinstance(transport.host, list) else transport.host
+        for hk, hv in headers.items():
+            if hk.lower() == "host" and hv != host_val:
+                raise SurgeEmissionError(
+                    "Conflicting HTTPUpgrade host and Host header",
+                    field="transport.host",
+                    code="conversion.invalid-value",
+                )
+        if not any(hk.lower() == "host" for hk in headers):
+            headers = {"Host": host_val, **headers}
+    if headers:
+        out.append(SurgeParameter("ws-headers", serialize_headers(headers, separator="|", field="transport.headers")))
     return out
 
 
@@ -374,18 +423,30 @@ def ws_transport_param(*, allow_empty_path: bool = False) -> SurgeParamSpec:
                 raise SurgeParseError(str(exc)) from exc
         else:
             enabled = False
+        if "ws-http-upgrade" in values:
+            try:
+                http_upgrade = _strict_bool(values["ws-http-upgrade"], "ws-http-upgrade")
+            except ValueError as exc:
+                raise SurgeParseError(str(exc), field="transport.network", raw_message=True) from exc
+        else:
+            http_upgrade = False
+        if http_upgrade and not enabled:
+            raise SurgeParseError("ws-http-upgrade requires ws=true", field="transport.network", raw_message=True)
         if not enabled:
+            for key, attr in (("ws-path", "path"), ("ws-headers", "headers")):
+                if key in values:
+                    raise SurgeParseError("WebSocket parameters require ws=true", field=f"transport.{attr}", raw_message=True)
             return {"transport": TransportSettings()}
         return {
             "transport": TransportSettings(
-                network=Network.WS,
+                network=Network.HTTPUPGRADE if http_upgrade else Network.WS,
                 path=values.get("ws-path"),
                 headers=parse_headers(values["ws-headers"]) if values.get("ws-headers") else None,
             )
         }
 
     return SurgeParamSpec(
-        frozenset({"ws", "ws-path", "ws-headers"}),
+        frozenset({"ws", "ws-http-upgrade", "ws-path", "ws-headers"}),
         parse_kwargs=parse_kwargs,
         emit_params=lambda node, _k: emit_ws_params(node.transport, allow_empty_path=allow_empty_path),
     )
@@ -455,6 +516,9 @@ def client_id_bytes(value: str) -> list[int] | None:
         candidate = [int(part) for part in parts]
         if all(0 <= item <= 255 for item in candidate):
             return candidate
+    if hex_match := _CLIENT_ID_HEX_RE.fullmatch(value):
+        hex_str = hex_match.group(1)
+        return [int(hex_str[0:2], 16), int(hex_str[2:4], 16), int(hex_str[4:6], 16)]
     try:
         decoded = base64.b64decode(value, validate=True)
     except (ValueError, binascii.Error):
@@ -473,6 +537,26 @@ def validate_common_raw_parameters(values: dict[str, str], keyword: str) -> None
                 raise SurgeParseError(str(exc)) from exc
     if "always-use-connect" in values and keyword not in {"http", "https"}:
         raise SurgeParseError("always-use-connect is only supported by Surge http/https")
+    if "client-fingerprint" in values:
+        if values["client-fingerprint"] not in SURGE_CLIENT_FINGERPRINTS:
+            raise SurgeParseError(
+                "client-fingerprint must be one of auto, apple-26, chromium-155, none",
+                field="tls.client_fingerprint" if keyword == "vless" else None,
+                raw_message=keyword == "vless",
+            )
+        if keyword not in _SURGE_TLS_TCP_KEYWORDS:
+            raise SurgeParseError(f"client-fingerprint is not supported by Surge {keyword}")
+    if "ech-config" in values:
+        if extract_ech_config_base64(values["ech-config"]) is None:
+            raise SurgeParseError(
+                "ech-config must be a valid base64 or base64url ECHConfigList",
+                field="tls.ech_opts" if keyword == "vless" else None,
+                raw_message=keyword == "vless",
+            )
+        if keyword not in _SURGE_TLS_ALL_KEYWORDS:
+            raise SurgeParseError(f"ech-config is not supported by Surge {keyword}")
+        if "reality-public-key" in values:
+            raise SurgeParseError("Surge ech-config cannot be combined with REALITY", field="tls.ech_opts", raw_message=True)
     if "ip-version" in values:
         parse_surge_ip_version(values["ip-version"])
     for key in ("test-timeout", "shadow-tls-version"):
@@ -563,6 +647,12 @@ def emit_common_surge_options(node: Node) -> list[SurgeParameter]:
             params.append(SurgeParameter("alpn", ",".join(tls.alpn)))
         if tls.client_cert_ref:
             params.append(SurgeParameter("client-cert", tls.client_cert_ref))
+        if tls.client_fingerprint:
+            params.append(SurgeParameter("client-fingerprint", tls.client_fingerprint))
+        if tls.ech_opts and tls.ech_opts.get("enable") is not False and tls.ech_opts.get("config"):
+            ech_b64 = extract_ech_config_base64(str(tls.ech_opts["config"]))
+            if ech_b64:
+                params.append(SurgeParameter("ech-config", ech_b64))
 
     if node.shadow_tls.enabled:
         params.append(SurgeParameter("shadow-tls-password", str(node.shadow_tls.password)))
