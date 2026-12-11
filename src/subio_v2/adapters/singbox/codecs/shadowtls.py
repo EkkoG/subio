@@ -42,7 +42,7 @@ def _parse_shadowtls(data: dict[str, Any]) -> dict[str, Any]:
             "ShadowTLS requires an enabled TLS object",
             "parse.singbox.invalid-field",
         )
-    tls = _parse_tls(data["tls"], force_enabled=True)
+    tls = _parse_tls(data["tls"], force_enabled=True, utls_supported=True)
     if not tls.enabled:
         raise SingBoxCodecError(
             "tls.enabled",
@@ -84,4 +84,5 @@ CODEC = SingBoxOutboundCodec(
     check_fields=_check_shadowtls,
     tcp_only=True,
     force_tls=True,
+    utls_supported=True,
 )

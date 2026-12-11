@@ -26,6 +26,6 @@ def make_target(policy) -> TargetAdapter:
             **{p: bind(c, "outbounds") for p, c in SINGBOX_OUTBOUND_CODECS.items()},
             **{p: bind(c, "endpoints") for p, c in SINGBOX_ENDPOINT_CODECS.items()},
         },
-        "tests/fixtures/singbox: v1.14.3 provenance; docs/support_matrix.md: implemented codecs",
+        "tests/fixtures/singbox: v1.14.9 provenance; docs/support_matrix.md: implemented codecs",
         precheck=precheck,
     )

@@ -3,22 +3,20 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from subio_v2.adapters.singbox.codecs._base import (
-    SingBoxOutboundCodec,
-)
+from subio_v2.adapters.singbox.codecs._base import SingBoxOutboundCodec
 from subio_v2.adapters.singbox.codecs._fields import (
-    _emit_tls,
-    _keys,
-    _optional_string,
-    _optional_int,
-    _parse_tls,
     SingBoxCodecError,
+    _emit_tls,
+    _encode_server_ports,
+    _is_uint32,
+    _keys,
+    _optional_int,
+    _optional_string,
+    _parse_duration_seconds,
+    _parse_server_ports,
+    _parse_tls,
 )
-from subio_v2.core.nodes import (
-    HysteriaNode,
-    Node,
-    Protocol,
-)
+from subio_v2.core.nodes import HysteriaNode, Node, Protocol
 
 
 def _valid_bandwidth(value: object) -> bool:
@@ -28,7 +26,8 @@ def _valid_bandwidth(value: object) -> bool:
     return match is not None and any(digit != "0" for digit in match[1])
 
 
-def _check_bandwidth(node: Node) -> list[str]:
+def _check_hysteria(node: Node) -> list[str]:
+    assert isinstance(node, HysteriaNode)
     unsupported = []
     for attr, speed in (("up", "up_speed"), ("down", "down_speed")):
         value, mbps = getattr(node, attr), getattr(node, speed)
@@ -38,6 +37,10 @@ def _check_bandwidth(node: Node) -> list[str]:
             unsupported.append(speed)
         if value is None and mbps is None:
             unsupported.append(attr)
+    if node.ports is not None and _encode_server_ports(node.ports) is None:
+        unsupported.append("ports")
+    if node.hop_interval is not None and (node.hop_interval <= 0 or not _is_uint32(node.hop_interval)):
+        unsupported.append("hop_interval")
     return unsupported
 
 
@@ -50,15 +53,24 @@ def _parse_hysteria(data: dict[str, Any]) -> dict[str, Any]:
         "auth": _optional_string(data, "auth"),
         "auth_str": _optional_string(data, "auth_str"),
         "obfs": _optional_string(data, "obfs"),
+        "ports": _parse_server_ports(data),
+        "hop_interval": _parse_duration_seconds(data, "hop_interval"),
         "tls": _parse_tls(data.get("tls"), force_enabled=True),
     }
-    invalid = _check_bandwidth(HysteriaNode(name="__bandwidth__", **fields))
+    invalid = _check_hysteria(HysteriaNode(name="__bandwidth__", **fields))
     if invalid:
         raise SingBoxCodecError(invalid[0], "Hysteria requires positive up and down bandwidth", "parse.singbox.invalid-field")
     return fields
 
 
 def _emit_hysteria(out: dict[str, Any], node: Node) -> None:
+    assert isinstance(node, HysteriaNode)
+    if node.ports is not None:
+        encoded_ports = _encode_server_ports(node.ports)
+        if encoded_ports:
+            out["server_ports"] = encoded_ports
+    if node.hop_interval is not None:
+        out["hop_interval"] = f"{node.hop_interval}s"
     for attr, key in (("up", "up"), ("down", "down"),
                       ("up_speed", "up_mbps"), ("down_speed", "down_mbps")):
         value = getattr(node, attr)
@@ -77,10 +89,11 @@ CODEC = SingBoxOutboundCodec(
     "hysteria",
     Protocol.HYSTERIA,
     HysteriaNode,
-    _keys("auth", "auth_str", "obfs", "tls", "up", "down", "up_mbps", "down_mbps"),
-    _keys("auth", "auth_str", "obfs", "tls", "up", "down", "up_speed", "down_speed"),
+    _keys("auth", "auth_str", "obfs", "server_ports", "hop_interval", "network", "tls", "up", "down", "up_mbps", "down_mbps"),
+    _keys("auth", "auth_str", "obfs", "ports", "hop_interval", "tls", "up", "down", "up_speed", "down_speed"),
     parse_fields=_parse_hysteria,
     emit_fields=_emit_hysteria,
-    check_fields=_check_bandwidth,
+    check_fields=_check_hysteria,
+    network=True,
     force_tls=True,
 )

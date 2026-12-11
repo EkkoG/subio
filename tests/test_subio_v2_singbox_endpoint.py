@@ -215,7 +215,7 @@ def test_singbox_endpoint_parser_errors_are_section_aware():
     assert result.issues[0].message == "Sing-box endpoint entry must be an object"
 
 
-@pytest.mark.parametrize("endpoint_type", ["openvpn-server", "masque"])
+@pytest.mark.parametrize("endpoint_type", ["openvpn-server", "masque", "masque-client", "masque-server"])
 def test_singbox_unimplemented_endpoint_types_fail_closed(endpoint_type):
     result = SingBoxParser().parse_result(
         {"endpoints": [{"type": endpoint_type, "tag": "unsupported"}]}
@@ -310,7 +310,7 @@ def test_singbox_endpoint_target_rejects_unrepresentable_existing_fields():
         name="wg",
         private_key="private-secret",
         peers=[WireguardPeer("wg.example", 51820, "public-key", ["0.0.0.0/0"])],
-        persistent_keepalive=30,
+        amnezia_wg_option={"jc": 4},
     )
     tailscale = TailscaleNode(
         name="ts",
@@ -323,7 +323,7 @@ def test_singbox_endpoint_target_rejects_unrepresentable_existing_fields():
     wg_result = TargetValidationService("sing-box").encode_node(wireguard)
     ts_result = TargetValidationService("sing-box").encode_node(tailscale)
 
-    assert any(issue.field == "persistent_keepalive" for issue in wg_result.issues)
+    assert any(issue.field == "amnezia_wg_option" for issue in wg_result.issues)
     assert {issue.field for issue in ts_result.issues} >= {
         "state_dir",
         "interactive_login",
@@ -527,7 +527,7 @@ def test_singbox_tailscale_rejects_platform_exit_node_selectors(exit_node):
             {
                 **_wireguard(),
                 "peers": [
-                    {**_wireguard()["peers"][0], "persistent_keepalive_interval": 30}
+                    {**_wireguard()["peers"][0], "persistent_keepalive_interval": 70_000}
                 ],
             },
             "peers[0].persistent_keepalive_interval",
@@ -835,3 +835,39 @@ def test_legacy_endpoint_wireguard_remains_supported_by_clash_targets(target):
     assert result.content[0]["port"] == 51820
     assert "peers" not in result.content[0]
     assert "private-secret" not in repr(result.issues)
+
+
+def test_singbox_wireguard_keepalive_and_openvpn_control_wrap_round_trip():
+    wg_raw = _wireguard()
+    wg_raw["peers"][0]["persistent_keepalive_interval"] = 25
+    ovpn_raw = {
+        **_openvpn(),
+        "cipher": "AES-256-GCM",
+        "ping_interval": "15s",
+        "ping_restart": "60s",
+        "tls": {
+            **_openvpn()["tls"],
+            "control_wrap": {
+                "type": "tls-auth",
+                "key": "-----BEGIN OpenVPN Static key V1-----\nstatic-key\n-----END OpenVPN Static key V1-----",
+                "direction": "1",
+            },
+        },
+    }
+    parser = SingBoxParser(source_kind="local")
+    parsed = parser.parse_result({"endpoints": [wg_raw, ovpn_raw]})
+    assert parsed.issues == []
+    wg_node, ovpn_node = parsed.nodes
+    assert wg_node.persistent_keepalive == 25
+    assert ovpn_node.cipher == "AES-256-GCM"
+    assert ovpn_node.ping == 15 and ovpn_node.ping_restart == 60
+    assert ovpn_node.key_direction == "1" and ovpn_node.tls_auth is not None
+
+    encoded = [encode_endpoint(wg_node), encode_endpoint(ovpn_node)]
+    assert encoded[0]["peers"][0]["persistent_keepalive_interval"] == 25
+    assert encoded[1]["cipher"] == "AES-256-GCM"
+    assert encoded[1]["ping_interval"] == "15s"
+    assert encoded[1]["tls"]["control_wrap"]["direction"] == "1"
+    reparsed = parser.parse_result({"endpoints": encoded})
+    assert reparsed.issues == []
+    assert reparsed.nodes == parsed.nodes

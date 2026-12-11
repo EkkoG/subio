@@ -1,9 +1,9 @@
 {
   "source": {
-    "url": "https://raw.githubusercontent.com/SagerNet/sing-box/v1.14.3/docs/schema.json",
-    "version": "v1.14.3",
-    "sha256": "15133dc518142b7082f120fa7ed08dabb5b28768850e4bebcde67272cbd58d47",
-    "extracted_at": "2026-10-10",
+    "url": "https://raw.githubusercontent.com/SagerNet/sing-box/v1.14.9/docs/schema.json",
+    "version": "v1.14.9",
+    "sha256": "ecb245f3a90c1f94184e44b68ad158d676844b43813639e5353be71e033807f0",
+    "extracted_at": "2026-12-11",
     "definitions": {
       "outbound": "#/$defs/Outbound",
       "endpoint": "#/$defs/Endpoint"
@@ -88,7 +88,8 @@
         "tailcat"
       ],
       "endpoint": [
-        "masque"
+        "masque-client",
+        "masque-server"
       ]
     }
   },

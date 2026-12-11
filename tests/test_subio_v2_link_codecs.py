@@ -16,7 +16,7 @@ from subio_v2.adapters.surge.parser import SurgeParser
 from subio_v2.core.dialect import DialectContext
 from subio_v2.core.errors import ArtifactGenerationError
 from subio_v2.core.nodes import (
-    AnyTLSNode, DirectNode, HttpNode, Hysteria2Node, HysteriaNode, Network,
+    AnyTLSNode, DirectNode, HttpNode, Hysteria2Node, Network,
     Protocol, ShadowsocksNode, SnellNode, Socks5Node, SSHNode, TLSSettings,
     TransportSettings, TrojanNode, TrustTunnelNode, TUICNode, VlessNode, VmessNode,
 )
@@ -870,8 +870,7 @@ def test_ssh_server_fingerprints_cannot_be_dropped(target):
 
 @pytest.mark.parametrize("node", [
     DirectNode(name="tcp", udp=False),
-    HysteriaNode(name="tcp", server="example.test", port=443, auth_str="synthetic", udp=False),
-    Hysteria2Node(name="tcp", server="example.test", port=443, password="synthetic", udp=False),
+    AnyTLSNode(name="tcp", server="example.test", port=443, password="synthetic", udp=False),
 ])
 def test_singbox_cannot_enable_disabled_udp(node):
     result = get_emitter("sing-box").emit_result([node])

@@ -15,6 +15,10 @@ def _emit_trojan(out: dict[str, Any], node: Node) -> None:
 CODEC = SingBoxOutboundCodec(
     "trojan", Protocol.TROJAN, TrojanNode,
     _keys("password", "network", "tls"), _keys("password", "tls"),
-    parse_fields=lambda data: _parse_password_tls(data, force_tls=False),
-    emit_fields=_emit_trojan, network=True,
+    parse_fields=lambda data: _parse_password_tls(
+        data, force_tls=False, utls_supported=True, reality_supported=True,
+    ),
+    emit_fields=_emit_trojan,
+    network=True, utls_supported=True, reality_supported=True,
+    supports_transport=True, supports_multiplex=True,
 )

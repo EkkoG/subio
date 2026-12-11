@@ -52,7 +52,7 @@ def _schema_fixture() -> dict:
     return json.loads(
         (
             Path(__file__).parent
-            / "fixtures/singbox/schema/type-disposition-v1.14.3.json"
+            / "fixtures/singbox/schema/type-disposition-v1.14.9.json"
         ).read_text()
     )
 
@@ -371,9 +371,33 @@ def test_singbox_excluded_and_unknown_types_fail_without_passthrough(outbound_ty
                 "server": "vmess.example",
                 "server_port": 443,
                 "uuid": "00000000-0000-0000-0000-000000000000",
-                "transport": {"type": "ws", "path": "/secret"},
+                "transport": {"type": "ws", "unknown_path": "/secret"},
             },
-            "transport",
+            "transport.unknown_path",
+        ),
+        (
+            {
+                "type": "vless",
+                "tag": "vless-ech-path",
+                "server": "vless.example",
+                "server_port": 443,
+                "uuid": "00000000-0000-0000-0000-000000000000",
+                "tls": {"enabled": True, "ech": {"enabled": True, "config_path": "/tmp/DO-NOT-READ"}},
+            },
+            "tls.ech.config_path",
+        ),
+        (
+            {
+                "type": "shadowsocks",
+                "tag": "ss-cert-path",
+                "server": "ss.example",
+                "server_port": 8388,
+                "method": "aes-256-gcm",
+                "password": "secret",
+                "plugin": "v2ray-plugin",
+                "plugin_opts": "tls;cert=/tmp/DO-NOT-READ",
+            },
+            "plugin_opts",
         ),
     ],
 )
@@ -833,3 +857,169 @@ def test_singbox_only_supports_its_vless_flow():
     node.flow = "xtls-rprx-vision-udp443"
     result = get_emitter("sing-box").emit_result([node])
     assert not result.supported_nodes and any(issue.field == "flow" for issue in result.errors)
+
+
+def test_singbox_v1149_transports_tls_multiplex_and_protocol_extensions_round_trip():
+    pk = "dwrjY6KiAMPxKdlF7T4AWFXXBtsxeHCXtBQYeCOdZV4"
+    ech_pem = "-----BEGIN ECH CONFIGS-----\nYWJjZA==\n-----END ECH CONFIGS-----"
+    cert_pem = "-----BEGIN CERTIFICATE-----\ncert-data\n-----END CERTIFICATE-----"
+    key_pem = "-----BEGIN PRIVATE KEY-----\nkey-data\n-----END PRIVATE KEY-----"
+    outbounds = [
+        {
+            "type": "vless",
+            "tag": "vless-reality",
+            "server": "vless.example",
+            "server_port": 443,
+            "uuid": "00000000-0000-0000-0000-000000000001",
+            "flow": "xtls-rprx-vision",
+            "tls": {
+                "enabled": True,
+                "server_name": "www.example.com",
+                "utls": {"enabled": True, "fingerprint": "chrome"},
+                "reality": {"enabled": True, "public_key": pk, "short_id": "0123abcd"},
+            },
+        },
+        {
+            "type": "vmess",
+            "tag": "vmess-ws-mux",
+            "server": "vmess.example",
+            "server_port": 443,
+            "uuid": "00000000-0000-0000-0000-000000000002",
+            "security": "aes-128-gcm",
+            "tls": {
+                "enabled": True,
+                "server_name": "cdn.example.com",
+                "ech": {"enabled": True, "config": ech_pem, "query_server_name": "ech.example.com"},
+                "client_certificate": cert_pem,
+                "client_key": key_pem,
+            },
+            "transport": {
+                "type": "ws",
+                "path": "/ws",
+                "headers": {"Host": "cdn.example.com"},
+                "max_early_data": 2048,
+                "early_data_header_name": "Sec-WebSocket-Protocol",
+            },
+            "multiplex": {
+                "enabled": True,
+                "protocol": "yamux",
+                "max_connections": 4,
+                "min_streams": 4,
+                "padding": True,
+                "brutal": {"enabled": True, "up_mbps": 50, "down_mbps": 200},
+            },
+        },
+        {
+            "type": "trojan",
+            "tag": "trojan-httpupgrade",
+            "server": "trojan.example",
+            "server_port": 443,
+            "password": "secret",
+            "tls": {"enabled": True, "server_name": "trojan.example"},
+            "transport": {"type": "httpupgrade", "host": "up.example", "path": "/up"},
+            "multiplex": {"enabled": True, "protocol": "h2mux", "max_streams": 16},
+        },
+        {
+            "type": "vless",
+            "tag": "vless-h2",
+            "server": "h2.example",
+            "server_port": 443,
+            "uuid": "00000000-0000-0000-0000-000000000003",
+            "tls": {"enabled": True, "server_name": "h2.example"},
+            "transport": {"type": "http", "host": ["h2.example"], "path": "/h2"},
+        },
+        {
+            "type": "shadowsocks",
+            "tag": "ss-plugin-uot",
+            "server": "ss.example",
+            "server_port": 8388,
+            "method": "chacha20-ietf-poly1305",
+            "password": "secret",
+            "plugin": "v2ray-plugin",
+            "plugin_opts": "mode=websocket;tls;host=cdn.example.com;path=/v2;mux",
+            "udp_over_tcp": {"enabled": True, "version": 2},
+        },
+        {
+            "type": "hysteria2",
+            "tag": "hy2-full",
+            "server": "hy2.example",
+            "server_port": 443,
+            "password": "secret",
+            "network": "tcp",
+            "server_ports": ["2080:3000", "4000:5000"],
+            "hop_interval": "30s",
+            "up_mbps": 50,
+            "down_mbps": 200,
+            "obfs": {"type": "salamander", "password": "obfs-secret"},
+            "tls": {"enabled": True, "server_name": "hy2.example"},
+        },
+        {
+            "type": "hysteria",
+            "tag": "hy1-hop",
+            "server": "hy1.example",
+            "server_port": 443,
+            "auth_str": "secret",
+            "network": "tcp",
+            "server_ports": ["5000:6000"],
+            "hop_interval": "25s",
+            "up_mbps": 20,
+            "down_mbps": 100,
+            "tls": {"enabled": True, "server_name": "hy1.example"},
+        },
+        {
+            "type": "http",
+            "tag": "http-headers",
+            "server": "http.example",
+            "server_port": 8080,
+            "headers": {"User-Agent": "SubIO", "X-Tag": "v2"},
+        },
+        {
+            "type": "anytls",
+            "tag": "anytls-idle",
+            "server": "anytls.example",
+            "server_port": 443,
+            "password": "secret",
+            "idle_session_check_interval": "30s",
+            "idle_session_timeout": "60s",
+            "min_idle_session": 5,
+            "tls": {"enabled": True, "server_name": "anytls.example", "utls": {"enabled": True, "fingerprint": "safari"}},
+        },
+        {
+            "type": "naive",
+            "tag": "naive-quic",
+            "server": "naive.example",
+            "server_port": 443,
+            "username": "u",
+            "password": "p",
+            "quic": True,
+            "insecure_concurrency": 2,
+            "tls": {"enabled": True, "server_name": "naive.example"},
+        },
+    ]
+
+    parser = SingBoxParser(source_kind="local")
+    parsed = parser.parse_result({"outbounds": outbounds})
+    assert parsed.issues == []
+    assert len(parsed.nodes) == len(outbounds)
+
+    emitted = get_emitter("sing-box").emit_result(parsed.nodes)
+    assert emitted.errors == []
+    reparsed = parser.parse_result(emitted.content)
+    assert reparsed.issues == []
+    assert reparsed.nodes == parsed.nodes
+
+    # H2 transport without TLS must be rejected instead of silently downgrading to HTTP/1.1
+    bad_h2 = VlessNode(
+        name="bad-h2", server="example.com", port=80, uuid="00000000-0000-0000-0000-000000000001",
+    )
+    bad_h2.transport.network = "h2"
+    bad_res = get_emitter("sing-box").emit_result([bad_h2])
+    assert bad_res.supported_nodes == []
+    assert any(i.field == "transport.network" for i in bad_res.errors)
+
+    # Raw base64 ECH config from Mihomo/Surge is wrapped in PEM ECH CONFIGS on sing-box emit
+    raw_ech_node = _contract_node("vless")
+    raw_ech_node.tls.ech_opts = {"enable": True, "config": "YWJjZA=="}
+    ech_res = get_emitter("sing-box").emit_result([raw_ech_node])
+    assert ech_res.errors == []
+    assert ech_res.content["outbounds"][0]["tls"]["ech"]["config"].startswith("-----BEGIN ECH CONFIGS-----")

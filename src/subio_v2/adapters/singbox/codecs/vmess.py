@@ -25,7 +25,7 @@ def _parse_vmess(data: dict[str, Any]) -> dict[str, Any]:
         "alter_id": _optional_int(data, "alter_id") or 0,
         "global_padding": _optional_bool(data, "global_padding"),
         "packet_encoding": _optional_enum_string(data, "packet_encoding", _VMESS_PACKET_ENCODINGS),
-        "tls": _parse_tls(data.get("tls"), force_enabled=False),
+        "tls": _parse_tls(data.get("tls"), force_enabled=False, utls_supported=True, reality_supported=True),
     }
 
 
@@ -54,5 +54,7 @@ CODEC = SingBoxOutboundCodec(
     "vmess", Protocol.VMESS, VmessNode,
     _keys("uuid", "security", "alter_id", "global_padding", "network", "tls", "packet_encoding"),
     _keys("uuid", "alter_id", "cipher", "global_padding", "tls", "packet_encoding"),
-    parse_fields=_parse_vmess, emit_fields=_emit_vmess, check_fields=_check_vmess, network=True,
+    parse_fields=_parse_vmess, emit_fields=_emit_vmess, check_fields=_check_vmess,
+    network=True, utls_supported=True, reality_supported=True,
+    supports_transport=True, supports_multiplex=True,
 )

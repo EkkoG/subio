@@ -23,7 +23,9 @@ from subio_v2.core.results import IssueDraft
 from subio_v2.core.validation import is_valid_port
 
 _WIREGUARD_KEYS = _COMMON_KEYS | frozenset({"address", "private_key", "peers", "mtu", "workers"})
-_WIREGUARD_PEER_KEYS = frozenset({"address", "port", "public_key", "pre_shared_key", "allowed_ips", "reserved"})
+_WIREGUARD_PEER_KEYS = frozenset({
+    "address", "port", "public_key", "pre_shared_key", "allowed_ips", "reserved", "persistent_keepalive_interval",
+})
 
 
 def _collapse(values: list[str]) -> str | list[str] | None:
@@ -74,7 +76,7 @@ def _parse_addresses(data: dict[str, Any]) -> tuple[str | list[str] | None, str 
     return _collapse(ipv4), _collapse(ipv6)
 
 
-def _parse_peer(data: Any, index: int) -> WireguardPeer:
+def _parse_peer(data: Any, index: int) -> tuple[WireguardPeer, int | None]:
     field = f"peers[{index}]"
     if not isinstance(data, dict):
         raise SingBoxCodecError(field, "Sing-box WireGuard peer must be an object", "parse.singbox.invalid-field")
@@ -85,11 +87,18 @@ def _parse_peer(data: Any, index: int) -> WireguardPeer:
         public_key = _optional_string(data, "public_key")
         allowed_ips = _string_or_list(data, "allowed_ips")
         preshared_key = _optional_string(data, "pre_shared_key")
+        keepalive = _optional_int(data, "persistent_keepalive_interval")
     for key, value in (("address", address), ("port", port), ("public_key", public_key), ("allowed_ips", allowed_ips)):
         if not value:
             raise SingBoxCodecError(f"{field}.{key}", f"Sing-box WireGuard peer requires '{key}'", "parse.singbox.invalid-field")
     if not is_valid_port(port):
         raise SingBoxCodecError(f"{field}.port", "Sing-box WireGuard peer port must be between 1 and 65535", "parse.singbox.invalid-field")
+    if keepalive is not None and not 0 <= keepalive <= 65535:
+        raise SingBoxCodecError(
+            f"{field}.persistent_keepalive_interval",
+            "Sing-box WireGuard persistent_keepalive_interval must be between 0 and 65535",
+            "parse.singbox.invalid-field",
+        )
     if not _valid_prefixes(allowed_ips):
         raise SingBoxCodecError(f"{field}.allowed_ips", "WireGuard allowed_ips must contain IP prefixes", "parse.singbox.invalid-field")
     reserved = data.get("reserved")
@@ -97,7 +106,13 @@ def _parse_peer(data: Any, index: int) -> WireguardPeer:
         if not _valid_reserved(reserved):
             raise SingBoxCodecError(f"{field}.reserved", "Sing-box WireGuard reserved must be a byte array", "parse.singbox.unsupported-field")
         reserved = list(reserved)
-    return WireguardPeer(server=address, port=port, public_key=public_key, preshared_key=preshared_key, allowed_ips=allowed_ips, reserved=reserved)
+    return (
+        WireguardPeer(
+            server=address, port=port, public_key=public_key,
+            preshared_key=preshared_key, allowed_ips=allowed_ips, reserved=reserved,
+        ),
+        keepalive,
+    )
 
 
 class SingBoxWireguardEndpointCodec(SingBoxEndpointCodec):
@@ -105,7 +120,9 @@ class SingBoxWireguardEndpointCodec(SingBoxEndpointCodec):
     protocol = Protocol.WIREGUARD
     node_class = WireguardNode
     allowed_keys = _WIREGUARD_KEYS
-    allowed_node_fields = _ENDPOINT_COMMON_NODE_FIELDS | frozenset({"private_key", "interface_ip", "interface_ipv6", "mtu", "workers", "peers"})
+    allowed_node_fields = _ENDPOINT_COMMON_NODE_FIELDS | frozenset({
+        "private_key", "interface_ip", "interface_ipv6", "mtu", "workers", "persistent_keepalive", "peers",
+    })
     expected_udp = True
 
     def check(self, node: Node) -> list[IssueDraft]:
@@ -119,13 +136,22 @@ class SingBoxWireguardEndpointCodec(SingBoxEndpointCodec):
                 "parse.singbox.unsupported-protocol-variant",
             )
         interface_ip, interface_ipv6 = _parse_addresses(data)
+        parsed_peers_and_ka = [_parse_peer(peer, idx) for idx, peer in enumerate(peers)]
+        parsed_peers = [p for p, _ in parsed_peers_and_ka]
+        keepalives = [ka for _, ka in parsed_peers_and_ka]
+        if len(set(keepalives)) > 1:
+            raise SingBoxCodecError(
+                "peers", "Sing-box WireGuard peers with different persistent_keepalive_interval values are not supported",
+                "parse.singbox.unsupported-protocol-variant",
+            )
         return WireguardNode(
             **_common_kwargs(data, udp=True),
             private_key=_optional_string(data, "private_key") or "",
             interface_ip=interface_ip, interface_ipv6=interface_ipv6,
             mtu=_optional_uint32(data, "mtu", "Sing-box WireGuard mtu"),
             workers=_optional_int(data, "workers"),
-            peers=[_parse_peer(peer, idx) for idx, peer in enumerate(peers)],
+            persistent_keepalive=keepalives[0],
+            peers=parsed_peers,
         )
 
     def _check_protocol(self, node: Node) -> list[str]:
@@ -135,6 +161,8 @@ class SingBoxWireguardEndpointCodec(SingBoxEndpointCodec):
             unsupported.append("peers")
         if node.mtu is not None and not _is_uint32(node.mtu):
             unsupported.append("mtu")
+        if node.persistent_keepalive is not None and not 0 <= node.persistent_keepalive <= 65535:
+            unsupported.append("persistent_keepalive")
         if _node_addresses(node) is None:
             unsupported.append("address")
         for idx, peer in enumerate(node.peers or ()):
@@ -159,6 +187,11 @@ class SingBoxWireguardEndpointCodec(SingBoxEndpointCodec):
                 "allowed_ips": list(p.allowed_ips),
                 **({"pre_shared_key": p.preshared_key} if p.preshared_key else {}),
                 **({"reserved": list(p.reserved)} if p.reserved is not None else {}),
+                **(
+                    {"persistent_keepalive_interval": node.persistent_keepalive}
+                    if node.persistent_keepalive is not None
+                    else {}
+                ),
             }
             for p in node.peers or []
         ]

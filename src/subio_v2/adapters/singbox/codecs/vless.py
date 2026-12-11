@@ -22,7 +22,7 @@ def _parse_vless(data: dict[str, Any]) -> dict[str, Any]:
         "uuid": _optional_string(data, "uuid") or "",
         "flow": flow,
         "packet_encoding": _optional_string(data, "packet_encoding"),
-        "tls": _parse_tls(data.get("tls"), force_enabled=False),
+        "tls": _parse_tls(data.get("tls"), force_enabled=False, utls_supported=True, reality_supported=True),
     }
 
 
@@ -48,5 +48,7 @@ CODEC = SingBoxOutboundCodec(
     "vless", Protocol.VLESS, VlessNode,
     _keys("uuid", "flow", "network", "tls", "packet_encoding"),
     _keys("uuid", "flow", "tls", "packet_encoding"),
-    parse_fields=_parse_vless, emit_fields=_emit_vless, check_fields=_check_vless, network=True,
+    parse_fields=_parse_vless, emit_fields=_emit_vless, check_fields=_check_vless,
+    network=True, utls_supported=True, reality_supported=True,
+    supports_transport=True, supports_multiplex=True,
 )
