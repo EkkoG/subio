@@ -12,10 +12,13 @@ from subio_v2.core.nodes import (
     AnyTLSNode,
     HttpNode,
     Hysteria2Node,
+    JuicityNode,
+    NaiveNode,
     Network,
     Node,
     Protocol,
     ShadowsocksNode,
+    ShadowsocksRNode,
     ShadowTLSSettings,
     Socks5Node,
     SurgePolicyOptions,
@@ -25,6 +28,7 @@ from subio_v2.core.nodes import (
     TUICNode,
     VlessNode,
     VmessNode,
+    WireguardNode,
 )
 
 LINK_PLATFORMS = ("dae", "v2rayn")
@@ -101,6 +105,44 @@ def _base_node_factories() -> dict[Protocol, Callable[[], Node]]:
             password="p",
             tls=TLSSettings(enabled=True),
         ),
+        Protocol.SHADOWSOCKSR: lambda: ShadowsocksRNode(
+            name="ssr",
+            type=Protocol.SHADOWSOCKSR,
+            server="example.com",
+            port=8388,
+            cipher="aes-256-cfb",
+            password="p",
+            ssr_protocol="origin",
+            obfs="plain",
+        ),
+        Protocol.WIREGUARD: lambda: WireguardNode(
+            name="wg",
+            type=Protocol.WIREGUARD,
+            server="example.com",
+            port=51820,
+            private_key="priv",
+            public_key="pub",
+            interface_ip="10.0.0.2/32",
+        ),
+        Protocol.JUICITY: lambda: JuicityNode(
+            name="juicity",
+            type=Protocol.JUICITY,
+            server="example.com",
+            port=443,
+            uuid="u",
+            password="p",
+            tls=TLSSettings(enabled=True),
+        ),
+        Protocol.NAIVE: lambda: NaiveNode(
+            name="naive",
+            type=Protocol.NAIVE,
+            server="example.com",
+            port=443,
+            udp=False,
+            username="u",
+            password="p",
+            tls=TLSSettings(enabled=True),
+        ),
     }
 
 
@@ -109,10 +151,11 @@ def _transport_node(protocol: Protocol, network: str) -> Node:
         network=(
             Network(network) if network in {item.value for item in Network} else network
         ),
-        path="/transport-sentinel" if network in {"ws", "h2", "http"} else None,
-        headers={"Host": "host.example.com"} if network in {"ws", "http"} else {},
-        host=["host.example.com"] if network in {"ws", "h2", "http"} else [],
+        path="/transport-sentinel" if network in {"ws", "h2", "http", "httpupgrade", "xhttp"} else None,
+        headers={"Host": "host.example.com"} if network in {"ws", "http", "httpupgrade"} else None,
+        host="host.example.com" if network == "xhttp" else (["host.example.com"] if network in {"ws", "h2", "http"} else None),
         grpc_service_name="grpc-sentinel" if network == "grpc" else None,
+        xhttp_mode="auto" if network == "xhttp" else None,
     )
     common = {
         "name": f"{protocol.value}-{network}",
@@ -165,7 +208,7 @@ def test_link_platform_protocols_have_builders_and_build_baseline_nodes():
         for protocol in get_target(platform).codecs:
             node = factories[protocol]()
             assert checker.check_node(node).supported, (platform, protocol.value)
-            assert link.build_url(node), (platform, protocol.value)
+            assert link.build_url(node, target=platform), (platform, protocol.value)
 
 
 def test_strong_nodes_must_have_valid_endpoint_and_required_credentials():
@@ -289,13 +332,13 @@ def test_declared_link_transports_are_serialized(
     node = _transport_node(protocol, network)
     for platform in platforms:
         assert NodeConversionService(platform).check_node(node).supported, platform
-    url = link.build_url(node)
+    url = link.build_url(node, target=platforms[0])
     assert url is not None
 
     if protocol == Protocol.VMESS:
         payload = json.loads(base64.b64decode(url.removeprefix("vmess://")))
         assert payload["net"] == network
-        if network in {"ws", "h2", "http"}:
+        if network in {"ws", "h2", "http", "httpupgrade"}:
             assert payload["path"] == "/transport-sentinel"
             assert payload["host"] == "host.example.com"
         elif network == "grpc":
@@ -310,7 +353,7 @@ def test_declared_link_transports_are_serialized(
     else:
         assert query["type"] == [network]
 
-    if network in {"ws", "h2", "http"}:
+    if network in {"ws", "h2", "http", "httpupgrade", "xhttp"}:
         assert query["path"] == ["/transport-sentinel"]
         assert query["host"] == ["host.example.com"]
     elif network == "grpc":

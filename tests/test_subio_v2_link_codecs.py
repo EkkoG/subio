@@ -16,9 +16,10 @@ from subio_v2.adapters.surge.parser import SurgeParser
 from subio_v2.core.dialect import DialectContext
 from subio_v2.core.errors import ArtifactGenerationError
 from subio_v2.core.nodes import (
-    AnyTLSNode, DirectNode, HttpNode, Hysteria2Node, Network,
-    Protocol, ShadowsocksNode, SnellNode, Socks5Node, SSHNode, TLSSettings,
-    TransportSettings, TrojanNode, TrustTunnelNode, TUICNode, VlessNode, VmessNode,
+    AnyTLSNode, DirectNode, HttpNode, HttpVariant, Hysteria2Node, JuicityNode,
+    NaiveNode, Network, Protocol, ShadowsocksNode, ShadowsocksRNode, SnellNode,
+    Socks5Node, SSHNode, TLSSettings, TransportSettings, TrojanNode,
+    TrustTunnelNode, TUICNode, VlessNode, VmessNode, WireguardNode, WireguardPeer,
 )
 from subio_v2.workflow.config import ConfigLoader
 from subio_v2.workflow.engine import WorkflowEngine
@@ -267,9 +268,14 @@ def test_trojan_grpc_fields_reach_target_validation():
     parsed = get_parser("v2rayn").parse_result("trojan://p@example.test:443?type=grpc&serviceName=svc&mode=multi&authority=grpc.test")
     assert not parsed.issues
     assert parsed.nodes[0].transport.grpc_mode == "multi" and parsed.nodes[0].transport.grpc_authority == "grpc.test"
-    result = get_emitter("v2rayn").emit_result(parsed.nodes)
-    assert not result.supported_nodes
-    assert {i.field for i in result.errors} >= {"transport.grpc_mode", "transport.grpc_authority"}
+    dae_result = get_emitter("dae").emit_result(parsed.nodes)
+    assert not dae_result.supported_nodes
+    assert {i.field for i in dae_result.errors} >= {"transport.grpc_mode", "transport.grpc_authority"}
+    v2rayn_result = get_emitter("v2rayn").emit_result(parsed.nodes)
+    assert not v2rayn_result.errors
+    roundtripped = get_parser("v2rayn").parse_result(v2rayn_result.fragments.plain_list)
+    assert not roundtripped.issues
+    assert (roundtripped.nodes[0].transport.grpc_mode, roundtripped.nodes[0].transport.grpc_authority) == ("multi", "grpc.test")
 
 
 # ============== link.build_url, URI authority & delimiter encoding ==============
@@ -435,15 +441,23 @@ def test_vless_link_grpc_fields_reach_surge_and_link_output():
 
     pinned = SurgeParser().parse_result(output.content.rstrip() + f", server-cert-fingerprint-sha256={'a' * 64}")
     assert pinned.issues == []
-    rejected = get_emitter("v2rayn").emit_result(pinned.nodes)
-    assert not rejected.supported_nodes and any(issue.field == "tls.certificate_sha256" for issue in rejected.errors)
+    v2rayn_pinned = get_emitter("v2rayn").emit_result(pinned.nodes)
+    assert v2rayn_pinned.errors == []
+    reparsed_pinned = V2RayNParser().parse_result(v2rayn_pinned.fragments.plain_list)
+    assert reparsed_pinned.issues == [] and reparsed_pinned.nodes[0].tls.certificate_sha256 == "a" * 64
+    rejected_dae = get_emitter("dae").emit_result(pinned.nodes)
+    assert not rejected_dae.supported_nodes and any(issue.field == "tls.certificate_sha256" for issue in rejected_dae.errors)
 
 
 @pytest.mark.parametrize("query", [
     "security=unknown", "security=", "security=tls&security=none", "type=tcp&type=ws",
     "encryption=mlkem768x25519plus", "encryption=", "security=tls&pcs=pin",
-    "security=tls&vcn=verify.example.com", "security=tls&ech=config",
-    "security=reality&pqv=public", "security=reality&spx=%2F", "security=tls&fm=mode",
+    "security=tls&vcn=", "security=none&vcn=verify.example.com",
+    "security=tls&ech=example.com+https://dns.google/dns-query",
+    f"security=reality&pbk={PUBLIC_KEY}&ech=YWJjZA==",
+    "security=reality&pqv=public", "security=reality&spx=%2F",
+    f"security=reality&pbk={PUBLIC_KEY}&spx=no-leading-slash",
+    "security=tls&fm=mode",
     "type=grpc&security=tls&mode=unknown", "type=tcp&authority=edge.example.com",
     "security=none&pbk=key", "security=tls&alpn=", "security=tls&allowInsecure=unknown",
 ])
@@ -573,7 +587,7 @@ def test_vless_link_workflow_preserves_grpc_or_blocks_publication(tmp_path, monk
 
 @pytest.mark.parametrize("protocol,target", [
     ("vmess", "v2rayn"), ("vless", "v2rayn"), ("trojan", "v2rayn"),
-    ("anytls", "dae"), ("tuic", "dae"), ("hysteria2", "dae"),
+    ("anytls", "v2rayn"), ("tuic", "dae"), ("hysteria2", "dae"),
 ])
 @pytest.mark.parametrize("value", ["h2,http/1.1", ""])
 def test_all_comma_alpn_builders_reject_ambiguous_elements(protocol, target, value):
@@ -587,7 +601,7 @@ def test_all_comma_alpn_builders_reject_ambiguous_elements(protocol, target, val
 
 @pytest.mark.parametrize("protocol,target", [
     ("vmess", "v2rayn"), ("vless", "v2rayn"), ("trojan", "v2rayn"),
-    ("anytls", "dae"), ("tuic", "dae"), ("hysteria2", "dae"),
+    ("anytls", "v2rayn"), ("tuic", "dae"), ("hysteria2", "dae"),
 ])
 def test_alpn_safe_elements_survive_outer_decode_and_inner_split(protocol, target):
     node = _node(protocol)
@@ -791,12 +805,16 @@ def test_link_ip_version_cannot_disappear():
     assert not result.supported_nodes and any(i.field == "ip_version" for i in result.errors)
 
 
-@pytest.mark.parametrize("protocol", ["tuic", "hysteria2"])
-@pytest.mark.parametrize("field,value", [("ports", "443,8443"), ("hop_interval", 10)])
-def test_link_hopping_fields_cannot_disappear(protocol, field, value):
+@pytest.mark.parametrize("protocol,field,value", [
+    ("tuic", "ports", "443,8443"),
+    ("tuic", "hop_interval", 10),
+    ("hysteria2", "hop_interval", 10),
+])
+@pytest.mark.parametrize("target", ["dae", "v2rayn"])
+def test_link_hopping_fields_cannot_disappear(protocol, field, value, target):
     node = _node(protocol)
     setattr(node, field, value)
-    result = get_emitter("dae").emit_result([node])
+    result = get_emitter(target).emit_result([node])
     assert not result.supported_nodes and any(i.field == field for i in result.errors)
 
 
@@ -824,15 +842,31 @@ def test_packet_fields_cannot_disappear(kind, target, field, value):
     assert not result.supported_nodes and any(i.field == field for i in result.errors)
 
 
-@pytest.mark.parametrize("protocol,target", [
-    ("vmess", "v2rayn"), ("vless", "v2rayn"), ("trojan", "v2rayn"),
-    ("anytls", "dae"), ("tuic", "dae"), ("hysteria2", "dae"),
+@pytest.mark.parametrize("protocol,target,field", [
+    ("vmess", "v2rayn", "private_key"),
+    ("vless", "v2rayn", "private_key"),
+    ("trojan", "v2rayn", "private_key"),
+    ("anytls", "v2rayn", "private_key"),
+    ("tuic", "v2rayn", "private_key"),
+    ("hysteria2", "v2rayn", "private_key"),
+    ("vmess", "dae", "certificate_sha256"),
+    ("vmess", "dae", "verify_name"),
+    ("vless", "dae", "certificate_sha256"),
+    ("vless", "dae", "verify_name"),
+    ("trojan", "dae", "certificate_sha256"),
+    ("trojan", "dae", "verify_name"),
+    ("anytls", "dae", "certificate_sha256"),
+    ("anytls", "dae", "verify_name"),
+    ("tuic", "dae", "certificate_sha256"),
+    ("tuic", "dae", "verify_name"),
+    ("tuic", "v2rayn", "certificate_sha256"),
+    ("tuic", "v2rayn", "verify_name"),
+    ("hysteria2", "dae", "verify_name"),
+    ("hysteria2", "v2rayn", "verify_name"),
 ])
-@pytest.mark.parametrize("field", ["certificate_sha256", "verify_name", "private_key"])
 def test_link_targets_reject_unrepresentable_tls_identity(protocol, target, field):
     node = _node(protocol)
     setattr(node.tls, field, "synthetic-identity")
-    node.tls.skip_cert_verify = True
     result = get_emitter(target).emit_result([node])
     assert result.supported_nodes == [] and any(i.field == f"tls.{field}" for i in result.errors)
 
@@ -875,3 +909,275 @@ def test_ssh_server_fingerprints_cannot_be_dropped(target):
 def test_singbox_cannot_enable_disabled_udp(node):
     result = get_emitter("sing-box").emit_result([node])
     assert not result.supported_nodes and any(i.field == "udp" for i in result.errors)
+
+
+# ============== Upstream dae v2.1.3 & v2rayN 8.0.4 link codec coverage ==============
+
+
+def test_hysteria2_upmbps_downmbps_pin_ech_and_target_port_hopping_roundtrip():
+    pin = "ab" * 32
+    node = Hysteria2Node(
+        name="hy2-full",
+        server="hy.example.com",
+        port=443,
+        password="secret",
+        ports="5000-6000",
+        up="50 Mbps",
+        down="200",
+        obfs="salamander",
+        obfs_password="obfs-pw",
+        tls=TLSSettings(
+            enabled=True,
+            server_name="hy.example.com",
+            skip_cert_verify=True,
+            alpn=["h3"],
+            certificate_sha256=pin,
+            ech_opts={"enable": True, "config": "YWJjZA=="},
+        ),
+    )
+
+    # dae rejects ech_opts on hysteria2://, v2rayn emits ech=
+    dae_ech_err = get_emitter("dae").emit_result([node])
+    assert not dae_ech_err.supported_nodes and any(i.field == "tls.ech_opts" for i in dae_ech_err.errors)
+
+    v2_out = get_emitter("v2rayn").emit_result([node])
+    assert not v2_out.errors
+    v2_uri = v2_out.fragments.plain_list
+    v2_qs = _payload(v2_uri)
+    assert v2_qs["upmbps"] == "50" and v2_qs["downmbps"] == "200"
+    assert "up" not in v2_qs and "down" not in v2_qs
+    assert v2_qs["mport"] == "5000-6000" and v2_qs["pinSHA256"] == pin and v2_qs["ech"] == "YWJjZA=="
+    reparsed_v2 = V2RayNParser().parse_result(v2_uri)
+    assert not reparsed_v2.issues and reparsed_v2.nodes[0].ports == "5000-6000"
+    assert reparsed_v2.nodes[0].up == "50 Mbps" and reparsed_v2.nodes[0].down == "200 Mbps"
+    assert reparsed_v2.nodes[0].tls.ech_opts == {"enable": True, "config": "YWJjZA=="}
+
+    node.tls.ech_opts = None
+    dae_out = get_emitter("dae").emit_result([node])
+    assert not dae_out.errors
+    dae_uri = dae_out.fragments.subscription
+    assert "hy.example.com:443,5000-6000/?" in dae_uri and "mport=" not in dae_uri
+    reparsed_dae = V2RayNParser().parse_result(dae_uri)
+    assert not reparsed_dae.issues
+    assert (reparsed_dae.nodes[0].port, reparsed_dae.nodes[0].ports) == (443, "5000-6000")
+
+    # hy2:// alias with omitted default port 443 and colon-separated SHA-256 pin
+    colon_pin = ":".join(["AB"] * 32)
+    hy2_alias = V2RayNParser().parse_result(f"hy2://pw@hy.example.com/?sni=hy.example.com&pinSHA256={colon_pin}#alias")
+    assert not hy2_alias.issues
+    assert hy2_alias.nodes[0].port == 443 and hy2_alias.nodes[0].tls.certificate_sha256 == "ab" * 32
+
+    # Non-Mbps bandwidth string must fail closed instead of emitting raw string
+    node.up = "500 Kbps"
+    bad_bw = get_emitter("v2rayn").emit_result([node])
+    assert not bad_bw.supported_nodes and any(i.field == "up" for i in bad_bw.errors)
+
+
+def test_vless_v2rayn_modern_fields_and_allow_insecure_rejection():
+    enc = "mlkem768x25519plus.native.0rtt.ticket"
+    node = VlessNode(
+        name="vl-xhttp",
+        server="vl.example.com",
+        port=443,
+        uuid=USER_ID,
+        encryption=enc,
+        flow="xtls-rprx-vision-udp443",
+        tls=TLSSettings(
+            enabled=True,
+            server_name="vl.example.com",
+            client_fingerprint="chrome",
+            certificate_sha256="cd" * 32,
+            verify_name="verify.vl.example.com",
+            ech_opts={"enable": True, "config": "YWJjZA=="},
+        ),
+        transport=TransportSettings(
+            network=Network.XHTTP,
+            path="/xhttp",
+            host="cdn.vl.example.com",
+            headers={"X-Custom": "token"},
+            xhttp_mode="stream-up",
+            xhttp_extra={
+                "x-padding-bytes": "100-1000",
+                "no-grpc-header": True,
+                "reuse-settings": {"max-concurrency": "16-32", "h-keep-alive-period": 15},
+            },
+        ),
+    )
+
+    v2_out = get_emitter("v2rayn").emit_result([node])
+    assert not v2_out.errors
+    reparsed = V2RayNParser().parse_result(v2_out.fragments.plain_list)
+    assert not reparsed.issues
+    rnode = reparsed.nodes[0]
+    assert rnode.encryption == enc and rnode.flow == "xtls-rprx-vision-udp443"
+    assert rnode.tls.certificate_sha256 == "cd" * 32 and rnode.tls.verify_name == "verify.vl.example.com"
+    assert rnode.tls.ech_opts == {"enable": True, "config": "YWJjZA=="}
+    assert rnode.transport.headers == {"X-Custom": "token"}
+    assert rnode.transport.xhttp_extra == node.transport.xhttp_extra
+
+    # dae rejects VLESS encryption, xhttp, pcs/vcn/ech, and xtls-rprx-vision-udp443
+    dae_err = get_emitter("dae").emit_result([node])
+    assert not dae_err.supported_nodes
+    assert {"encryption", "flow", "transport.network", "tls.certificate_sha256", "tls.verify_name", "tls.ech_opts"} <= {
+        i.field for i in dae_err.errors
+    }
+
+    # REALITY pqv (mldsa65-verify) & spx (spider-x)
+    reality_node = VlessNode(
+        name="vl-reality-pqv",
+        server="vl.example.com",
+        port=443,
+        uuid=USER_ID,
+        tls=TLSSettings(
+            enabled=True,
+            server_name="vl.example.com",
+            client_fingerprint="chrome",
+            reality_opts={"public-key": PUBLIC_KEY, "short-id": "0123", "spider-x": "/spider", "mldsa65-verify": "YWJjZA=="},
+        ),
+    )
+    v2_reality = get_emitter("v2rayn").emit_result([reality_node])
+    assert not v2_reality.errors
+    r_reality = V2RayNParser().parse_result(v2_reality.fragments.plain_list).nodes[0]
+    assert r_reality.tls.reality_opts == reality_node.tls.reality_opts
+
+    dae_pqv_err = get_emitter("dae").emit_result([reality_node])
+    assert not dae_pqv_err.supported_nodes and any(i.field == "tls.reality_opts.mldsa65-verify" for i in dae_pqv_err.errors)
+    reality_node.tls.reality_opts.pop("mldsa65-verify")
+    assert not get_emitter("dae").emit_result([reality_node]).errors
+
+
+def test_vmess_dae_alter_id_guard_and_standard_uri_parsing():
+    legacy = _vmess()
+    legacy.alter_id = 16
+    assert not get_emitter("v2rayn").emit_result([legacy]).errors
+    dae_legacy = get_emitter("dae").emit_result([legacy])
+    assert not dae_legacy.supported_nodes and any(i.field == "alter_id" for i in dae_legacy.errors)
+
+    # Xray #716 standard vmess:// URI input + httpupgrade
+    parsed = V2RayNParser().parse_result(
+        f"vmess://{USER_ID}@vm.example.com:443?type=httpupgrade&security=tls&sni=vm.example.com&fp=firefox&path=%2Fup&host=cdn.example.com&encryption=aes-128-gcm#vm-uri"
+    )
+    assert not parsed.issues
+    vnode = parsed.nodes[0]
+    assert vnode.transport.network == Network.HTTPUPGRADE and vnode.cipher == "aes-128-gcm"
+    assert vnode.tls.client_fingerprint == "firefox"
+    assert not get_emitter("dae").emit_result([vnode]).errors
+    assert not get_emitter("v2rayn").emit_result([vnode]).errors
+
+
+def test_socks5_http_tuic_anytls_link_roundtrips_and_target_guards():
+    # socks5:// and base64 socks://
+    s5 = _socks5()
+    assert link.parse_url(link.build_url(s5)) == s5
+    b64_creds = base64.urlsafe_b64encode(b"alice:sec:ret").decode().rstrip("=")
+    s_b64 = V2RayNParser().parse_result(f"socks://{b64_creds}@s5.example.com:1080#s5-b64")
+    assert not s_b64.issues and (s_b64.nodes[0].username, s_b64.nodes[0].password) == ("alice", "sec:ret")
+
+    # https:// on dae with sni and allowInsecure, while arbitrary web URL fails closed
+    https_node = HttpNode(
+        name="https-proxy", server="proxy.example.com", port=8443,
+        username="u", password="p", variant=HttpVariant.HTTPS,
+        tls=TLSSettings(enabled=True, server_name="sni.example.com", skip_cert_verify=True),
+    )
+    dae_https = get_emitter("dae").emit_result([https_node])
+    assert not dae_https.errors
+    reparsed_https = V2RayNParser().parse_result(dae_https.fragments.subscription)
+    assert not reparsed_https.issues and reparsed_https.nodes[0] == https_node
+    assert link.parse_url("https://example.com/api/v1/subscribe?token=abc") is None
+
+    # TUIC on v2rayn & dae (disable_sni=1 only on dae)
+    tu = _tuic()
+    assert not get_emitter("v2rayn").emit_result([tu]).errors
+    assert V2RayNParser().parse_result(link.build_url(tu, target="v2rayn")).nodes[0] == tu
+    tu.tls.sni_disabled = True
+    assert not get_emitter("dae").emit_result([tu]).errors
+    assert "disable_sni=1" in link.build_url(tu, target="dae")
+    assert not get_emitter("v2rayn").emit_result([tu]).supported_nodes
+
+    # AnyTLS on v2rayn vs dae (alpn/fp/ech/pcs/vcn only on v2rayn)
+    at = _anytls()
+    at.tls.alpn = ["h2"]
+    at.tls.client_fingerprint = "chrome"
+    at.tls.ech_opts = {"enable": True, "config": "YWJjZA=="}
+    assert not get_emitter("dae").emit_result([at]).supported_nodes
+    at_v2 = get_emitter("v2rayn").emit_result([at])
+    assert not at_v2.errors
+    assert V2RayNParser().parse_result(at_v2.fragments.plain_list).nodes[0] == at
+
+
+def test_wireguard_naive_juicity_and_ssr_link_codecs():
+    # WireGuard (v2rayN)
+    wg = WireguardNode(
+        name="wg-v2",
+        server="wg.example.com",
+        port=51820,
+        private_key="cHJpdi1rZXk=",
+        public_key="cHViLWtleQ==",
+        preshared_key="cHNrLWtleQ==",
+        reserved=[1, 2, 3],
+        interface_ip="10.0.0.2/32",
+        interface_ipv6="fd00::2/128",
+        mtu=1420,
+    )
+    wg_out = get_emitter("v2rayn").emit_result([wg])
+    assert not wg_out.errors
+    wg_parsed = V2RayNParser().parse_result(wg_out.fragments.plain_list)
+    assert not wg_parsed.issues and wg_parsed.nodes[0] == wg
+
+    # Reject multi-peer and restrictive allowed_ips on wireguard://
+    wg_multi = WireguardNode(
+        name="wg-multi", private_key="priv",
+        peers=[
+            WireguardPeer("a.example.com", 51820, "pub1", ["0.0.0.0/0"]),
+            WireguardPeer("b.example.com", 51820, "pub2", ["::/0"]),
+        ],
+    )
+    assert any(i.field == "peers" for i in get_emitter("v2rayn").emit_result([wg_multi]).errors)
+    wg_split = WireguardNode(
+        name="wg-split", server="wg.example.com", port=51820,
+        private_key="priv", public_key="pub", allowed_ips=["10.0.0.0/8"],
+    )
+    assert any(i.field == "allowed_ips" for i in get_emitter("v2rayn").emit_result([wg_split]).errors)
+
+    # Naive (v2rayN TCP/QUIC + insecure-concurrency; dae TCP-only + allowInsecure)
+    naive_quic = NaiveNode(
+        name="naive-q", server="naive.example.com", port=443, udp=False,
+        username="u", password="p", quic=True, insecure_concurrency=2,
+        tls=TLSSettings(enabled=True, server_name="sni.naive.example.com"),
+    )
+    n_v2 = get_emitter("v2rayn").emit_result([naive_quic])
+    assert not n_v2.errors and n_v2.fragments.plain_list.startswith("naive+quic://")
+    assert V2RayNParser().parse_result(n_v2.fragments.plain_list).nodes[0] == naive_quic
+    assert any(i.field == "quic" for i in get_emitter("dae").emit_result([naive_quic]).errors)
+
+    naive_dae = NaiveNode(
+        name="naive-tcp", server="naive.example.com", port=443, udp=False,
+        username="u", password="p",
+        tls=TLSSettings(enabled=True, server_name="sni.naive.example.com", skip_cert_verify=True),
+    )
+    n_dae = get_emitter("dae").emit_result([naive_dae])
+    assert not n_dae.errors and "naive+https://" in n_dae.fragments.subscription
+    assert V2RayNParser().parse_result(n_dae.fragments.subscription).nodes[0] == naive_dae
+    assert any(i.field == "tls.skip_cert_verify" for i in get_emitter("v2rayn").emit_result([naive_dae]).errors)
+
+    # Juicity (dae)
+    juicity = JuicityNode(
+        name="jc", server="jc.example.com", port=443,
+        uuid=USER_ID, password="secret", congestion_controller="bbr",
+        pinned_certchain_sha256="ef" * 32,
+        tls=TLSSettings(enabled=True, server_name="jc.example.com", skip_cert_verify=True),
+    )
+    jc_dae = get_emitter("dae").emit_result([juicity])
+    assert not jc_dae.errors
+    assert V2RayNParser().parse_result(jc_dae.fragments.subscription).nodes[0] == juicity
+
+    # ShadowsocksR (dae)
+    ssr = ShadowsocksRNode(
+        name="ssr-hk", server="2001:db8::1", port=8388,
+        cipher="chacha20-ietf", password="p@ss:word",
+        ssr_protocol="auth_aes128_sha1", obfs="tls1.2_ticket_auth",
+        obfs_param="cloudflare.com", protocol_param="64",
+    )
+    ssr_dae = get_emitter("dae").emit_result([ssr])
+    assert not ssr_dae.errors
+    assert V2RayNParser().parse_result(ssr_dae.fragments.subscription).nodes[0] == ssr

@@ -216,10 +216,10 @@ def test_cli_failure_preserves_existing_dist(tmp_path):
         """
 proxies:
   - name: unsupported
-    type: hysteria2
+    type: snell
     server: failure.example.test
     port: 443
-    password: example-password
+    psk: example-password
 """.strip()
     )
     (tmp_path / "config.toml").write_text(

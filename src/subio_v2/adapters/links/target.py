@@ -16,27 +16,37 @@ from subio_v2.core.results import IssueDraft, IssueSeverity
 def _check_link_headers(node: Node) -> list[IssueDraft]:
     transport = getattr(node, "transport", None)
     headers = getattr(transport, "headers", None)
-    if headers and (
-        transport.network_value not in {"ws", "http"}
-        or set(headers) != {"Host"}
-        or not isinstance(headers["Host"], str)
+    if not headers:
+        return []
+    net = transport.network_value
+    if net == "xhttp":
+        if all(isinstance(k, str) and k and isinstance(v, str) for k, v in headers.items()):
+            return []
+    elif (
+        net in {"ws", "http", "httpupgrade"}
+        and set(headers) == {"Host"}
+        and isinstance(headers["Host"], str)
     ):
-        return [IssueDraft(
-            IssueSeverity.ERROR,
-            "Links can only preserve a single string Host header for WS/HTTP transport",
-            "transport.headers",
-            code="conversion.unsupported-platform-field",
-        )]
-    return []
+        return []
+    return [IssueDraft(
+        IssueSeverity.ERROR,
+        "Links can only preserve a single string Host header for WS/HTTP/HTTPUpgrade transport",
+        "transport.headers",
+        code="conversion.unsupported-platform-field",
+    )]
 
 
 def make_target(target: str, policy) -> TargetAdapter:
     def bind(codec):
         constraints = codec.target_constraints.get(target, {})
-        projection = codec.projection
+        projection = codec.projection_for_target(target)
+        supports_grpc_extra = (
+            codec.protocol == Protocol.VLESS
+            or (codec.protocol == Protocol.TROJAN and target == "v2rayn")
+        )
         grpc_check = (
             grpc_parameters
-            if codec.protocol == Protocol.VLESS
+            if supports_grpc_extra
             else lambda node: unsupported_grpc_parameters(node, target)
         )
 
@@ -53,7 +63,7 @@ def make_target(target: str, policy) -> TargetAdapter:
         return NodeTargetCodec(
             codec.protocol,
             check,
-            lambda node, _: codec.build(node),
+            lambda node, _: codec.build_for_target(node, target),
             constraints,
             precheck=grpc_check,
             check_common=common,
@@ -66,5 +76,5 @@ def make_target(target: str, policy) -> TargetAdapter:
             for codec in all_codecs()
             if target in codec.targets
         },
-        "docs/support_matrix.md#13-surge-vless: implemented share-link contracts",
+        "docs/support_matrix.md#12-输出协议: implemented share-link contracts",
     )

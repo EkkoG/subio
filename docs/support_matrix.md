@@ -6,9 +6,10 @@ target codec 和 emitter 能生成目标格式；同名协议的具体 method、
 
 每个输出目标的实际 codec 绑定同时选择检查与编码；支持视图从这些绑定派生，不从同名协议
 或独立能力表推导。规范依据、已实现范围与转换策略的 owner 见 `docs/DEV.md` 的“可执行目标契约”。
-Mihomo 依据固定 `88d5239` 快照，sing-box 依据 v1.14.3，Surge 依据已采集官方 fixture 和明确
-版本的协议文档；其余范围以现有 serializer/contract 证据为限。通过校验不承诺完整官方符合性，
-也不会自动获得平台新版本能力。本次架构调整保持已有协议、字段、默认值与拒绝策略。
+Mihomo 依据固定 `304a668` 快照，sing-box 依据 v1.14.9 稳定版，Surge 依据已采集官方 fixture 和明确
+版本的协议文档（至 Surge 6.0–6.13），Stash 依据官方 wiki 与 3.6–5.1 发行记录，dae 依据 v2.1.3，
+v2rayN 依据 8.0.4；其余范围以现有 serializer/contract 证据为限。通过校验不承诺完整官方符合性，
+也不会自动获得平台新版本能力。
 
 ## 1. 节点格式
 
@@ -29,28 +30,29 @@ Mihomo 依据固定 `88d5239` 快照，sing-box 依据 v1.14.3，Surge 依据已
 
 | `artifact.type` | 状态 | 当前协议能力 |
 |---|---|---|
-| `mihomo` | 推荐 | 固定 schema 快照中的 26 种结构化 type：SS、SSR、VMess、VLESS、Trojan、HTTP、SOCKS5、Hysteria、Hysteria2、TUIC、Gost Relay、Snell、WireGuard、SSH、AnyTLS、Mieru、Rematch、Sudoku、MASQUE、TrustTunnel、OpenVPN、Tailscale、ShadowQUIC、Direct、Reject、DNS；EasyTier、ZeroTier 及其他未建模 type 仅允许 Mihomo 同方言透传 |
+| `mihomo` | 推荐 | 固定 schema 快照中的 28 种结构化 type：SS、SSR、VMess、VLESS、Trojan、HTTP、SOCKS5、Hysteria、Hysteria2、TUIC、Gost Relay、Snell、WireGuard、SSH、AnyTLS、Mieru、Rematch、Sudoku、MASQUE、TrustTunnel、OpenVPN、Tailscale、ShadowQUIC、ZeroTier、EasyTier、Direct、Reject、DNS；其他未建模 type 仅允许 Mihomo 同方言透传 |
 | `clash-meta` | 兼容别名 | 与 `mihomo` 使用同一 target codec、emitter 和规则输出，加载配置时产生替代提示 |
 | `clash` | 已废弃但仍支持 | SS、VMess、Trojan、HTTP、SOCKS5；保持原版 Clash 的独立能力边界 |
 | `stash` | 支持 | SS、SSR、VMess、VLESS、Trojan、HTTP、SOCKS5、Snell、WireGuard、Hysteria、Hysteria2、TUIC、SSH、AnyTLS、Direct、Mieru、Juicity、Tailscale、MASQUE、TrustTunnel |
 | `surge` | 支持 | SS、VMess、VLESS、Trojan、HTTP/HTTPS/H2 CONNECT、SOCKS5、Snell、TUIC、Hysteria2、SSH、AnyTLS、WireGuard、Tailscale、MASQUE、TrustTunnel、Direct、Reject |
 | `sing-box` | 支持 | JSON outbounds：AnyTLS、Block、Direct、HTTP、Hysteria、Hysteria2、Naive、SS、ShadowTLS、Snell、SOCKS、SSH、Trojan、TUIC、VLESS、VMess；endpoints：`openconnect`、`openvpn-client`、`tailscale`、`wireguard` |
-| `dae` | 支持 | SS、VMess、VLESS、Trojan、HTTP、SOCKS5、Hysteria2、TUIC、AnyTLS |
-| `v2rayn` | 支持 | SS、VMess、VLESS、Trojan、SOCKS5 |
+| `dae` | 支持 | SS、SSR、VMess、VLESS、Trojan、HTTP/HTTPS、SOCKS5、Hysteria2、TUIC、Juicity、AnyTLS、Naive |
+| `v2rayn` | 支持 | SS、VMess、VLESS、Trojan、SOCKS5、WireGuard、Hysteria2、TUIC、AnyTLS、Naive |
 
 补充约束：
 
-- SubIO v2 可直接构造当前 27 种公开具体 Node IR，不调用 Mihomo parser；`source-passthrough`
+- SubIO v2 可直接构造当前 29 种公开具体 Node IR，不调用 Mihomo parser；`source-passthrough`
   和运行期来源/保真字段不属于该格式，完整契约见 `docs/subio_node_format.md`；
 - Stash target codec 当前开放 20 种协议；Stash-only 的 Juicity 不会伪装成 Mihomo 强类型协议；
 - 固定 schema 基线中的 Mihomo type 均使用强类型 IR 和结构化 codec；实际数量由 schema fixture
   与 codec registry 不变量核对，不维护独立手写计数；`dns` 只表示
-  内部 DNS 模块出站，不扩展为 DNS section 转换；
-- Mieru 是 Mihomo/Stash 共享强类型协议，但 Stash 仅接受其官方 TCP profile；
+  内部 DNS 模块出站，不扩展为 DNS section 转换；ZeroTier `planet` / `state-dir` 与 EasyTier `state-dir`
+  对远程来源实施本地路径门禁；
+- Mieru 是 Mihomo/Stash 共享强类型协议（Stash 现已支持 TCP/UDP 与 `port-range`）；
 - Tailscale、MASQUE、TrustTunnel 按 selection/profile/transport/auth 分型，不因协议同名而互转；
-- sing-box 节点能力固定以官方 v1.14.3 schema/行为为基线，只实现上表 codec。`openvpn-server`、
-  `bridge`、`tor`、`selector`、`urltest`、基线后的新增类型和其他未知类型均产生结构化 unsupported
-  issue，不视为完整 sing-box 支持或透传能力；
+- sing-box 节点能力固定以官方 v1.14.9 稳定版 schema/行为为基线，只实现上表 codec。`openvpn-server`、
+  `bridge`、`tor`、`selector`、`urltest`、1.15 pre-release 新增类型（如 `tailcat`、`masque-client`、
+  `masque-server`）和其他未知类型均产生结构化 unsupported issue，不视为完整 sing-box 支持或透传能力；
 - sing-box Snell 只支持 v4/v6 的已实现字段组合；Block 只对应 `RejectMode.REJECT`。OpenConnect 只接受
   显式 `https://` URL 与有效 authority（可含数字端口），拒绝空白、userinfo、query 和 fragment；
 - Surge External Proxy Program 不支持；任意本地或远程来源遇到 `external` 均产生不支持协议错误并拒绝；
@@ -62,39 +64,42 @@ Mihomo 依据固定 `88d5239` 快照，sing-box 依据 v1.14.3，Surge 依据已
 精确表示的 sing-box client matcher，并使用 sing-box `route` action；不支持的 matcher/option 会产生
 conversion issue，默认阻止产物发布。
 
-### 1.3 Surge VLESS
+### 1.3 Surge VLESS 与平台协议细节
 
-依据 [Surge VLESS 官方文档](https://manual.nssurge.com/policies/vless.html)，要求 Surge iOS 6.0.0
-或 Mac 6.12.0 及以上版本。支持 TCP 明文/TLS/REALITY、WebSocket 明文/TLS、gRPC TLS/REALITY；
-`xtls-rprx-vision` 和 `xtls-rprx-vision-udp443` 仅用于 TCP + TLS/REALITY。不支持 XHTTP、
-HTTPUpgrade、mKCP 或 VLESS Encryption；`encryption` 只能省略或为 `none`。
+依据 [Surge VLESS 官方文档](https://manual.nssurge.com/policies/vless.html) 与 Surge 6.0–6.13 更新，要求 Surge iOS 6.0.0
+或 Mac 6.12.0 及以上版本。支持 TCP 明文/TLS/REALITY、WebSocket 明文/TLS、HTTPUpgrade（`ws=true, ws-http-upgrade=true`）、
+gRPC TLS/REALITY 以及 XHTTP（`xhttp=true` 及 `xhttp-*` 参数集）；支持 VLESS Encryption（`mlkem768x25519plus.*`）与
+REALITY ML-DSA-65 公钥验签（`reality-mldsa65-verify`）。无 VLESS Encryption 时，`xtls-rprx-vision` 和
+`xtls-rprx-vision-udp443` 要求 TCP + TLS/REALITY；启用 VLESS Encryption 时，Vision 可用于 TCP、WebSocket、
+HTTPUpgrade 或 XHTTP。不支持 mKCP。
 
 Surge `username` 接受 UUID 或 1..30 UTF-8 字节短 ID；短 ID 按 Xray 的全零 namespace UUIDv5
 规范化，输出文本可以变化，认证身份保持不变。REALITY 校验 X25519 公钥、short ID 和 SNI；
 源 Surge 配置中无效的证书校验参数会带诊断省略，跨平台明确请求无法应用的证书保证则拒绝。
-Surge 使用自己的 TLS ClientHello，不能选择 `client_fingerprint`，会对此给出诊断。
+Surge 6 TLS-over-TCP 策略支持枚举型 `client-fingerprint`（`auto`、`apple-26`、`chromium-155`、`none`），
+TLS/QUIC 策略支持 `ech-config`（Base64/Base64URL 或 `ECH CONFIGS` PEM 互转）；不在此枚举内的通用指纹名仍返回诊断。
 
 gRPC 保留完整 `grpc_service_name`（含 `/` 开头的自定义路径）、`grpc_mode`（`gun` / `multi`）和
-`grpc_authority`；authority 不推断为 SNI。后两个字段当前可输出到 Surge VLESS 和 VLESS 分享链接，
-其他目标或协议产生字段级 ERROR。VLESS 链接保留 ALPN，`type=raw` 规范化为 TCP；重复参数、
-未知/空 `security`、不支持的 `encryption`，以及未建模的非空 `pcs` / `vcn` / `ech` / `pqv` / `fm`
-或 `spx` 会产生 parse issue，不能降级输出。
+`grpc_authority`；authority 不推断为 SNI。`grpc_mode`/`grpc_authority` 当前可输出到 Surge VLESS、VLESS 分享链接
+及 v2rayN Trojan 分享链接，其他目标或协议产生字段级 ERROR。VLESS 链接保留 ALPN，`type=raw` 规范化为 TCP；
+v2rayN 分享链接支持 VLESS `encryption`、`pcs`、`vcn`、`ech`、`pqv`、`spx`、`httpupgrade` 和 `xhttp`（含 `extra` JSON），
+并因 Xray/v2rayN 8.0.4 移除 `vless://` 的 `allowInsecure` 而拒绝 `tls.skip_cert_verify=true`；重复参数、
+未知/空 `security`、非法 `encryption`/证书指纹/ECH 及未建模参数（如 `fm`）继续产生 parse issue，不能降级输出。
 
 Surge 自动使用 XUDP，输出不写 `udp-relay`；只接受省略或 `xudp` 的 packet encoding。
 Surge 没有 VLESS 逐节点关闭 UDP 的参数，`udp = false` 会收到明确诊断，实际仍为自动 XUDP。
 TCP-based VLESS 可使用现有 Shadow TLS 字段及共用校验。
 
-VLESS 分享链接的 WebSocket header 当前只能表示精确键名为 `Host` 的单个字符串值；其他 header、
-大小写不同或冲突的 Host 会产生 `transport.headers` ERROR。Surge 的 `sni=off` 可保留到 Surge
-和 sing-box 当前支持的 TCP 路径；Mihomo、Stash 及链接目标无法表示该语义时产生 `tls.sni_disabled`
-ERROR，不输出语义改变的节点。
+WS/HTTP/HTTPUpgrade 分享链接的 transport header 当前只能表示精确键名为 `Host` 的单个字符串值
+（v2rayN VLESS XHTTP 可通过 `extra.headers` 表示字符串键值对）；其他 header、大小写不同或冲突的 Host
+会产生 `transport.headers` ERROR。Surge 的 `sni=off` 可保留到 Surge、sing-box 以及 dae TUIC（`disable_sni=1`）；
+Mihomo（非 TUIC）、Stash 及其他链接目标无法表示该语义时产生 `tls.sni_disabled` ERROR，不输出语义改变的节点。
 
-所有分享链接目标均检查无法表示的 TLS 证书固定、验证名、客户端证书/私钥和 ECH 等字段，给出字段级 ERROR；
-HTTP 必需 headers 和 VMess/Trojan/VLESS 无法表示的 transport headers 同样拒绝。
-SS 链接保留裸插件标志（如 `tls`）、百分号凭据及旧式整段 Base64；Trojan 保留 ALPN。
-VLESS TCP 的 HTTP 伪装当前没有模型表示，产生 parse issue。
-SS 独立 UDP 端口不能输出到 Mihomo/Clash/Stash/链接，Hysteria2 跳跃参数不能输出到 DAE 链接；
-sing-box Direct/Hysteria/Hysteria2 的 `udp = false` 无等价表示时拒绝，不能静默启用 UDP。
+所有分享链接目标均按各自平台实际解析契约检查 TLS 证书固定（`pcs` / `pinSHA256`）、验证名（`vcn`）、客户端证书/私钥和
+内联 Base64 ECH 等字段，无法表示时给出字段级 ERROR；dae VMess 拒绝非零 `alter_id`，dae AnyTLS 拒绝被忽略的 `alpn`。
+Hysteria2 分享链接统一使用 `upmbps`/`downmbps` 正整数 Mbps 参数，端口跳跃在 dae 输出为多端口 authority、在 v2rayN 输出为 `mport`
+（`hop_interval` 在链接格式中无表示，仍返回字段级 ERROR）。sing-box Direct/AnyTLS/Naive 的 `udp` 能力按协议语义严格检查
+（Hysteria/Hysteria2 可用 `"network": "tcp"` 表示 `udp = false`），不能静默启用或关闭 UDP。
 
 Clash-family 仅从活动 transport 块提取模型字段，其他块只按同方言保留。Sudoku HTTP-mask 和 WireGuard peer
 未知嵌套字段绑定来源方言，模型值优先；跨方言有 issue。Surge 多 peer 不同 keepalive 在同方言保留，
@@ -154,8 +159,8 @@ Surge 输入与输出的上限均为 10；超限返回解析或转换错误。
 | 输入方言 | 可进入 RuleSet IR 的 classical 语义 | 规则内选项 |
 |---|---|---|
 | Mihomo | 官方 classical provider 中除 `RULE-SET`、`SUB-RULE` 外的 predicate、`MATCH`、`AND`/`OR`/`NOT` | 目标 IP 类规则的 `no-resolve`、`src` |
-| Stash | 官方 classical provider 的自包含 predicate、`MATCH`、`AND`/`OR`/`NOT` | IP 类规则的 `no-resolve`；任意规则的 `no-track` |
-| Surge | 官方 Rule Set 的自包含 predicate、`AND`/`OR`/`NOT`，逻辑嵌套最多 10 层 | `no-resolve`、`extended-matching`、notification 与 `always-capture` 参数 |
+| Stash | 官方 classical provider 的自包含 predicate（含 `SRC-PORT`）、`MATCH`、`AND`/`OR`/`NOT` | IP 类规则的 `no-resolve`；任意规则的 `no-track` |
+| Surge | 官方 Rule Set 的自包含 predicate、`AND`/`OR`/`NOT`，逻辑嵌套最多 10 层 | `no-resolve`、`extended-matching`、`include-children`（进程规则）、notification 与 `always-capture` 参数 |
 | sing-box Source | Source v1-v5 中可无损进入当前 RuleSet IR 的 default/logical matcher | `invert`；IR 无法表达的已知或未来字段整条产生 parse issue |
 
 这里的“自包含”表示 matcher 和 option 都在规则集文件内。Stash/Surge `SCRIPT` 依赖完整配置中的
@@ -185,8 +190,8 @@ Surge 输入与输出的上限均为 10；超限返回解析或转换错误。
 不提供节点-only JSON 或独立 Source ruleset artifact。目标无法表示的规则类型、option 或逻辑表达式会生成
 结构化 conversion issue，并在未显式放行时阻止 staging、上传和 manifest 发布。
 
-DAE 仅输出已验证的简单 domain/IP matcher 和 policy 标识符；结构符号、空白或 IPv6 scope 等
-未证明可安全表达的值产生规则级 ERROR。YAML payload 的每个字符串必须是单行，注释也不能夹带额外物理行。
+DAE 输出已验证的 domain/IP/端口/L4 协议/进程名/DSCP matcher、多条件复合规则（`&&` / `!`）和 policy 标识符；结构符号、空白或 IPv6 scope 等
+未证明可安全表达的值以及 `no-resolve` 选项产生规则级 ERROR。YAML payload 的每个字符串必须是单行，注释也不能夹带额外物理行。
 Mihomo/Clash/Stash 在需要时对完整规则作 YAML 标量编码，保留内部 CSV/逻辑语法和 Unicode 值；
 Stash `MATCH` 保留 `no-track`，跨不支持目标继续产生 option issue。
 
@@ -196,7 +201,7 @@ Stash `MATCH` 保留 `no-track`，跨不支持目标继续产生 option issue。
 | `stash` | Stash 官方自包含规则、`no-track` 和高级逻辑 |
 | `surge` | Surge 官方自包含规则、Rule Set 内合法 options 和高级逻辑 |
 | `clash` | 原版 Clash 的有限规则子集；不继承 Mihomo 新规则 |
-| `dae` | 现有 domain/IP/fallback 模板片段子集 |
+| `dae` | 经校验的 domain/IP/端口/L4 协议/进程名/DSCP/复合逻辑与 fallback 模板片段子集 |
 | sing-box JSON template | 必须通过完整客户端 JSON 模板输出；规则集 callable 生成 `route.rules` 对象数组，不提供节点-only 或独立 Source/SRS 产物 |
 
 ### 3.1 Surge Policy Groups 边界

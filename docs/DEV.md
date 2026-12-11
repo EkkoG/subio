@@ -100,10 +100,10 @@ Emitter 消费绑定返回的编码结果，继续拥有文档组装、dialer �
 
 | 目标 | 实际绑定与协议检查 owner | 既有规范依据与实现范围 |
 |---|---|---|
-| Mihomo / Clash / Stash | `adapters/clash_family/target.py` 与 `adapters/clash_family/codecs/` | Mihomo 快照 `tests/fixtures/mihomo/schema/README.md` 的 `88d5239`；Clash/Stash 按支持矩阵和现有合同 |
+| Mihomo / Clash / Stash | `adapters/clash_family/target.py` 与 `adapters/clash_family/codecs/` | Mihomo 快照 `tests/fixtures/mihomo/schema/README.md` 的 `304a668`；Clash/Stash 按支持矩阵和现有合同 |
 | Surge | `adapters/surge/target.py`、`SurgeCodecSpec` 与同目录协议检查/校验函数 | `tests/fixtures/surge/official/README.md`；VLESS 的版本范围见支持矩阵 |
 | dae / v2rayN | `adapters/links/target.py` 与 `links/codecs/` 的逐协议 `LinkCodec` | 支持矩阵、现有分享链接 serializer/contract；不推断其他客户端同名字段 |
-| sing-box | `adapters/singbox/target.py` 与 `adapters/singbox/codecs/` 的 outbound/endpoint codec | `tests/fixtures/singbox/` 的 v1.14.3 provenance；仅已实现字段组合 |
+| sing-box | `adapters/singbox/target.py` 与 `adapters/singbox/codecs/` 的 outbound/endpoint codec | `tests/fixtures/singbox/` 的 v1.14.9 provenance；仅已实现字段组合 |
 
 Surge 与分享链接不借用 Clash 目标检查。跨目标可复用的纯语义留在既有语义 owner，目标
 TLS、transport、认证和来源可表示性留在相应绑定。协议本地为真实目标差异保留条件判断，
@@ -247,8 +247,8 @@ artifact 文件名和上传文件名中的 `clash` 也不自动改写。
 
 ### 4.2 Schema 基线
 
-Clash/Mihomo 改动以 `vendor/meta-json-schema` 为字段参考。已归档项目计划的可复现审查基线是
-`88d5239`；开始新的 schema 对齐工作时应先更新到当时最新版本，记录新 commit，并同步离线快照。
+Clash/Mihomo 改动以 `vendor/meta-json-schema` 为字段参考。当前可复现审查基线是
+`304a668`；开始新的 schema 对齐工作时应先更新到当时最新版本，记录新 commit，并同步离线快照。
 代理类型入口：
 
 ```text
@@ -261,14 +261,14 @@ vendor/meta-json-schema/src/modules/config/proxies.json
 vendor/meta-json-schema/src/modules/adapter/outbound/<protocol>.json
 ```
 
-审查基线 `88d5239` 的 `proxies.json` 包含 26 个已知 type。不要维护脱离 commit 的手写数量；
+审查基线 `304a668` 的 `proxies.json` 包含 28 个已知 type。不要维护脱离 commit 的手写数量；
 数量和字段应由带来源 commit 的 schema fixture 与注册表不变量生成或核对。
 
 复现该审查基线：
 
 ```bash
 git clone https://github.com/dongchengjie/meta-json-schema.git vendor/meta-json-schema
-git -C vendor/meta-json-schema checkout --detach 88d5239
+git -C vendor/meta-json-schema checkout --detach 304a668
 ```
 
 需要核对更新时再 fetch 最新提交，并在审计记录与 fixture 中显式记录新 hash。`vendor/` 不进入

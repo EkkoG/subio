@@ -459,10 +459,10 @@ def test_conversion_errors_abort_before_write_and_flush(tmp_path, monkeypatch):
         nodes="""
 proxies:
   - name: unsupported
-    type: hysteria2
+    type: snell
     server: example.com
     port: 443
-    password: p
+    psk: p
 """,
     )
     monkeypatch.chdir(tmp_path)
@@ -523,10 +523,10 @@ def test_allow_conversion_errors_still_requires_allow_empty(tmp_path, monkeypatc
         nodes="""
 proxies:
   - name: unsupported
-    type: hysteria2
+    type: snell
     server: example.com
     port: 443
-    password: p
+    psk: p
 """,
     )
     monkeypatch.chdir(tmp_path)
@@ -550,10 +550,10 @@ proxies:
     cipher: aes-256-gcm
     password: p
   - name: unsupported
-    type: hysteria2
+    type: snell
     server: example.com
     port: 443
-    password: p
+    psk: p
 """,
     )
     monkeypatch.chdir(tmp_path)

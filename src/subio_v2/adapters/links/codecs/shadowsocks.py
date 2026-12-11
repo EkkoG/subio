@@ -11,7 +11,7 @@ from subio_v2.adapters.links.codecs._base import (
     quote_name,
 )
 from subio_v2.core.nodes import Node, Protocol, ShadowsocksNode
-from subio_v2.core.results import IssueDraft
+from subio_v2.core.results import IssueDraft, IssueSeverity
 
 _SS_CIPHERS = frozenset({
     "2022-blake3-aes-128-gcm", "2022-blake3-aes-256-gcm", "2022-blake3-chacha20-poly1305",
@@ -85,9 +85,19 @@ def parse(line: str) -> Node | None:
 
 def check(node: Node, proto_caps: dict, platform: str) -> list[IssueDraft]:
     assert isinstance(node, ShadowsocksNode)
-    return check_cipher(node.cipher, proto_caps, platform, with_suggestion=True) + check_allowed_option(
+    issues = check_cipher(node.cipher, proto_caps, platform, with_suggestion=True) + check_allowed_option(
         node.plugin, proto_caps, "plugins", label="Plugin", field="plugin", platform=platform, plural="plugins",
     )
+    if platform == "dae" and node.plugin == "v2ray-plugin":
+        opts = node.plugin_opts or {}
+        if opts.get("mode") not in {None, "websocket"}:
+            issues.append(IssueDraft(
+                IssueSeverity.ERROR,
+                "dae v2ray-plugin only supports websocket mode",
+                "plugin_opts",
+                code="conversion.unsupported-platform-field",
+            ))
+    return issues
 
 
 CODEC = LinkCodec(
@@ -95,7 +105,7 @@ CODEC = LinkCodec(
     schemes=frozenset({"ss"}), parse=parse, check=check,
     supported_fields=frozenset({"cipher", "password", "plugin", "plugin_opts"}),
     target_constraints={
-        "dae": {"ciphers": _SS_CIPHERS, "plugins": {"obfs", "shadow-tls"}},
-        "v2rayn": {"ciphers": _SS_CIPHERS, "plugins": {"obfs", "v2ray-plugin"}},
+        "dae": {"ciphers": _SS_CIPHERS, "plugins": {"obfs", "obfs-local", "shadow-tls", "v2ray-plugin"}},
+        "v2rayn": {"ciphers": _SS_CIPHERS, "plugins": {"obfs", "obfs-local", "v2ray-plugin"}},
     },
 )
