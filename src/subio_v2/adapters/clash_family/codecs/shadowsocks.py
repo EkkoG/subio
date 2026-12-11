@@ -9,12 +9,13 @@ from subio_v2.adapters.clash_family.codecs._dialects import (
     stash_fields,
 )
 from subio_v2.adapters.clash_family.codecs._fields import EmitPolicy, scalar_field, smux_group
+from subio_v2.adapters.clash_family.fields import parse_strict_bool
 from subio_v2.core.nodes import Node, Protocol, ShadowsocksNode
 from subio_v2.core.results import IssueDraft
 
 _STASH_PLUGIN_FIELDS = {
     "obfs": frozenset({"mode", "host"}),
-    "v2ray-plugin": frozenset({"mode", "tls", "skip-cert-verify", "host", "path", "headers"}),
+    "v2ray-plugin": frozenset({"mode", "tls", "skip-cert-verify", "host", "path", "headers", "ech-opts"}),
     "shadow-tls": frozenset({"password", "host", "skip-cert-verify", "version"}),
 }
 
@@ -23,12 +24,15 @@ class ShadowsocksCodec(StructuredClashProtocolCodec):
     protocol = Protocol.SHADOWSOCKS
     clash_dialects = frozenset({"mihomo", "clash", "stash"})
     clash_type = "ss"
-    stash_dialect_fields = stash_fields("cipher", "password", "plugin", "plugin-opts")
+    stash_dialect_fields = stash_fields(
+        "cipher", "password", "udp-over-tcp", "udp-over-tcp-version", "plugin", "plugin-opts",
+    )
+    unsupported_fields = {"clash": frozenset({"udp_over_tcp", "udp_over_tcp_version"})}
     target_constraints = {
         "clash": {"ciphers": SS_CIPHERS_EXTENDED, "plugins": {"obfs", "v2ray-plugin"}},
         "mihomo": {
             "ciphers": SS_CIPHERS_EXTENDED | SS_CIPHERS_2022,
-            "plugins": {"obfs", "v2ray-plugin", "shadow-tls", "restls"},
+            "plugins": {"obfs", "v2ray-plugin", "shadow-tls", "restls", "jls", "gost-plugin", "kcptun"},
             "features": {"smux"},
         },
         "stash": {
@@ -39,6 +43,11 @@ class ShadowsocksCodec(StructuredClashProtocolCodec):
     fields = (
         scalar_field("cipher", default="chacha20-ietf-poly1305", emit_policy=EmitPolicy.ALWAYS),
         scalar_field("password", default="", emit_policy=EmitPolicy.ALWAYS),
+        scalar_field(
+            "udp-over-tcp",
+            decode=lambda v: None if v is None else parse_strict_bool({"udp-over-tcp": v}, "udp-over-tcp", False),
+        ),
+        scalar_field("udp-over-tcp-version"),
         scalar_field("plugin", emit_policy=EmitPolicy.TRUTHY),
         scalar_field(
             "plugin-opts",

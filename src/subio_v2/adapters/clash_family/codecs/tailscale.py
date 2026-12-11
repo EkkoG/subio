@@ -24,6 +24,7 @@ class TailscaleCodec(StructuredClashProtocolCodec):
     }
     stash_dialect_fields = stash_fields(
         "name", "type", "auth-key", "hostname", "control-url", "ephemeral", "exit-node",
+        "dialer-proxy",
         endpoint=False,
     )
     extra_supported_fields = {"stash": frozenset({"exit_node_auto_fallback"})}

@@ -9,11 +9,14 @@ class JuicityCodec(StructuredClashProtocolCodec):
     clash_dialects = frozenset({"stash"})
     stash_lossless_defaults = {"udp": True}
     stash_dialect_fields = stash_fields(
-        "uuid", "password", tls=True, exclude=("udp", "tfo", "tls"),
+        "uuid", "password", "ports", "hop-interval",
+        tls=True, exclude=("udp", "tfo", "tls"),
     )
     fields = (
         scalar_field("uuid", default="", emit_policy=EmitPolicy.ALWAYS),
         scalar_field("password", default="", emit_policy=EmitPolicy.ALWAYS),
+        scalar_field("ports", emit_policy=EmitPolicy.TRUTHY),
+        scalar_field("hop-interval"),
         tls_group(consumed_keys=("sni", "skip-cert-verify", "fingerprint", "alpn"), force_enabled=True),
     )
 

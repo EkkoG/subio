@@ -18,13 +18,17 @@ from subio_v2.adapters.clash_family.fields import parse_strict_bool, parse_stric
 from subio_v2.core.nodes import Node, Protocol, VmessNode
 from subio_v2.core.results import IssueDraft
 
-_VMESS_TRANSPORTS = {"tcp", "ws", "grpc", "h2", "http"}
+_VMESS_TRANSPORTS = {"tcp", "ws", "httpupgrade", "grpc", "h2", "http"}
 
 
 class VmessCodec(StructuredClashProtocolCodec):
     protocol = Protocol.VMESS
     clash_dialects = frozenset({"mihomo", "clash", "stash"})
-    stash_dialect_fields = stash_fields("uuid", "cipher", "alterId", tls=True, transport=True)
+    stash_dialect_fields = stash_fields(
+        "uuid", "cipher", "alterId", "packet-encoding",
+        "client-fingerprint", "reality-opts", "ech-opts",
+        tls=True, transport=True,
+    )
     target_constraints = {
         "clash": {"ciphers": VMESS_CIPHERS, "transports": {"tcp", "ws", "h2", "http"}},
         "mihomo": {
@@ -32,7 +36,11 @@ class VmessCodec(StructuredClashProtocolCodec):
             "transports": _VMESS_TRANSPORTS,
             "features": {"reality", "smux"},
         },
-        "stash": {"ciphers": VMESS_CIPHERS_STASH, "transports": _VMESS_TRANSPORTS},
+        "stash": {
+            "ciphers": VMESS_CIPHERS_STASH,
+            "transports": _VMESS_TRANSPORTS,
+            "features": {"reality"},
+        },
     }
     fields = (
         scalar_field("uuid", default="", emit_policy=EmitPolicy.ALWAYS),

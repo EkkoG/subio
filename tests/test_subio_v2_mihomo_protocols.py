@@ -493,9 +493,9 @@ def test_ssh_timeout_cannot_be_silently_lost(target):
     assert any(i.field == "idle_timeout" for i in result.errors)
 
 
-@pytest.mark.parametrize("version,accepted", [(None, False), (1, False), (3, True), (4, True)])
+@pytest.mark.parametrize("version,accepted", [(None, True), (1, True), (6, True), (7, False)])
 def test_stash_checks_effective_snell_version(version, accepted):
-    node = SnellNode(name="snell", server="example.test", port=443, psk="p", version=version)
+    node = SnellNode(name="snell", server="example.test", port=443, psk="p-long-enough", version=version)
     assert bool(get_emitter("stash").emit_result([node]).supported_nodes) is accepted
 
 
@@ -631,3 +631,106 @@ def test_wireguard_invalid_allowed_ips_is_local_parse_error(peer, allowed):
     result = get_parser("mihomo").parse_result({"proxies": [wireguard, sibling]})
     assert [n.name for n in result.nodes] == ["good"]
     assert result.issues and result.issues[0].severity.value == "error"
+
+
+def test_mihomo_zerotier_and_easytier_roundtrip_and_block_remote_paths():
+    zt_proxy = {
+        "name": "zt",
+        "type": "zerotier",
+        "network": "8056c2e21c000001",
+        "remote-dns-resolve": True,
+        "dns": ["10.147.17.1"],
+        "orbit": [{"world": "00000000deadbeef", "seed": "abcdef0123"}],
+    }
+    et_proxy = {
+        "name": "et",
+        "type": "easytier",
+        "network-name": "team-overlay",
+        "network-secret": "secret",
+        "peers": ["tcp://et.example.com:11010"],
+        "enable-quic-proxy": True,
+    }
+    parsed = ClashParser(source_kind="local").parse_result({"proxies": [zt_proxy, et_proxy]})
+    assert parsed.issues == []
+    assert [n.type for n in parsed.nodes] == [Protocol.ZEROTIER, Protocol.EASYTIER]
+
+    emitted = _emit_mihomo(parsed.nodes)
+    assert emitted.errors == []
+    assert [p["type"] for p in emitted.content["proxies"]] == ["zerotier", "easytier"]
+    assert emitted.content["proxies"][0]["orbit"] == [{"world": "00000000deadbeef", "seed": "abcdef0123"}]
+    assert emitted.content["proxies"][1]["enable-quic-proxy"] is True
+
+    remote = ClashParser(source_kind="remote").parse_result({
+        "proxies": [
+            {**zt_proxy, "planet": "/etc/mihomo/planet"},
+            {**et_proxy, "state-dir": "/var/lib/easytier"},
+        ]
+    })
+    assert remote.nodes == []
+    assert {i.field for i in remote.issues} == {"planet", "state_dir"}
+    assert all(i.code == "security.local-credential-blocked" for i in remote.issues)
+
+
+def test_mihomo_snell_v6_tuic_disable_sni_ss_plugins_and_httpupgrade():
+    proxies = [
+        {
+            "name": "snell6",
+            "type": "snell",
+            "server": "snell.example.com",
+            "port": 443,
+            "psk": "snell-v6-psk-1234",
+            "version": 6,
+            "reuse": True,
+            "mode": "unshaped",
+            "userkey": "alice",
+        },
+        {
+            "name": "tuic-nosni",
+            "type": "tuic",
+            "server": "tuic.example.com",
+            "port": 443,
+            "uuid": "00000000-0000-0000-0000-000000000001",
+            "password": "pw",
+            "disable-sni": True,
+        },
+        {
+            "name": "ss-kcptun",
+            "type": "ss",
+            "server": "ss.example.com",
+            "port": 8388,
+            "cipher": "aes-256-gcm",
+            "password": "pw",
+            "udp-over-tcp": True,
+            "udp-over-tcp-version": 2,
+            "plugin": "kcptun",
+            "plugin-opts": {"key": "k", "crypt": "aes"},
+        },
+        {
+            "name": "vless-hu",
+            "type": "vless",
+            "server": "vless.example.com",
+            "port": 443,
+            "uuid": "00000000-0000-0000-0000-000000000002",
+            "tls": True,
+            "reality-opts": {
+                "public-key": "dwrjY6KiAMPxKdlF7T4AWFXXBtsxeHCXtBQYeCOdZV4",
+                "support-x25519mlkem768": True,
+            },
+            "network": "ws",
+            "ws-opts": {"path": "/hu", "v2ray-http-upgrade": True, "headers": {"Host": "cdn.example.com"}},
+        },
+    ]
+    parsed = ClashParser(source_kind="local").parse_result({"proxies": proxies})
+    assert parsed.issues == []
+    assert parsed.nodes[1].tls.sni_disabled is True
+    assert parsed.nodes[3].transport.network.value == "httpupgrade"
+    assert parsed.nodes[3].tls.reality_opts["support-x25519mlkem768"] is True
+
+    emitted = _emit_mihomo(parsed.nodes)
+    assert emitted.errors == []
+    by_name = {p["name"]: p for p in emitted.content["proxies"]}
+    assert by_name["snell6"]["mode"] == "unshaped" and by_name["snell6"]["userkey"] == "alice"
+    assert by_name["tuic-nosni"]["disable-sni"] is True
+    assert by_name["ss-kcptun"]["udp-over-tcp"] is True and by_name["ss-kcptun"]["udp-over-tcp-version"] == 2
+    assert by_name["vless-hu"]["network"] == "ws"
+    assert by_name["vless-hu"]["ws-opts"]["v2ray-http-upgrade"] is True

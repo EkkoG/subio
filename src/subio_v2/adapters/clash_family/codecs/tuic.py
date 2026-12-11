@@ -5,7 +5,13 @@ from typing import Any, Dict
 from subio_v2.adapters.checks import check_tuic_version
 from subio_v2.adapters.clash_family.codecs._base import StructuredClashProtocolCodec
 from subio_v2.adapters.clash_family.codecs._dialects import stash_fields
-from subio_v2.adapters.clash_family.codecs._fields import EmitPolicy, scalar_field, smux_group, tls_group
+from subio_v2.adapters.clash_family.codecs._fields import (
+    TLS_KEYS,
+    EmitPolicy,
+    scalar_field,
+    smux_group,
+    tls_group,
+)
 from subio_v2.adapters.clash_family.errors import ClashParseError
 from subio_v2.core.nodes import Node, Protocol, TUICNode
 from subio_v2.core.results import IssueDraft
@@ -15,7 +21,7 @@ class TUICCodec(StructuredClashProtocolCodec):
     protocol = Protocol.TUIC
     clash_dialects = frozenset({"mihomo", "stash"})
     stash_dialect_fields = stash_fields(
-        "version", "uuid", "password", "token", "ports", "hop-interval", tls=True,
+        "version", "uuid", "password", "token", "ports", "hop-interval", "ech-opts", tls=True,
     )
     target_constraints = {target: {"versions": {4, 5}} for target in ("mihomo", "stash")}
     extra_supported_fields = {"*": frozenset({"version"})}
@@ -25,7 +31,11 @@ class TUICCodec(StructuredClashProtocolCodec):
         scalar_field("password", emit_policy=EmitPolicy.TRUTHY),
         scalar_field("ports", emit_policy=EmitPolicy.TRUTHY),
         scalar_field("hop-interval"),
-        tls_group(exclude=("servername", "reality-opts"), default_enabled=True),
+        tls_group(
+            consumed_keys=(*TLS_KEYS, "disable-sni"),
+            exclude=("servername", "reality-opts"),
+            default_enabled=True,
+        ),
         smux_group(),
     )
 

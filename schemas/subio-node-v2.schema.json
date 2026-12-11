@@ -631,6 +631,22 @@
       "properties": {},
       "type": "object"
     },
+    "ZeroTierOrbit": {
+      "additionalProperties": false,
+      "properties": {
+        "seed": {
+          "type": "string"
+        },
+        "world": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "seed",
+        "world"
+      ],
+      "type": "object"
+    },
     "jsonValue": {
       "anyOf": [
         {
@@ -949,6 +965,209 @@
               "type"
             ],
             "title": "dns",
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "accept_dns": {
+                "type": "boolean"
+              },
+              "dhcp": {
+                "type": "boolean"
+              },
+              "dialer_proxy": {
+                "type": "string"
+              },
+              "disable_kcp_input": {
+                "type": "boolean"
+              },
+              "disable_p2p": {
+                "type": "boolean"
+              },
+              "disable_quic_input": {
+                "type": "boolean"
+              },
+              "enable_encryption": {
+                "type": "boolean"
+              },
+              "enable_exit_node": {
+                "type": "boolean"
+              },
+              "enable_kcp_proxy": {
+                "type": "boolean"
+              },
+              "enable_quic_proxy": {
+                "type": "boolean"
+              },
+              "encryption_algorithm": {
+                "enum": [
+                  "xor",
+                  "aes-gcm",
+                  "aes-256-gcm",
+                  "chacha20",
+                  "openssl-aes-gcm",
+                  "openssl-aes-256-gcm",
+                  "chacha20-poly1305",
+                  "openssl-chacha20"
+                ],
+                "type": "string"
+              },
+              "exit_nodes": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "hostname": {
+                "type": "string"
+              },
+              "instance_name": {
+                "type": "string"
+              },
+              "interface_name": {
+                "type": "string"
+              },
+              "ip_version": {
+                "enum": [
+                  "dual",
+                  "ipv4",
+                  "ipv6",
+                  "ipv4-prefer",
+                  "ipv6-prefer"
+                ],
+                "type": "string"
+              },
+              "ipv4": {
+                "type": "string"
+              },
+              "latency_first": {
+                "type": "boolean"
+              },
+              "listeners": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "local_private_key": {
+                "type": "string"
+              },
+              "local_public_key": {
+                "type": "string"
+              },
+              "mapped_listeners": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "mptcp": {
+                "type": "boolean"
+              },
+              "mtu": {
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              },
+              "network_name": {
+                "type": "string"
+              },
+              "network_secret": {
+                "type": "string"
+              },
+              "no_listener": {
+                "type": "boolean"
+              },
+              "peers": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "port": {
+                "type": "integer"
+              },
+              "private_mode": {
+                "type": "boolean"
+              },
+              "proxy_networks": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "routing_mark": {
+                "type": "integer"
+              },
+              "secure_mode": {
+                "type": "boolean"
+              },
+              "server": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                ]
+              },
+              "shadow_tls": {
+                "$ref": "#/$defs/ShadowTLSSettings"
+              },
+              "smux": {
+                "$ref": "#/$defs/SmuxSettings"
+              },
+              "state_dir": {
+                "type": "string"
+              },
+              "surge_options": {
+                "$ref": "#/$defs/SurgePolicyOptions"
+              },
+              "tfo": {
+                "type": "boolean"
+              },
+              "tld_dns_zone": {
+                "type": "string"
+              },
+              "type": {
+                "const": "easytier"
+              },
+              "udp": {
+                "type": "boolean"
+              },
+              "users": {
+                "additionalProperties": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "local_private_key": {
+                      "type": "string"
+                    },
+                    "local_public_key": {
+                      "type": "string"
+                    },
+                    "network_secret": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                "propertyNames": {
+                  "minLength": 1
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "name",
+              "type"
+            ],
+            "title": "easytier",
             "type": "object"
           },
           {
@@ -4196,6 +4415,153 @@
               "type"
             ],
             "title": "wireguard",
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "dialer_proxy": {
+                "type": "string"
+              },
+              "dns_servers": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "encrypted_hello": {
+                "type": "boolean"
+              },
+              "identity_secret": {
+                "type": "string"
+              },
+              "interface_name": {
+                "type": "string"
+              },
+              "ip_version": {
+                "enum": [
+                  "dual",
+                  "ipv4",
+                  "ipv6",
+                  "ipv4-prefer",
+                  "ipv6-prefer"
+                ],
+                "type": "string"
+              },
+              "low_bandwidth": {
+                "type": "boolean"
+              },
+              "mptcp": {
+                "type": "boolean"
+              },
+              "mtu": {
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              },
+              "network": {
+                "type": "string"
+              },
+              "orbit": {
+                "items": {
+                  "$ref": "#/$defs/ZeroTierOrbit"
+                },
+                "type": "array"
+              },
+              "physical_mtu": {
+                "type": "integer"
+              },
+              "planet": {
+                "type": "string"
+              },
+              "port": {
+                "type": "integer"
+              },
+              "primary_port": {
+                "type": "integer"
+              },
+              "remote_dns_resolve": {
+                "type": "boolean"
+              },
+              "remote_trace_level": {
+                "type": "integer"
+              },
+              "remote_trace_target": {
+                "type": "string"
+              },
+              "routing_mark": {
+                "type": "integer"
+              },
+              "secondary_port": {
+                "type": "integer"
+              },
+              "server": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                ]
+              },
+              "shadow_tls": {
+                "$ref": "#/$defs/ShadowTLSSettings"
+              },
+              "smux": {
+                "$ref": "#/$defs/SmuxSettings"
+              },
+              "state_dir": {
+                "type": "string"
+              },
+              "surge_options": {
+                "$ref": "#/$defs/SurgePolicyOptions"
+              },
+              "tcp_fallback_mode": {
+                "enum": [
+                  "auto",
+                  "force",
+                  "disable"
+                ],
+                "type": "string"
+              },
+              "tcp_fallback_relay": {
+                "type": "string"
+              },
+              "tfo": {
+                "type": "boolean"
+              },
+              "type": {
+                "const": "zerotier"
+              },
+              "udp": {
+                "type": "boolean"
+              },
+              "users": {
+                "additionalProperties": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "identity_secret": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                "propertyNames": {
+                  "minLength": 1
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "name",
+              "type"
+            ],
+            "title": "zerotier",
             "type": "object"
           }
         ]

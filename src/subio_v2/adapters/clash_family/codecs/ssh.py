@@ -13,13 +13,13 @@ class SSHCodec(StructuredClashProtocolCodec):
     stash_lossless_defaults = {"udp": True}
     stash_dialect_fields = stash_fields(
         "user", "password", "private-key", "private-key-passphrase",
+        "host-key", "host-key-algorithms",
         exclude=("udp", "tfo"),
     )
     target_constraints = {
         target: {"auth_methods": {"password", "private_key"}}
         for target in ("mihomo", "stash")
     }
-    unsupported_fields = {"stash": frozenset({"host_key", "host_key_algorithms"})}
     fields = (
         scalar_field("username", default="", emit_policy=EmitPolicy.ALWAYS),
         scalar_field("password", emit_policy=EmitPolicy.TRUTHY),

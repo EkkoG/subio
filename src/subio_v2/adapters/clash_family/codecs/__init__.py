@@ -6,6 +6,7 @@ from subio_v2.adapters.clash_family.codecs import (
     anytls,
     direct,
     dns,
+    easytier,
     gost_relay,
     http,
     hysteria,
@@ -30,6 +31,7 @@ from subio_v2.adapters.clash_family.codecs import (
     vless,
     vmess,
     wireguard,
+    zerotier,
 )
 from subio_v2.adapters.clash_family.codecs._base import (
     ClashProtocolCodec,
@@ -49,6 +51,7 @@ _CODECS: tuple[ClashProtocolCodec, ...] = (
     anytls.CODEC,
     direct.CODEC,
     dns.CODEC,
+    easytier.CODEC,
     gost_relay.CODEC,
     http.CODEC,
     hysteria.CODEC,
@@ -73,6 +76,7 @@ _CODECS: tuple[ClashProtocolCodec, ...] = (
     vless.CODEC,
     vmess.CODEC,
     wireguard.CODEC,
+    zerotier.CODEC,
 )
 
 _registry: dict[Protocol, ClashProtocolCodec] = {}

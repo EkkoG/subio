@@ -34,7 +34,7 @@ def test_clash_integer_port_text_remains_supported(port):
 
 @pytest.mark.parametrize("name", [[], {}, 1, True, "", " "])
 def test_invalid_opaque_name_is_rejected_before_provider_aggregation(name):
-    parsed = get_parser("mihomo").parse_result({"proxies": [{"name": name, "type": "easytier"}, ss()]})
+    parsed = get_parser("mihomo").parse_result({"proxies": [{"name": name, "type": "unknown-proto"}, ss()]})
     result = ProviderLoaderService._finish_parse(parsed, ProviderConfig.from_mapping({"name": "source", "type": "mihomo", "file": "unused"}), "digest", None)
     assert [node.name for node in result.providers["source"]] == ["safe"]
     assert result.issues["source"]
@@ -79,7 +79,7 @@ def test_mieru_invalid_port_range_returns_field_errors(port_range):
 
 def test_opaque_ip_version_container_does_not_abort_sibling_emission():
     parsed = get_parser("mihomo").parse_result({"proxies": [
-        {"name": "bad", "type": "easytier", "ip-version": []}, ss(),
+        {"name": "bad", "type": "unknown-proto", "ip-version": []}, ss(),
     ]})
     result = get_emitter("mihomo").emit_result(parsed.nodes)
     assert [node.name for node in result.supported_nodes] == ["safe"]

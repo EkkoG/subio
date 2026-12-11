@@ -97,17 +97,21 @@ def test_target_rejects_unrepresentable_tls_settings(target, node, field):
     assert any(issue.field == field for issue in result.errors)
 
 
-@pytest.mark.parametrize("target", ["stash", "surge"])
-@pytest.mark.parametrize("field,value", [
-    ("host_key", ["ssh-ed25519 synthetic"]),
-    ("host_key_algorithms", ["ssh-ed25519"]),
+@pytest.mark.parametrize("field,value,out_key", [
+    ("host_key", ["ssh-ed25519 synthetic"], "host-key"),
+    ("host_key_algorithms", ["ssh-ed25519"], "host-key-algorithms"),
 ])
-def test_ssh_host_key_requirements_cannot_be_dropped(target, field, value):
+def test_ssh_host_key_requirements_cannot_be_dropped(field, value, out_key):
     node = SSHNode(name="ssh", server="example.test", port=22, username="u",
                    password="p", udp=False, **{field: value})
-    result = get_emitter(target).emit_result([node])
+    result = get_emitter("surge").emit_result([node])
     assert not result.supported_nodes
     assert any(issue.field == field for issue in result.errors)
+
+    for target in ("mihomo", "stash"):
+        supported = get_emitter(target).emit_result([node])
+        assert len(supported.supported_nodes) == 1 and not supported.errors
+        assert supported.content["proxies"][0][out_key] == value
 
 
 @pytest.mark.parametrize("node_class,credentials", [
@@ -137,7 +141,7 @@ def test_trojan_tls_disabled_is_not_silently_reenabled(target):
 
 @pytest.mark.parametrize("protocol,credentials,field,value", [
     ("http", {}, "ech_opts", {"enable": True}),
-    ("anytls", {"password": "p"}, "ech_opts", {"enable": True}),
+    ("anytls", {"password": "p"}, "reality_opts", {"public_key": "pk"}),
     ("hysteria2", {"password": "p"}, "client_fingerprint", "chrome"),
     ("masque", {"private_key": "protocol-key", "public_key": "public", "interface_ip": "10.0.0.2"}, "verify_name", "verify.test"),
     ("masque", {"private_key": "protocol-key", "public_key": "public", "interface_ip": "10.0.0.2"}, "private_key", "tls-key"),
@@ -206,8 +210,6 @@ def test_tls_and_ssh_errors_reach_the_real_artifact_gate(tmp_path, monkeypatch, 
     ("stash", "verify_name", "verify.test"),
     ("stash", "certificate", "synthetic-cert"),
     ("stash", "private_key", "synthetic-key"),
-    ("stash", "ech_opts", {"enable": True}),
-    ("stash", "client_fingerprint", "chrome"),
     ("clash", "ech_opts", {"enable": True}),
 ])
 def test_final_dialect_trimming_cannot_drop_typed_tls_requirements(protocol, credentials, target, field, value):
@@ -221,6 +223,30 @@ def test_final_dialect_trimming_cannot_drop_typed_tls_requirements(protocol, cre
     assert any(issue.field == "tls." + field for issue in result.errors)
     positive = get_emitter("mihomo").emit_result(parsed.nodes)
     assert len(positive.supported_nodes) == 1 and not positive.errors
+
+
+@pytest.mark.parametrize("protocol,credentials", [
+    ("trojan", {"password": "p"}),
+    ("vmess", {"uuid": "11111111-1111-4111-8111-111111111111"}),
+    ("anytls", {"password": "p"}),
+])
+def test_mihomo_and_stash_preserve_ech_opts_and_client_fingerprint(protocol, credentials):
+    parsed = get_parser("subio", source_kind="local").parse_result(json.dumps({"version": 2, "nodes": [{
+        "name": "tls", "type": protocol, "server": "example.test", "port": 443,
+        **credentials,
+        "tls": {
+            "enabled": True,
+            "ech_opts": {"enable": True, "query_server_name": "ech.example.test"},
+            "client_fingerprint": "chrome",
+        },
+    }]}))
+    assert not parsed.issues
+    for target in ("mihomo", "stash"):
+        result = get_emitter(target).emit_result(parsed.nodes)
+        assert len(result.supported_nodes) == 1 and not result.errors
+        proxy = result.content["proxies"][0]
+        assert proxy["ech-opts"] == {"enable": True, "query-server-name": "ech.example.test"}
+        assert proxy["client-fingerprint"] == "chrome"
 
 
 @pytest.mark.parametrize("network,extra_http", [("http", {}), ("ws", {"method": "POST"})])

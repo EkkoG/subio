@@ -154,6 +154,7 @@ class StructuredClashProtocolCodec(ClashProtocolCodec):
                     ("server_name", sni_key),
                     ("alpn", "alpn"),
                     ("skip_cert_verify", "skip-cert-verify"),
+                    ("sni_disabled", "disable-sni"),
                     ("certificate_sha256", "fingerprint"),
                     ("client_fingerprint", "client-fingerprint"),
                     ("verify_name", "name-cert-verify"),
@@ -164,7 +165,7 @@ class StructuredClashProtocolCodec(ClashProtocolCodec):
                 )
                 if key in tls_spec.tls_keys
                 and (attr != "reality_opts" or "reality" in features)
-                and (attr != "ech_opts" or target == "mihomo")
+                and (attr != "ech_opts" or target in {"mihomo", "stash"})
                 and (
                     target != "stash"
                     or (
@@ -176,7 +177,12 @@ class StructuredClashProtocolCodec(ClashProtocolCodec):
 
         tr_spec = next((spec for spec in self.fields if spec.transport_keys is not None), None)
         tr_fields = (
-            _CLASH_TRANSPORT_ATTRS | (frozenset({"xhttp_mode"}) if "xhttp-opts" in (tr_spec.transport_keys or ()) else frozenset())
+            _CLASH_TRANSPORT_ATTRS
+            | (
+                frozenset({"xhttp_mode", "xhttp_extra"})
+                if "xhttp-opts" in (tr_spec.transport_keys or ())
+                else frozenset()
+            )
             if tr_spec is not None
             else frozenset()
         )
@@ -290,7 +296,13 @@ class StructuredClashProtocolCodec(ClashProtocolCodec):
         if not isinstance(node, self.node_class):
             raise TypeError(f"Expected {self.node_class.__name__}, got {type(node)}")
         out = emit_base(node, include_endpoint=self.has_endpoint)
+        excluded_attrs = (
+            self.unsupported_fields.get(context.dialect, frozenset())
+            | self.dropped_warning_fields.get(context.dialect, frozenset())
+        )
         for field in self.fields:
+            if excluded_attrs and field.node_attrs <= excluded_attrs:
+                continue
             field.emit_into(out, node, context)
         self.after_emit(out, node)
         self.merge_dialect_extensions(out, node, context)

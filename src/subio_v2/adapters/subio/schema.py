@@ -14,6 +14,7 @@ from subio_v2.core.nodes import (
     GRPC_MODES,
     TUIC_VERSIONS,
     BaseNode,
+    EasyTierNode,
     Network,
     Protocol,
     ShadowsocksNode,
@@ -27,8 +28,11 @@ from subio_v2.core.nodes import (
     TUICNode,
     WireguardNode,
     WireguardPeer,
+    ZeroTierNode,
+    ZeroTierOrbit,
 )
 from subio_v2.protocols.spec import TERMINAL_NATIVE_COMMON_FIELDS
+from subio_v2.protocols.validators import EASYTIER_ENCRYPTION_ALGORITHMS
 
 all_definitions = protocol_registry.all_definitions
 get_definition = protocol_registry.get_definition
@@ -145,6 +149,8 @@ PUBLIC_FIELD_ENUMS: dict[tuple[type, str], tuple[Any, ...]] = {
     (ShadowsocksNode, "udp_over_tcp_version"): (1, 2),
     (SnellNode, "version"): (1, 2, 3, 4, 5, 6),
     (TUICNode, "version"): TUIC_VERSIONS,
+    (ZeroTierNode, "tcp_fallback_mode"): ("auto", "force", "disable"),
+    (EasyTierNode, "encryption_algorithm"): EASYTIER_ENCRYPTION_ALGORITHMS,
 }
 
 PUBLIC_FIELD_TYPES: dict[tuple[type, str], Any] = {
@@ -162,6 +168,7 @@ PUBLIC_NESTED_FIELDS: dict[type, frozenset[str]] = {
     TransportSettings: frozenset(TransportSettings.model_fields) - {"extra"},
     SudokuHTTPMaskSettings: frozenset(SudokuHTTPMaskSettings.model_fields),
     WireguardPeer: frozenset(WireguardPeer.model_fields),
+    ZeroTierOrbit: frozenset(ZeroTierOrbit.model_fields),
 }
 
 PUBLIC_PROTOCOLS = frozenset(d.protocol for d in all_definitions() if d.native_public)

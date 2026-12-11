@@ -595,9 +595,16 @@ def test_mihomo_mieru_emits_stash_lowercase_and_rejects_private_semantics():
     assert emission.content["proxies"][0]["transport"] == "tcp"
 
     node.multiplexing = MieruMultiplexing.HIGH
+    node.traffic_pattern = "dGVzdA=="
+    accepted = StashEmitter().emit_result([node])
+    assert accepted.errors == []
+    assert accepted.content["proxies"][0]["multiplexing"] == "MULTIPLEXING_HIGH"
+    assert accepted.content["proxies"][0]["traffic-pattern"] == "dGVzdA=="
+
+    node.transport = MieruTransport.UDP
     rejected = StashEmitter().emit_result([node])
     assert rejected.supported_nodes == []
-    assert rejected.errors[0].field == "multiplexing"
+    assert rejected.errors[0].field == "transport"
     assert rejected.errors[0].code == "conversion.unsupported-protocol-variant"
 
 
@@ -894,3 +901,95 @@ def test_stash_trust_tunnel_diagnoses_platform_only_semantics():
     assert issue.source == "mihomo-provider"
     assert issue.target == "stash"
     assert issue.code == "conversion.unconsumed-source-field"
+
+
+def test_stash_3_6_to_5_1_ech_reality_snell_v6_xhttp_and_ssh_host_key():
+    proxies = [
+        {
+            "name": "trojan-reality-ech",
+            "type": "trojan",
+            "server": "tr.example.com",
+            "port": 443,
+            "password": "secret",
+            "sni": "www.example.com",
+            "client-fingerprint": "chrome",
+            "reality-opts": {
+                "public-key": "dwrjY6KiAMPxKdlF7T4AWFXXBtsxeHCXtBQYeCOdZV4",
+                "short-id": "0123",
+                "support-x25519mlkem768": True,
+            },
+            "ech-opts": {"enable": True, "query-server-name": "ech.example.com"},
+            "network": "ws",
+            "ws-opts": {"path": "/hu", "v2ray-http-upgrade": True},
+        },
+        {
+            "name": "vless-enc-xhttp",
+            "type": "vless",
+            "server": "vl.example.com",
+            "port": 443,
+            "uuid": "00000000-0000-0000-0000-000000000001",
+            "encryption": "mlkem768x25519plus.native.0rtt.key",
+            "flow": "xtls-rprx-vision",
+            "packet-encoding": "xudp",
+            "network": "xhttp",
+            "xhttp-opts": {
+                "mode": "auto",
+                "path": "/xhttp",
+                "x-padding-bytes": "100-1000",
+                "reuse-settings": {"max-concurrency": "16-32"},
+            },
+        },
+        {
+            "name": "snell-v6",
+            "type": "snell",
+            "server": "sn.example.com",
+            "port": 443,
+            "psk": "snell-psk-123456",
+            "version": 6,
+            "reuse": True,
+            "mode": "unshaped",
+            "userkey": "user-1",
+        },
+        {
+            "name": "ssh-pinned",
+            "type": "ssh",
+            "server": "ssh.example.com",
+            "port": 22,
+            "username": "alice",
+            "password": "pw",
+            "host-key": ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA"],
+            "host-key-algorithms": ["ssh-ed25519"],
+        },
+        {
+            "name": "juicity-hop",
+            "type": "juicity",
+            "server": "jc.example.com",
+            "port": 443,
+            "uuid": "00000000-0000-0000-0000-000000000002",
+            "password": "pw",
+            "ports": "443,8443-8450",
+            "hop-interval": 30,
+        },
+    ]
+    parsed = StashParser(source_kind="local").parse_result({"proxies": proxies})
+    assert parsed.issues == []
+    stash_out = StashEmitter().emit_result(parsed.nodes)
+    assert stash_out.errors == []
+    by_name = {p["name"]: p for p in stash_out.content["proxies"]}
+    assert by_name["trojan-reality-ech"]["reality-opts"]["support-x25519mlkem768"] is True
+    assert by_name["trojan-reality-ech"]["ech-opts"] == {"enable": True, "query-server-name": "ech.example.com"}
+    assert by_name["trojan-reality-ech"]["ws-opts"]["v2ray-http-upgrade"] is True
+    assert by_name["vless-enc-xhttp"]["encryption"] == "mlkem768x25519plus.native.0rtt.key"
+    assert by_name["vless-enc-xhttp"]["packet-encoding"] == "xudp"
+    assert by_name["vless-enc-xhttp"]["xhttp-opts"]["reuse-settings"] == {"max-concurrency": "16-32"}
+    assert by_name["snell-v6"]["mode"] == "unshaped" and by_name["snell-v6"]["userkey"] == "user-1"
+    assert by_name["ssh-pinned"]["user"] == "alice"
+    assert by_name["ssh-pinned"]["host-key-algorithms"] == ["ssh-ed25519"]
+    assert by_name["juicity-hop"]["ports"] == "443,8443-8450"
+
+    # Cross-dialect Stash -> Mihomo preserves shared XHTTP extra, ECH, Snell v6, and SSH host-key
+    mihomo_out = ClashEmitter("mihomo").emit_result(parsed.nodes[:4])
+    assert mihomo_out.errors == []
+    m_by_name = {p["name"]: p for p in mihomo_out.content["proxies"]}
+    assert m_by_name["vless-enc-xhttp"]["xhttp-opts"]["x-padding-bytes"] == "100-1000"
+    assert m_by_name["trojan-reality-ech"]["ech-opts"]["enable"] is True

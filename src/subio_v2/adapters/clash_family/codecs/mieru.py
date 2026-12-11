@@ -26,24 +26,35 @@ def _enum_field(key: str, enum_type: type) -> Any:
     )
 
 
+_MIERU_MULTIPLEXING = {
+    "MULTIPLEXING_DEFAULT", "MULTIPLEXING_OFF", "MULTIPLEXING_LOW",
+    "MULTIPLEXING_MIDDLE", "MULTIPLEXING_HIGH",
+}
+_MIERU_HANDSHAKES = {"HANDSHAKE_DEFAULT", "HANDSHAKE_STANDARD", "HANDSHAKE_NO_WAIT"}
+
+
 class MieruCodec(StructuredClashProtocolCodec):
     protocol = Protocol.MIERU
     clash_dialects = frozenset({"mihomo", "stash"})
     stash_lossless_defaults = {"udp": True}
     stash_dialect_fields = stash_fields(
-        "port-range", "transport", "username", "password", exclude=("udp", "tfo"),
+        "port-range", "transport", "username", "password",
+        "multiplexing", "handshake-mode", "traffic-pattern",
+        exclude=("udp", "tfo"),
     )
     target_constraints = {
         "mihomo": {
             "transports": {"TCP", "UDP"},
-            "multiplexing": {
-                "MULTIPLEXING_DEFAULT", "MULTIPLEXING_OFF", "MULTIPLEXING_LOW",
-                "MULTIPLEXING_MIDDLE", "MULTIPLEXING_HIGH",
-            },
-            "handshake_modes": {"HANDSHAKE_DEFAULT", "HANDSHAKE_STANDARD", "HANDSHAKE_NO_WAIT"},
+            "multiplexing": _MIERU_MULTIPLEXING,
+            "handshake_modes": _MIERU_HANDSHAKES,
             "features": {"smux", "traffic-pattern"},
         },
-        "stash": {"transports": {"TCP"}, "multiplexing": set(), "handshake_modes": set()},
+        "stash": {
+            "transports": {"TCP"},
+            "multiplexing": _MIERU_MULTIPLEXING,
+            "handshake_modes": _MIERU_HANDSHAKES,
+            "features": {"traffic-pattern"},
+        },
     }
     fields = (
         scalar_field("port-range"),

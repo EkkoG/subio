@@ -94,7 +94,7 @@ nodes:
 
 ## 3. 公共节点字段
 
-除 `direct`、`dns`、`reject`、`rematch`、`tailscale` 和使用 `port_range` 的 `mieru` 外，大多数协议
+除 `direct`、`dns`、`easytier`、`reject`、`rematch`、`tailscale`、`zerotier` 和使用 `port_range` 的 `mieru` 外，大多数协议
 要求有效的 `server` 与 `port`。
 
 | 字段 | 类型 | 省略时 | 说明 |
@@ -313,6 +313,15 @@ Snell `obfs_opts` 允许：`mode`、`host`、`password`、`fingerprint`、`certi
 | `host` | string | `null` | HTTP host |
 | `path_root` | string | `null` | path 根路径 |
 | `multiplex` | string enum | `null` | `off`、`auto`、`on` |
+<!-- /nested-fields -->
+
+`zerotier.orbit[]`：
+
+<!-- nested-fields:ZeroTierOrbit -->
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `world` | string | 是 | 16 位十六进制 moon 世界 ID |
+| `seed` | string | 是 | 10 位十六进制种子节点 ID |
 <!-- /nested-fields -->
 
 ## 5. 多用户节点
@@ -927,7 +936,7 @@ headers = { User-Agent = "SubIO" }
 | `cipher` | string | `chacha20-ietf-poly1305` | cipher 名；必须被目标支持 |
 | `password` | string | 空字符串 | 除 `cipher = "none"` 外必填 |
 | `udp_port` | integer | `null` | 独立 UDP 端口 |
-| `udp_over_tcp` | boolean | `false` | 启用 UDP over TCP |
+| `udp_over_tcp` | boolean | `null` | 启用 UDP over TCP |
 | `udp_over_tcp_version` | integer enum | `null` | `1` 或 `2` |
 | `obfs_uri` | string | `null` | Surge obfs URI；需要同时设置 `plugin = "obfs"` |
 | `plugin` | string enum | `null` | 见 4.6 的七种 plugin |
@@ -1487,6 +1496,107 @@ server、port、public_key、allowed_ips。当前 Node IR 仍保留顶层 bootst
 <!-- /protocol-fields -->
 
 可按用户覆盖：`port`、`preshared_key`、`private_key`、`public_key`、`server`。
+
+### 6.28 `zerotier`
+
+<!-- subio-example:zerotier -->
+```toml
+version = 2
+
+[[nodes]]
+name = "ZeroTier-Net"
+type = "zerotier"
+network = "8056c2e21c000001"
+remote_dns_resolve = true
+dns_servers = ["10.147.17.1"]
+
+[[nodes.orbit]]
+world = "00000000deadbeef"
+seed = "abcdef0123"
+```
+<!-- /subio-example -->
+
+不需要传统 `server`/`port`。`network` 为 16 位十六进制网络 ID；`state_dir` 与 `planet` 仅允许本地来源使用。
+
+<!-- protocol-fields:zerotier -->
+| 字段 | 类型 | 省略时 | 说明 |
+|---|---|---|---|
+| `network` | string | 空字符串（校验失败） | 16 位十六进制 ZeroTier 网络 ID |
+| `state_dir` | string | `null` | 本地状态目录（远程来源禁止） |
+| `identity_secret` | string | `null` | 内联 `identity.secret` 内容 |
+| `planet` | string | `null` | 本地私有 planet 文件路径（远程来源禁止） |
+| `mtu` | integer | `null` | 本地 MTU 覆盖（`1280..10000`） |
+| `physical_mtu` | integer | `1432` | 物理路径 UDP 载荷 MTU（`510..10324`） |
+| `remote_dns_resolve` | boolean | `false` | 通过 ZeroTier 远程解析 DNS |
+| `dns_servers` | string[] | `null` | 覆盖控制器提供的 DNS |
+| `low_bandwidth` | boolean | `false` | 低带宽模式 |
+| `encrypted_hello` | boolean | `false` | 加密 HELLO |
+| `primary_port` | integer | `null` | 主 UDP 端口 |
+| `secondary_port` | integer | `null` | 第二 UDP 端口（`-1` 禁用） |
+| `tcp_fallback_mode` | string enum | `auto` | `auto`、`force`、`disable` |
+| `tcp_fallback_relay` | string | `204.80.128.1:443` | TCP 回退中继地址 |
+| `orbit` | object[] | `null` | 联邦根世界（moon）列表，见 4.7 |
+| `remote_trace_target` | string | `null` | 远程诊断 10 位节点 ID |
+| `remote_trace_level` | integer | `0` | 远程诊断级别 |
+| `smux` | object | 禁用 | sing-mux 设置 |
+<!-- /protocol-fields -->
+
+可按用户覆盖：`identity_secret`。
+
+### 6.29 `easytier`
+
+<!-- subio-example:easytier -->
+```toml
+version = 2
+
+[[nodes]]
+name = "EasyTier-Overlay"
+type = "easytier"
+network_name = "team-overlay"
+network_secret = "shared-secret"
+peers = ["tcp://et.example.com:11010"]
+exit_nodes = ["10.144.144.1"]
+```
+<!-- /subio-example -->
+
+不需要传统 `server`/`port`。`network_name` 必填，且必须配置 `peers`、`listeners` 或 `no_listener = false` 之一；`state_dir` 仅允许本地来源使用。
+
+<!-- protocol-fields:easytier -->
+| 字段 | 类型 | 省略时 | 说明 |
+|---|---|---|---|
+| `network_name` | string | 空字符串（校验失败） | 必填网络标识 |
+| `network_secret` | string | `null` | 共享网络密钥 |
+| `hostname` | string | `null` | MagicDNS 通告主机名 |
+| `ipv4` | string | `null` | 静态 overlay IPv4 或 CIDR |
+| `dhcp` | boolean | `null` | 启用 DHCP |
+| `peers` | string[] | `null` | 对等入口 URI 列表 |
+| `listeners` | string[] | `null` | 本地监听 URI（不能与 `no_listener = true` 同时配置） |
+| `no_listener` | boolean | `true` | 禁用监听 |
+| `mapped_listeners` | string[] | `null` | 对外通告监听 URI |
+| `exit_nodes` | string[] | `null` | overlay 出口节点地址 |
+| `proxy_networks` | string[] | `null` | 代理网段 CIDR |
+| `instance_name` | string | `null` | 实例名称 |
+| `state_dir` | string | `null` | 本地状态目录（远程来源禁止） |
+| `accept_dns` | boolean | `false` | 启用 MagicDNS |
+| `enable_exit_node` | boolean | `false` | 作为出口节点 |
+| `enable_encryption` | boolean | `true` | 启用数据通道加密 |
+| `encryption_algorithm` | string enum | `aes-gcm` | 数据通道加密算法 |
+| `private_mode` | boolean | `false` | 私有模式 |
+| `latency_first` | boolean | `false` | 延迟优先 |
+| `disable_p2p` | boolean | `false` | 禁用点对点直连 |
+| `enable_kcp_proxy` | boolean | `false` | 启用 KCP 代理 |
+| `disable_kcp_input` | boolean | `false` | 禁用 KCP 输入 |
+| `enable_quic_proxy` | boolean | `false` | 启用 QUIC 代理 |
+| `disable_quic_input` | boolean | `false` | 禁用 QUIC 输入 |
+| `mtu` | integer | `1380` | overlay MTU |
+| `tld_dns_zone` | string | `et.net.` | MagicDNS TLD 区域 |
+| `secure_mode` | boolean | `null` | Noise E2EE 安全模式 |
+| `local_private_key` | string | `null` | Base64 X25519 私钥 |
+| `local_public_key` | string | `null` | Base64 X25519 公钥（须配对 `local_private_key`） |
+| `smux` | object | 禁用 | sing-mux 设置 |
+<!-- /protocol-fields -->
+
+可按用户覆盖：`local_private_key`、`local_public_key`、`network_secret`。
 
 ## 7. 目标平台兼容性
 

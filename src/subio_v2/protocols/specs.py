@@ -6,6 +6,7 @@ from subio_v2.core.nodes import (
     AnyTLSNode,
     DirectNode,
     DNSNode,
+    EasyTierNode,
     GostRelayNode,
     HttpNode,
     Hysteria2Node,
@@ -34,9 +35,11 @@ from subio_v2.core.nodes import (
     VlessNode,
     VmessNode,
     WireguardNode,
+    ZeroTierNode,
 )
 from subio_v2.protocols.spec import ProtocolSpec
 from subio_v2.protocols.validators import (
+    validate_easytier,
     validate_http,
     validate_hysteria2,
     validate_masque,
@@ -52,6 +55,7 @@ from subio_v2.protocols.validators import (
     validate_trusttunnel,
     validate_tuic,
     validate_wireguard,
+    validate_zerotier,
 )
 
 ANYTLS_SPEC = ProtocolSpec(
@@ -69,6 +73,21 @@ DIRECT_SPEC = ProtocolSpec(
 DNS_SPEC = ProtocolSpec(
     protocol=Protocol.DNS, node_class=DNSNode, requires_endpoint=False,
     user_override_fields=frozenset({"server", "port"}), terminal_native_fields=frozenset({"smux"}),
+)
+EASYTIER_SPEC = ProtocolSpec(
+    protocol=Protocol.EASYTIER, required_fields=("network_name",),
+    node_class=EasyTierNode, validator=validate_easytier, requires_endpoint=False,
+    user_override_fields=frozenset({"network_secret", "local_private_key", "local_public_key"}),
+    terminal_native_user_override_fields=frozenset({"network_secret", "local_private_key", "local_public_key"}),
+    terminal_native_fields=frozenset({
+        "accept_dns", "dhcp", "disable_kcp_input", "disable_p2p", "disable_quic_input",
+        "enable_encryption", "enable_exit_node", "enable_kcp_proxy", "enable_quic_proxy",
+        "encryption_algorithm", "exit_nodes", "hostname", "instance_name", "ipv4",
+        "latency_first", "listeners", "local_private_key", "local_public_key",
+        "mapped_listeners", "mtu", "network_name", "network_secret", "no_listener",
+        "peers", "private_mode", "proxy_networks", "secure_mode", "smux", "state_dir",
+        "tld_dns_zone",
+    }),
 )
 GOST_RELAY_SPEC = ProtocolSpec(
     protocol=Protocol.GOST_RELAY, node_class=GostRelayNode,
@@ -267,11 +286,23 @@ WIREGUARD_SPEC = ProtocolSpec(
         "refresh_server_ip_interval", "remote_dns_resolve", "reserved", "smux", "workers",
     }),
 )
+ZEROTIER_SPEC = ProtocolSpec(
+    protocol=Protocol.ZEROTIER, required_fields=("network",),
+    node_class=ZeroTierNode, validator=validate_zerotier, requires_endpoint=False,
+    user_override_fields=frozenset({"identity_secret"}),
+    terminal_native_user_override_fields=frozenset({"identity_secret"}),
+    terminal_native_fields=frozenset({
+        "dns_servers", "encrypted_hello", "identity_secret", "low_bandwidth", "mtu",
+        "network", "orbit", "physical_mtu", "planet", "primary_port",
+        "remote_dns_resolve", "remote_trace_level", "remote_trace_target",
+        "secondary_port", "smux", "state_dir", "tcp_fallback_mode", "tcp_fallback_relay",
+    }),
+)
 
 ALL_SPECS: tuple[ProtocolSpec, ...] = (
-    ANYTLS_SPEC, DIRECT_SPEC, DNS_SPEC, GOST_RELAY_SPEC, HTTP_SPEC, HYSTERIA_SPEC, HYSTERIA2_SPEC,
+    ANYTLS_SPEC, DIRECT_SPEC, DNS_SPEC, EASYTIER_SPEC, GOST_RELAY_SPEC, HTTP_SPEC, HYSTERIA_SPEC, HYSTERIA2_SPEC,
     JUICITY_SPEC, MASQUE_SPEC, MIERU_SPEC, NAIVE_SPEC, OPENCONNECT_SPEC, OPENVPN_SPEC, REJECT_SPEC,
     REMATCH_SPEC, SHADOWQUIC_SPEC, SHADOWSOCKS_SPEC, SHADOWSOCKSR_SPEC, SHADOWTLS_SPEC, SNELL_SPEC,
     SOCKS5_SPEC, SSH_SPEC, SUDOKU_SPEC, TAILSCALE_SPEC, TROJAN_SPEC, TRUSTTUNNEL_SPEC, TUIC_SPEC,
-    VLESS_SPEC, VMESS_SPEC, WIREGUARD_SPEC,
+    VLESS_SPEC, VMESS_SPEC, WIREGUARD_SPEC, ZEROTIER_SPEC,
 )

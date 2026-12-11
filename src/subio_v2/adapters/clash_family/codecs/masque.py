@@ -43,7 +43,7 @@ class MasqueCodec(StructuredClashProtocolCodec):
     stash_dialect_fields = stash_fields(
         "private-key", "public-key", "ip", "ipv6", "dns",
         "network", "sni", "connect-uri", "mtu", "keepalive",
-        exclude=("udp", "tfo", "dialer-proxy", "interface-name"),
+        exclude=("udp", "tfo", "interface-name"),
     )
     unsupported_fields = {
         "mihomo": frozenset({"ports", "hop_interval"}),

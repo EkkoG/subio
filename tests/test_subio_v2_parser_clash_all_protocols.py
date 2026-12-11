@@ -67,11 +67,13 @@ proxies:
     tls-crypt: tc-content
     username: ou
   - {name: ts1, type: tailscale, auth-key: ak}
+  - {name: zt1, type: zerotier, network: 8056c2e21c000001, orbit: [{world: 00000000deadbeef, seed: abcdef0123}]}
+  - {name: et1, type: easytier, network-name: team-net, peers: ["tcp://et.example.com:11010"]}
   - {name: dr1, type: direct}
   - {name: dn1, type: dns}
   - {name: reject1, type: reject}
 """
-    schema = Path(__file__).parent / "fixtures/mihomo/schema/proxies-88d5239.json"
+    schema = Path(__file__).parent / "fixtures/mihomo/schema/proxies-304a668.json"
     expected_types = set(json.loads(schema.read_text())["proxy_types"])
     nodes = ClashParser(source_kind="local").parse_result(yaml_text).nodes
     assert len(nodes) == len(expected_types)
@@ -136,10 +138,10 @@ proxies:
 """
     nodes = ClashParser(source_kind="local").parse_result(yaml_text).nodes
     nodes_by_name = {node.name: node for node in nodes}
-    assert nodes_by_name["ss-uot-enabled"].extra["udp-over-tcp"] is True
-    assert nodes_by_name["ss-uot-enabled"].extra["udp-over-tcp-version"] == 2
-    assert nodes_by_name["ss-uot-falsy"].extra["udp-over-tcp"] is False
-    assert nodes_by_name["ss-uot-falsy"].extra["udp-over-tcp-version"] == 0
+    assert nodes_by_name["ss-uot-enabled"].udp_over_tcp is True
+    assert nodes_by_name["ss-uot-enabled"].udp_over_tcp_version == 2
+    assert nodes_by_name["ss-uot-falsy"].udp_over_tcp is False
+    assert nodes_by_name["ss-uot-falsy"].udp_over_tcp_version == 0
 
     proxies = ClashEmitter().emit_result(nodes).content["proxies"]
     proxies_by_name = {proxy["name"]: proxy for proxy in proxies}

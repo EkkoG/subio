@@ -27,6 +27,10 @@ _LIFECYCLE_AND_SPECIAL_FIELDS = frozenset({
     "name", "type", "original_name", "extra", "source_extensions",
     "source_provider", "source_context", "udp",
 })
+_GLOBAL_EQUIVALENT_DEFAULTS: Mapping[str, frozenset[Any]] = MappingProxyType({
+    "udp_over_tcp": frozenset({None, False}),
+    "udp_over_tcp_version": frozenset({None, 0}),
+})
 
 
 def _field_names(obj: Any) -> tuple[str, ...]:
@@ -82,15 +86,16 @@ def project_node_fields(node: Node, proj: FieldProjection, target: str) -> list[
         if isinstance(default_value, (TLSSettings, TransportSettings, SmuxSettings)):
             continue
         value = getattr(node, name)
+        equiv = proj.equivalent_defaults.get(name) or _GLOBAL_EQUIVALENT_DEFAULTS.get(name)
         if name == "shadow_tls":
             active = node.shadow_tls.enabled
         elif name == "surge_options":
             active = value != SurgePolicyOptions()
         elif name == "keystore_id":
             active = bool(value) and not ("private_key" in proj.supported_fields and bool(getattr(node, "private_key", None)))
-        elif name in proj.equivalent_defaults:
+        elif equiv is not None:
             try:
-                active = value not in proj.equivalent_defaults[name]
+                active = value not in equiv
             except TypeError:
                 active = True
         else:

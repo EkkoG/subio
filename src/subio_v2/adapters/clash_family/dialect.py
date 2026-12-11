@@ -47,8 +47,7 @@ def post_descriptor_emit(
         if smux is not None and smux.enabled:
             dropped.add("smux")
 
-    # ECH is currently a Mihomo semantic. Stash gets its own field map in stage 8.
-    if "ech-opts" in output and context.dialect != "mihomo":
+    if "ech-opts" in output and context.dialect not in {"mihomo", "stash"}:
         output.pop("ech-opts", None)
         dropped.add("tls.ech_opts")
 

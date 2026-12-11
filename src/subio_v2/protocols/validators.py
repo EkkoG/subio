@@ -8,6 +8,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from subio_v2.core.nodes import (
+    EasyTierNode,
     HttpNode,
     HttpVariant,
     Hysteria2Node,
@@ -27,6 +28,7 @@ from subio_v2.core.nodes import (
     TrustTunnelNode,
     TUICNode,
     WireguardNode,
+    ZeroTierNode,
 )
 from subio_v2.core.validation import NodeValidationError, is_valid_port
 
@@ -57,6 +59,12 @@ _SUDOKU_TABLE_TYPES = {
 _SUDOKU_HTTP_MASK_MODES = {"legacy", "stream", "poll", "auto", "ws"}
 _SUDOKU_MULTIPLEX_MODES = {"off", "auto", "on"}
 _SUDOKU_LEGACY_STRATEGIES = {"random", "post", "websocket"}
+_ZEROTIER_NETWORK_RE = re.compile(r"^[0-9a-fA-F]{16}$")
+_ZEROTIER_FALLBACK_MODES = ("auto", "force", "disable")
+EASYTIER_ENCRYPTION_ALGORITHMS = (
+    "xor", "aes-gcm", "aes-256-gcm", "chacha20",
+    "openssl-aes-gcm", "openssl-aes-256-gcm", "chacha20-poly1305", "openssl-chacha20",
+)
 
 
 def _check_enum(
@@ -94,8 +102,11 @@ def validate_snell(node: Node) -> list[NodeValidationError]:
     version = node.version if node.version is not None else 1
     if node.udp_port is not None and version < 3:
         errors.append(NodeValidationError("udp_port", f"Snell version {version} does not support udp-port"))
-    if node.mode and version != 6:
-        errors.append(NodeValidationError("mode", "Snell mode is only supported by version 6"))
+    if node.mode:
+        if version != 6:
+            errors.append(NodeValidationError("mode", "Snell mode is only supported by version 6"))
+        elif node.mode not in SNELL_V6_MODES:
+            errors.append(NodeValidationError("mode", f"Unsupported Snell mode: {node.mode}"))
     if node.userkey is not None:
         if version != 6:
             errors.append(NodeValidationError("userkey", "Snell userkey is only supported by version 6"))
@@ -235,7 +246,8 @@ def validate_shadowsocks(node: Node) -> list[NodeValidationError]:
     errors: list[NodeValidationError] = []
     if node.cipher != "none" and not node.password:
         errors.append(NodeValidationError("password", "Required field 'password' is missing"))
-    if node.udp_over_tcp_version is not None and node.udp_over_tcp_version not in {1, 2}:
+    allowed_uot_versions = {1, 2} if node.udp_over_tcp else {0, 1, 2}
+    if node.udp_over_tcp_version is not None and node.udp_over_tcp_version not in allowed_uot_versions:
         errors.append(NodeValidationError("udp_over_tcp_version", "Shadowsocks udp-over-tcp-version must be 1 or 2"))
     return errors
 
@@ -338,4 +350,40 @@ def validate_wireguard(node: Node) -> list[NodeValidationError]:
             errors.append(NodeValidationError(f"{prefix}public_key", "WireGuard peer requires 'public_key'" if prefix else "Required field 'public_key' is missing"))
         if prefix and not peer.allowed_ips:
             errors.append(NodeValidationError(f"{prefix}allowed_ips", "WireGuard peer requires 'allowed_ips'"))
+    return errors
+
+
+def validate_zerotier(node: Node) -> list[NodeValidationError]:
+    assert isinstance(node, ZeroTierNode)
+    errors: list[NodeValidationError] = []
+    if node.network and not _ZEROTIER_NETWORK_RE.fullmatch(node.network):
+        errors.append(NodeValidationError("network", "ZeroTier network must be a 16-character hexadecimal ID"))
+    if node.mtu is not None and not 1280 <= node.mtu <= 10000:
+        errors.append(NodeValidationError("mtu", "ZeroTier mtu must be between 1280 and 10000"))
+    if not 510 <= node.physical_mtu <= 10324:
+        errors.append(NodeValidationError("physical_mtu", "ZeroTier physical-mtu must be between 510 and 10324"))
+    _check_enum(errors, "tcp_fallback_mode", node.tcp_fallback_mode, _ZEROTIER_FALLBACK_MODES, "ZeroTier")
+    if node.orbit:
+        for idx, item in enumerate(node.orbit):
+            if not _ZEROTIER_NETWORK_RE.fullmatch(item.world):
+                errors.append(NodeValidationError(f"orbit[{idx}].world", "ZeroTier orbit world must be 16 hex characters"))
+            if not re.fullmatch(r"[0-9a-fA-F]{10}", item.seed):
+                errors.append(NodeValidationError(f"orbit[{idx}].seed", "ZeroTier orbit seed must be 10 hex characters"))
+    return errors
+
+
+def validate_easytier(node: Node) -> list[NodeValidationError]:
+    assert isinstance(node, EasyTierNode)
+    errors: list[NodeValidationError] = []
+    _check_enum(errors, "encryption_algorithm", node.encryption_algorithm, EASYTIER_ENCRYPTION_ALGORITHMS, "EasyTier")
+    if not (node.peers or node.listeners or not node.no_listener):
+        errors.append(NodeValidationError("peers", "EasyTier requires peers, listeners, or no-listener=false"))
+    if node.no_listener and node.listeners:
+        errors.append(NodeValidationError("listeners", "EasyTier listeners cannot be set when no-listener is true"))
+    if node.local_public_key and not node.local_private_key:
+        errors.append(NodeValidationError("local_private_key", "EasyTier local-public-key requires local-private-key"))
+    if node.secure_mode is False and (node.local_private_key or node.local_public_key):
+        errors.append(NodeValidationError("secure_mode", "EasyTier key material cannot be configured when secure-mode is false"))
+    if node.mtu <= 0:
+        errors.append(NodeValidationError("mtu", "EasyTier mtu must be positive"))
     return errors

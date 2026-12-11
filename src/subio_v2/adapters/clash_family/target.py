@@ -74,7 +74,7 @@ def make_target(target: str, policy) -> TargetAdapter:
             protocol: bind(codec)
             for protocol, codec in clash_registry.protocol_codecs_for(target).items()
         },
-        "tests/fixtures/mihomo/schema/README.md: 88d5239; docs/support_matrix.md: implemented Clash/Stash contracts",
+        "tests/fixtures/mihomo/schema/README.md: 304a668; docs/support_matrix.md: implemented Clash/Stash contracts",
         NodeTargetCodec(
             Protocol.SOURCE_PASSTHROUGH,
             lambda _: [],

@@ -17,11 +17,14 @@ from subio_v2.core.results import IssueDraft
 class TrojanCodec(StructuredClashProtocolCodec):
     protocol = Protocol.TROJAN
     clash_dialects = frozenset({"mihomo", "clash", "stash"})
-    stash_dialect_fields = stash_fields("password", tls=True, transport=True)
+    stash_dialect_fields = stash_fields(
+        "password", "client-fingerprint", "reality-opts", "ech-opts",
+        tls=True, transport=True,
+    )
     target_constraints = {
         "clash": {"transports": {"tcp", "ws"}},
-        "mihomo": {"transports": {"tcp", "ws", "grpc", "h2"}, "features": {"reality", "smux"}},
-        "stash": {"transports": {"tcp", "ws", "grpc"}},
+        "mihomo": {"transports": {"tcp", "ws", "httpupgrade", "grpc", "h2"}, "features": {"reality", "smux"}},
+        "stash": {"transports": {"tcp", "ws", "httpupgrade", "grpc"}, "features": {"reality"}},
     }
     fields = (
         scalar_field("password", default="", emit_policy=EmitPolicy.ALWAYS),

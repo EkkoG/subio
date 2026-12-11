@@ -31,6 +31,7 @@ class OpenVPNCodec(StructuredClashProtocolCodec):
         scalar_field("ping", default=0, emit_policy=EmitPolicy.ALWAYS),
         scalar_field("ping-restart", default=0, emit_policy=EmitPolicy.ALWAYS),
         scalar_field("handshake-timeout", default=0, emit_policy=EmitPolicy.ALWAYS),
+        scalar_field("tran-window", default=3600, emit_if=lambda _n, v: v != 3600),
         scalar_field("mtu", default=1500, emit_policy=EmitPolicy.ALWAYS),
         scalar_field("remote-dns-resolve", default=False, emit_policy=EmitPolicy.ALWAYS),
         scalar_field("dns", "dns_servers"),

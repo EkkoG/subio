@@ -151,6 +151,13 @@ def _all_native_protocol_nodes() -> list[dict]:
             "password": "p",
         },
         {"name": "tuic", "type": "tuic", **endpoint, "token": "token"},
+        {"name": "zerotier", "type": "zerotier", "network": "8056c2e21c000001"},
+        {
+            "name": "easytier",
+            "type": "easytier",
+            "network_name": "team-net",
+            "peers": ["tcp://et.example.com:11010"],
+        },
     ]
 
 

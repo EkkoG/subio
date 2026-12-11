@@ -12,8 +12,8 @@ class TrustTunnelCodec(StructuredClashProtocolCodec):
     stash_lossless_defaults = {"udp": False}
     target_constraints = {"mihomo": {"features": {"smux"}}}
     stash_dialect_fields = stash_fields(
-        "username", "password", "quic", tls=True,
-        exclude=("udp", "tfo", "dialer-proxy", "interface-name", "tls"),
+        "username", "password", "quic", "ech-opts", tls=True,
+        exclude=("udp", "tfo", "interface-name", "tls"),
     )
     dropped_warning_fields = {
         "stash": frozenset({
@@ -25,10 +25,14 @@ class TrustTunnelCodec(StructuredClashProtocolCodec):
         "mihomo": {
             "headers": "conversion.unconsumed-source-field",
             "websocket": "conversion.unconsumed-source-field",
+            "client_random_auth_key": "conversion.unconsumed-source-field",
+            "client_random_prefix": "conversion.unconsumed-source-field",
         },
         "stash": {
             "headers": "conversion.unsupported-protocol-variant",
             "websocket": "conversion.unsupported-protocol-variant",
+            "client_random_auth_key": "conversion.unsupported-protocol-variant",
+            "client_random_prefix": "conversion.unsupported-protocol-variant",
         },
     }
     stash_warn_smux = True

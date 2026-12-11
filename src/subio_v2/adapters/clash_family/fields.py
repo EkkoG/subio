@@ -40,6 +40,15 @@ _TRANSPORT_EMIT_SPECS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     Network.GRPC.value: ("grpc-opts", (("grpc-service-name", "grpc_service_name"),)),
     Network.XHTTP.value: ("xhttp-opts", (("mode", "xhttp_mode"), ("path", "path"), ("host", "host"), ("headers", "headers"))),
 }
+_SHARED_XHTTP_EXTRA_KEYS = frozenset({
+    "download-settings", "reuse-settings", "no-grpc-header",
+    "x-padding-bytes", "x-padding-obfs-mode", "x-padding-key",
+    "x-padding-header", "x-padding-placement", "x-padding-method",
+    "sc-max-each-post-bytes", "sc-min-posts-interval-ms",
+    "uplink-http-method", "uplink-chunk-size",
+    "session-placement", "session-key", "session-table", "session-length",
+    "seq-placement", "seq-key", "uplink-data-placement", "uplink-data-key",
+})
 _TRANSPORT_MODELED_KEYS = {
     block_key: {out_key for out_key, _ in mappings}
     for block_key, mappings in _TRANSPORT_EMIT_SPECS.values()
@@ -100,6 +109,7 @@ def parse_tls(data: Dict[str, Any], *, default_enabled: bool = False) -> TLSSett
         server_name=data.get("servername") or data.get("sni"),
         alpn=data.get("alpn"),
         skip_cert_verify=parse_strict_bool(data, "skip-cert-verify", False),
+        sni_disabled=parse_strict_bool(data, "disable-sni", False),
         certificate_sha256=data.get("fingerprint"),
         client_fingerprint=data.get("client-fingerprint"),
         verify_name=data.get("name-cert-verify"),
@@ -126,12 +136,26 @@ def parse_transport(data: Dict[str, Any]) -> TransportSettings:
 
     active_key, mappings = _TRANSPORT_EMIT_SPECS.get(str(net), (None, ()))
     active = option_blocks.get(active_key, {}) if active_key else {}
+    is_httpupgrade = str(net) == Network.WS.value and active.get("v2ray-http-upgrade") is True
+    if is_httpupgrade:
+        network = Network.HTTPUPGRADE
+
+    consumed_by_block = {k: set(v) for k, v in _TRANSPORT_MODELED_KEYS.items()}
+    if is_httpupgrade:
+        consumed_by_block["ws-opts"].add("v2ray-http-upgrade")
+    if active_key == "xhttp-opts":
+        consumed_by_block["xhttp-opts"].update(_SHARED_XHTTP_EXTRA_KEYS)
+
     extra = {
-        k: {nk: copy.deepcopy(nv) for nk, nv in v.items() if k != active_key or nk not in _TRANSPORT_MODELED_KEYS[k]}
+        k: {nk: copy.deepcopy(nv) for nk, nv in v.items() if k != active_key or nk not in consumed_by_block[k]}
         for k, v in option_blocks.items()
     }
     extra = {k: v for k, v in extra.items() if v}
-    active_kwargs = {attr: active.get(out_key) for out_key, attr in mappings}
+    active_kwargs: Dict[str, Any] = {attr: active.get(out_key) for out_key, attr in mappings}
+    if active_key == "xhttp-opts":
+        active_kwargs["xhttp_extra"] = (
+            {nk: copy.deepcopy(nv) for nk, nv in active.items() if nk in _SHARED_XHTTP_EXTRA_KEYS} or None
+        )
     return TransportSettings(network=network, extra=extra, **active_kwargs)
 
 
@@ -190,6 +214,7 @@ def emit_tls(base: Dict[str, Any], tls: Optional[TLSSettings]) -> None:
         base["servername" if proxy_type in ("vmess", "vless") else "sni"] = tls.server_name
     for key, val in (
         ("skip-cert-verify", True if tls.skip_cert_verify else None),
+        ("disable-sni", True if tls.sni_disabled else None),
         ("fingerprint", tls.certificate_sha256),
         ("client-fingerprint", tls.client_fingerprint),
         ("name-cert-verify", tls.verify_name),
@@ -212,11 +237,26 @@ def emit_transport(base: Dict[str, Any], transport: Optional[TransportSettings],
     network = transport.network_value
     if network == Network.TCP.value:
         return
+    if network == Network.HTTPUPGRADE.value:
+        base["network"] = Network.WS.value
+        opts: Dict[str, Any] = copy.deepcopy(transport.extra.get("ws-opts", {})) if include_extra else {}
+        opts["v2ray-http-upgrade"] = True
+        if transport.path is not None:
+            opts["path"] = transport.path
+        headers = copy.deepcopy(transport.headers) if transport.headers else {}
+        if transport.host and not any(str(k).lower() == "host" for k in headers):
+            headers["Host"] = transport.host if isinstance(transport.host, str) else transport.host[0]
+        if headers:
+            opts["headers"] = headers
+        base["ws-opts"] = opts
+        return
     base["network"] = network
     if (spec := _TRANSPORT_EMIT_SPECS.get(network)) is None:
         return
     block_key, mappings = spec
-    opts: Dict[str, Any] = copy.deepcopy(transport.extra.get(block_key, {})) if include_extra else {}
+    opts = copy.deepcopy(transport.extra.get(block_key, {})) if include_extra else {}
+    if network == Network.XHTTP.value and transport.xhttp_extra:
+        opts.update(copy.deepcopy(transport.xhttp_extra))
     for out_key, attr in mappings:
         value = getattr(transport, attr)
         if value is not None:

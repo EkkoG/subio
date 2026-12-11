@@ -1,11 +1,11 @@
 # Mihomo schema fixture
 
 - Source: <https://github.com/dongchengjie/meta-json-schema>
-- Commit: `88d5239f9b5db8340bcdda3c963fe7fc5f6f5dbb`
+- Commit: `304a6687db0d40f3e68780350811fa28afb1ea54`
 - Schema entry: `src/modules/config/proxies.json`
-- Extracted: 2026-08-16
+- Extracted: 2026-12-11
 
-`proxies-88d5239.json` is the offline review snapshot used by normal tests. Tests must
+`proxies-304a668.json` is the offline review snapshot used by normal tests. Tests must
 not require the untracked `vendor/meta-json-schema/` checkout. To refresh it, check
 out the recorded schema commit, compare the proxy `const` values and the selected
 outbound property names, then update the fixture and this provenance record together.

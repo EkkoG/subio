@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterator, Mapping
 
 from subio_v2.core.nodes import (
+    EasyTierNode,
     Node,
     OpenVPNNode,
     ShadowsocksNode,
@@ -10,6 +11,7 @@ from subio_v2.core.nodes import (
     SourcePassthroughNode,
     SSHNode,
     TailscaleNode,
+    ZeroTierNode,
 )
 from subio_v2.core.results import ConversionIssue, IssueSeverity, ParseResult
 from subio_v2.protocols.user_overrides import clone_node_for_user
@@ -20,7 +22,7 @@ _PEM_KEYS = frozenset({
 })
 _LOCAL_REF_KEYS = frozenset({
     "certificate-path", "cert-path", "ca-path", "private-key-path", "key-path",
-    "tls-auth-path", "tls-crypt-path", "tls-crypt-v2-path", "state-dir", "state-directory",
+    "tls-auth-path", "tls-crypt-path", "tls-crypt-v2-path", "state-dir", "state-directory", "planet",
 })
 
 
@@ -95,6 +97,13 @@ def _blocked_credential_fields(node: Node) -> Iterator[str]:
             yield "interactive_login"
         elif not node.auth_key:
             yield "auth_key"
+    if isinstance(node, ZeroTierNode):
+        if node.state_dir:
+            yield "state_dir"
+        if node.planet:
+            yield "planet"
+    if isinstance(node, EasyTierNode) and node.state_dir:
+        yield "state_dir"
 
     yield from _scan_mapping(node.raw if isinstance(node, SourcePassthroughNode) else node.extra, "")
     if isinstance(node.source_extensions, Mapping):

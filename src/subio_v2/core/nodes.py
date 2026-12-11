@@ -67,6 +67,8 @@ class Protocol(StrEnum):
     OPENCONNECT = "openconnect"
     OPENVPN = "openvpn"
     TAILSCALE = "tailscale"
+    ZEROTIER = "zerotier"
+    EASYTIER = "easytier"
     DIRECT = "direct"
     REJECT = "reject"
     DNS = "dns"
@@ -308,7 +310,7 @@ class ShadowsocksNode(BaseNode):
     cipher: StrictStr = "chacha20-ietf-poly1305"
     password: StrictStr = Field(default="", repr=False)
     udp_port: Optional[StrictInt] = None
-    udp_over_tcp: StrictBool = False
+    udp_over_tcp: Optional[StrictBool] = None
     udp_over_tcp_version: Optional[StrictInt] = None
     plugin: Optional[StrictStr] = None
     plugin_opts: Optional[Dict[StrictStr, Any]] = Field(default=None, repr=False)
@@ -764,6 +766,67 @@ class SourcePassthroughNode(BaseNode):
     type: _ProtocolField = Protocol.SOURCE_PASSTHROUGH
     original_type: StrictStr = Field(default="", repr=False)
     raw: Any = Field(default=None, repr=False)
+
+
+class ZeroTierOrbit(_IRModel):
+    world: StrictStr
+    seed: StrictStr
+
+
+class ZeroTierNode(BaseNode):
+    type: _ProtocolField = Protocol.ZEROTIER
+    network: StrictStr = ""
+    state_dir: Optional[StrictStr] = None
+    identity_secret: Optional[StrictStr] = Field(default=None, repr=False)
+    planet: Optional[StrictStr] = None
+    mtu: Optional[StrictInt] = None
+    physical_mtu: StrictInt = 1432
+    remote_dns_resolve: StrictBool = False
+    dns_servers: Optional[List[StrictStr]] = None
+    low_bandwidth: StrictBool = False
+    encrypted_hello: StrictBool = False
+    primary_port: Optional[StrictInt] = None
+    secondary_port: Optional[StrictInt] = None
+    tcp_fallback_mode: StrictStr = "auto"
+    tcp_fallback_relay: StrictStr = "204.80.128.1:443"
+    orbit: Optional[List[ZeroTierOrbit]] = None
+    remote_trace_target: Optional[StrictStr] = None
+    remote_trace_level: StrictInt = 0
+    smux: SmuxSettings = Field(default_factory=SmuxSettings)
+
+
+class EasyTierNode(BaseNode):
+    type: _ProtocolField = Protocol.EASYTIER
+    network_name: StrictStr = ""
+    network_secret: Optional[StrictStr] = Field(default=None, repr=False)
+    hostname: Optional[StrictStr] = None
+    ipv4: Optional[StrictStr] = None
+    dhcp: Optional[StrictBool] = None
+    peers: Optional[List[StrictStr]] = None
+    listeners: Optional[List[StrictStr]] = None
+    no_listener: StrictBool = True
+    mapped_listeners: Optional[List[StrictStr]] = None
+    exit_nodes: Optional[List[StrictStr]] = None
+    proxy_networks: Optional[List[StrictStr]] = None
+    instance_name: Optional[StrictStr] = None
+    state_dir: Optional[StrictStr] = None
+    accept_dns: StrictBool = False
+    enable_exit_node: StrictBool = False
+    enable_encryption: StrictBool = True
+    encryption_algorithm: StrictStr = "aes-gcm"
+    private_mode: StrictBool = False
+    latency_first: StrictBool = False
+    disable_p2p: StrictBool = False
+    enable_kcp_proxy: StrictBool = False
+    disable_kcp_input: StrictBool = False
+    enable_quic_proxy: StrictBool = False
+    disable_quic_input: StrictBool = False
+    mtu: StrictInt = 1380
+    tld_dns_zone: StrictStr = "et.net."
+    secure_mode: Optional[StrictBool] = None
+    local_private_key: Optional[StrictStr] = Field(default=None, repr=False)
+    local_public_key: Optional[StrictStr] = None
+    smux: SmuxSettings = Field(default_factory=SmuxSettings)
 
 
 Node = BaseNode

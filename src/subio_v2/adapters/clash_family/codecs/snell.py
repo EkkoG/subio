@@ -42,16 +42,28 @@ def _emit_obfs_opts(out: MutableMapping[str, Any], node: Node, _ctx: DialectCont
 class SnellCodec(StructuredClashProtocolCodec):
     protocol = Protocol.SNELL
     clash_dialects = frozenset({"mihomo", "stash"})
-    stash_dialect_fields = stash_fields("psk", "version", "reuse", "obfs-opts")
+    stash_dialect_fields = stash_fields("psk", "version", "reuse", "mode", "userkey", "obfs-opts")
     target_constraints = {
-        "mihomo": {"versions": {1, 2, 3, 4, 5}, "reuse_versions": {4, 5}, "obfs_modes": {"http", "tls"}},
-        "stash": {"versions": {3, 4}, "reuse_versions": {4}, "obfs_modes": {"http", "tls"}},
+        "mihomo": {
+            "versions": {1, 2, 3, 4, 5, 6},
+            "reuse_versions": {4, 5, 6},
+            "obfs_modes": {"http", "tls"},
+            "obfs_modes_by_version": {6: set()},
+        },
+        "stash": {
+            "versions": {1, 2, 3, 4, 5, 6},
+            "reuse_versions": {4, 5, 6},
+            "obfs_modes": {"http", "tls"},
+            "obfs_modes_by_version": {6: set()},
+        },
     }
     error_codes = {"udp_port": "conversion.unconsumed-source-field"}
     fields = (
         scalar_field("psk", default="", emit_policy=EmitPolicy.ALWAYS),
         scalar_field("version"),
         scalar_field("reuse"),
+        scalar_field("mode"),
+        scalar_field("userkey"),
         field_group(
             consumed_keys=("obfs-opts",),
             node_attrs=("obfs", "obfs_host", "obfs_opts"),

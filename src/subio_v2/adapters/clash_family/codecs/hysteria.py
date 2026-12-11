@@ -11,7 +11,7 @@ class HysteriaCodec(StructuredClashProtocolCodec):
     clash_dialects = frozenset({"mihomo", "stash"})
     stash_dialect_fields = stash_fields(
         "ports", "hop-interval", "up-speed", "down-speed",
-        "auth-str", "auth", "protocol", "obfs", tls=True,
+        "auth-str", "auth", "protocol", "obfs", "ech-opts", tls=True,
     )
     target_constraints = {target: {"features": {"obfs"}} for target in ("mihomo", "stash")}
     fields = (

@@ -14,8 +14,9 @@ class Hysteria2Codec(StructuredClashProtocolCodec):
     stash_aliases = {"auth": "password", "up-speed": "up", "down-speed": "down"}
     stash_dialect_fields = stash_fields(
         "ports", "hop-interval", "auth", "fast-open",
-        "obfs", "obfs-password", "up-speed", "down-speed", tls=True,
+        "obfs", "obfs-password", "up-speed", "down-speed", "ech-opts", tls=True,
     )
+    dropped_warning_fields = {"stash": frozenset({"handshake_timeout"})}
     target_constraints = {
         "mihomo": {"features": {"obfs", "smux"}, "obfs_modes": {"salamander", "gecko"}},
         "stash": {"features": {"obfs"}, "obfs_modes": {"salamander", "gecko"}},
@@ -28,6 +29,7 @@ class Hysteria2Codec(StructuredClashProtocolCodec):
         scalar_field("down", emit_policy=EmitPolicy.TRUTHY),
         scalar_field("obfs", emit_policy=EmitPolicy.TRUTHY),
         scalar_field("obfs-password", emit_policy=EmitPolicy.TRUTHY),
+        scalar_field("handshake-timeout"),
         tls_group(exclude=("tls", "servername", "client-fingerprint", "reality-opts"), force_enabled=True),
         smux_group(),
     )
