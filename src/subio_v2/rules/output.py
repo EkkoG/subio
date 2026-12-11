@@ -55,6 +55,8 @@ _DAE_DOMAIN_MODES = {"DOMAIN": "full", "DOMAIN-SUFFIX": "suffix", "DOMAIN-KEYWOR
 _DAE_POLICY_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
 _DAE_CIDR_RE = re.compile(r"[0-9A-Fa-f:./]+")
 _DAE_MATCHER_RE = re.compile(r"[A-Za-z0-9_.-]+")
+_DAE_GEO_RE = re.compile(r"[A-Za-z0-9_-]+")
+_SURGE_PROTOCOLS = frozenset({"HTTP", "HTTPS", "TCP", "UDP", "QUIC", "STUN"})
 
 
 @dataclass(frozen=True)
@@ -69,6 +71,7 @@ class RuleOutputDialect:
     option_prefixes: tuple[str, ...] = ()
     line_prefix: str = ""
     max_logic_depth: int = MAX_LOGIC_DEPTH
+    unsupported_predicate: Callable[[str, str], str | None] | None = None
     validate_values: Callable[[str, str, str | None], str | None] | None = None
 
     def render_ruleset(
@@ -114,8 +117,10 @@ class RuleOutputDialect:
             return _issue(source, expression, self.name, "ruleset.invalid-target-value", "Rule values cannot contain line breaks")
         if not self.supports_rule(rule_type):
             return _issue(source, expression, self.name, "ruleset.unsupported-target-rule", f"Unsupported rule {rule_type} for {self.name}")
+        if self.unsupported_predicate is not None and (reason := self.unsupported_predicate(rule_type, matcher)) is not None:
+            return _issue(source, expression, self.name, "ruleset.unsupported-target-rule", reason)
         for option in options:
-            if not self.supports_option(option):
+            if not self.supports_option(option) or (option == "include-children" and rule_type != "PROCESS-NAME"):
                 return _issue(source, expression, self.name, "ruleset.unsupported-target-option", f"Unsupported rule option {option!r} for {self.name}")
         if self.validate_values is not None and (error := self.validate_values(rule_type, matcher, policy)) is not None:
             return _issue(source, expression, self.name, "ruleset.invalid-target-value", error)
@@ -206,6 +211,15 @@ def _lower_mihomo(predicate: Predicate, source_context: DialectContext) -> tuple
     return rule_type, matcher, predicate.options
 
 
+def _lower_dae(predicate: Predicate, source_context: DialectContext) -> tuple[str, str, tuple[str, ...]]:
+    rule_type, matcher = _canonical_source_form(predicate, source_context, allow_cross_dialect_aliases=True)
+    options = predicate.options
+    if rule_type in {"IP-CIDR", "IP-CIDR6"} and "src" in options:
+        rule_type = "SRC-IP-CIDR"
+        options = tuple(o for o in options if o != "src")
+    return rule_type, matcher, options
+
+
 def _lower_with_renames(renames: dict[str, str]) -> LowerPredicate:
     def _lower(predicate: Predicate, source_context: DialectContext) -> tuple[str, str, tuple[str, ...]]:
         rule_type, matcher = _canonical_source_form(predicate, source_context)
@@ -215,13 +229,38 @@ def _lower_with_renames(renames: dict[str, str]) -> LowerPredicate:
     return _lower
 
 
+def _reject_unknown_geo_or_asn(target: str) -> Callable[[str, str], str | None]:
+    def _check(rule_type: str, matcher: str) -> str | None:
+        upper = matcher.strip().upper()
+        if rule_type in {"GEOIP", "SRC-GEOIP", "IP-ASN", "SRC-IP-ASN"} and upper == "UNKNOWN":
+            return f"Unsupported {rule_type} matcher {matcher!r} for {target}"
+        if target == "surge" and rule_type == "PROTOCOL" and upper not in _SURGE_PROTOCOLS:
+            return f"Unsupported PROTOCOL matcher {matcher!r} for surge"
+        return None
+
+    return _check
+
+
+def _valid_port_list(matcher: str) -> bool:
+    parts = [p.strip() for p in matcher.split(",")]
+    if not parts or any(not PORT_FRAGMENT_RE.fullmatch(p) for p in parts):
+        return False
+    for part in parts:
+        start_s, _, end_s = part.partition("-")
+        start = int(start_s)
+        end = int(end_s) if end_s else start
+        if not (0 <= start <= end <= 65535):
+            return False
+    return True
+
+
 def _validate_dae_values(rule_type: str, matcher: str, policy: str | None) -> str | None:
     err = "Rule matcher or policy cannot be represented safely in dae"
     if policy is None or not _DAE_POLICY_RE.fullmatch(policy):
         return err
     if rule_type == "MATCH":
         return None
-    if rule_type in {"IP-CIDR", "IP-CIDR6"}:
+    if rule_type in {"IP-CIDR", "IP-CIDR6", "SRC-IP-CIDR"}:
         _, sep, prefix = matcher.rpartition("/")
         if sep and prefix.isascii() and prefix.isdigit() and _DAE_CIDR_RE.fullmatch(matcher):
             try:
@@ -230,6 +269,12 @@ def _validate_dae_values(rule_type: str, matcher: str, policy: str | None) -> st
             except ValueError:
                 pass
         return err
+    if rule_type in {"GEOSITE", "GEOIP", "SRC-GEOIP"}:
+        return None if _DAE_GEO_RE.fullmatch(matcher) else err
+    if rule_type in {"DST-PORT", "SRC-PORT"}:
+        return None if _valid_port_list(matcher) else err
+    if rule_type == "NETWORK":
+        return None if matcher.lower() in {"tcp", "udp"} else err
     return None if _DAE_MATCHER_RE.fullmatch(matcher) else err
 
 
@@ -248,14 +293,28 @@ def _serialize_predicate(
 
 
 def _serialize_dae(
-    predicate: Predicate, _rt: str, _m: str, _opts: tuple[str, ...], policy: str | None,
+    _predicate: Predicate, rule_type: str, matcher: str, _opts: tuple[str, ...], policy: str | None,
 ) -> str:
     assert policy is not None
-    if predicate.rule_type in {"MATCH", "FINAL"}:
+    if rule_type in {"MATCH", "FINAL"}:
         return f"fallback: {policy}"
-    if (mode := _DAE_DOMAIN_MODES.get(predicate.rule_type)) is not None:
-        return f"domain({mode}: {predicate.matcher}) -> {policy}"
-    return f"dip({predicate.matcher}) -> {policy}"
+    if (mode := _DAE_DOMAIN_MODES.get(rule_type)) is not None:
+        return f"domain({mode}: {matcher}) -> {policy}"
+    if rule_type == "GEOSITE":
+        return f"domain(geosite:{matcher}) -> {policy}"
+    if rule_type == "GEOIP":
+        return f"dip(geoip:{matcher}) -> {policy}"
+    if rule_type == "SRC-GEOIP":
+        return f"sip(geoip:{matcher}) -> {policy}"
+    if rule_type == "SRC-IP-CIDR":
+        return f"sip({matcher}) -> {policy}"
+    if rule_type in {"DST-PORT", "SRC-PORT"}:
+        fn = "dport" if rule_type == "DST-PORT" else "sport"
+        formatted = ", ".join(p.strip() for p in matcher.split(","))
+        return f"{fn}({formatted}) -> {policy}"
+    if rule_type == "NETWORK":
+        return f"l4proto({matcher.lower()}) -> {policy}"
+    return f"dip({matcher}) -> {policy}"
 
 
 def _serialize_token(value: str, *, force_quote: bool = False) -> str:
@@ -296,35 +355,45 @@ _CLASH_RULE_TYPES = frozenset({
     "DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD", "IP-CIDR", "IP-CIDR6",
     "GEOIP", "DST-PORT", "SRC-PORT", "PROCESS-NAME", "MATCH",
 })
-_DAE_RULE_TYPES = frozenset({"DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD", "IP-CIDR", "IP-CIDR6", "MATCH"})
+_DAE_RULE_TYPES = frozenset({
+    "DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD",
+    "GEOSITE", "GEOIP", "SRC-GEOIP",
+    "IP-CIDR", "IP-CIDR6", "SRC-IP-CIDR",
+    "DST-PORT", "SRC-PORT", "NETWORK",
+    "MATCH",
+})
 
 RULE_OUTPUT_DIALECTS: Mapping[str, RuleOutputDialect] = MappingProxyType({
     "mihomo": RuleOutputDialect(
         name="mihomo", rule_types=MIHOMO_PREDICATES | {"MATCH", "AND", "OR", "NOT"},
         option_names=frozenset({"src", "no-resolve"}), line_prefix="- ",
         lower_predicate=_lower_mihomo, serialize_predicate=_serialize_predicate,
+        unsupported_predicate=_reject_unknown_geo_or_asn("mihomo"),
     ),
     "clash": RuleOutputDialect(
         name="clash", rule_types=_CLASH_RULE_TYPES,
         option_names=frozenset({"no-resolve"}), line_prefix="- ",
         lower_predicate=_lower_mihomo, serialize_predicate=_serialize_predicate,
+        unsupported_predicate=_reject_unknown_geo_or_asn("clash"),
     ),
     "stash": RuleOutputDialect(
         name="stash", rule_types=(STASH_PREDICATES - {"SCRIPT"}) | {"MATCH", "AND", "OR", "NOT"},
-        option_names=frozenset({"no-resolve", "no-track"}), line_prefix="- ",
+        option_names=frozenset({"no-resolve", "no-track", "pre-matching"}), line_prefix="- ",
         lower_predicate=_lower_with_renames(_STASH_RENAMES), serialize_predicate=_serialize_predicate,
     ),
     "surge": RuleOutputDialect(
         name="surge", rule_types=(SURGE_PREDICATES - {"SCRIPT"}) | {"FINAL", "AND", "OR", "NOT"},
-        option_names=frozenset({"no-resolve", "extended-matching", "requires-resolve"}),
+        option_names=frozenset({"no-resolve", "extended-matching", "include-children", "requires-resolve"}),
         option_prefixes=SURGE_CLASSICAL_SPEC.option_prefixes,
         max_logic_depth=SURGE_CLASSICAL_SPEC.max_logic_depth or MAX_LOGIC_DEPTH,
         lower_predicate=_lower_with_renames(_SURGE_RENAMES), serialize_predicate=_serialize_predicate,
+        unsupported_predicate=_reject_unknown_geo_or_asn("surge"),
     ),
     "dae": RuleOutputDialect(
         name="dae", rule_types=_DAE_RULE_TYPES,
         option_names=frozenset({"no-resolve"}),
-        lower_predicate=_lower_mihomo, serialize_predicate=_serialize_dae,
+        lower_predicate=_lower_dae, serialize_predicate=_serialize_dae,
+        unsupported_predicate=_reject_unknown_geo_or_asn("dae"),
         validate_values=_validate_dae_values,
     ),
 })

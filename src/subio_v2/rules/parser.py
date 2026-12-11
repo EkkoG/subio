@@ -42,8 +42,9 @@ MIHOMO_PREDICATES = frozenset({
 
 STASH_PREDICATES = frozenset({
     "DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD", "DOMAIN-WILDCARD", "DOMAIN-REGEX",
-    "GEOSITE", "IP-CIDR", "IP-CIDR6", "IP-ASN", "GEOIP", "SRC-IP", "DST-PORT",
-    "PROCESS-NAME", "PROCESS-PATH", "USER-AGENT", "URL-REGEX", "NETWORK", "PROTOCOL", "SCRIPT",
+    "GEOSITE", "IP-CIDR", "IP-CIDR6", "IP-ASN", "GEOIP", "SRC-IP", "SRC-IP-CIDR",
+    "DST-PORT", "SRC-PORT", "PROCESS-NAME", "PROCESS-PATH",
+    "USER-AGENT", "URL-REGEX", "NETWORK", "PROTOCOL", "SCRIPT",
 })
 
 SURGE_PREDICATES = frozenset({
@@ -89,7 +90,7 @@ STASH_CLASSICAL_SPEC = ClassicalDialectSpec(
     external_dependency_rules=frozenset({"SCRIPT"}),
     external_ruleset_rules=frozenset({"RULE-SET"}),
     catch_all_rules=frozenset({"MATCH"}),
-    global_options=frozenset({"no-track"}),
+    global_options=frozenset({"no-track", "pre-matching"}),
 )
 
 SURGE_CLASSICAL_SPEC = ClassicalDialectSpec(
@@ -98,6 +99,7 @@ SURGE_CLASSICAL_SPEC = ClassicalDialectSpec(
     allowed_options={
         **dict.fromkeys(("DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD", "DOMAIN-WILDCARD", "URL-REGEX"), _EXTENDED_MATCHING),
         **dict.fromkeys(_IP_OPTION_RULES, _NO_RESOLVE),
+        "PROCESS-NAME": frozenset({"include-children"}),
         "SCRIPT": frozenset({"requires-resolve"}),
     },
     non_shareable_rules=frozenset({"MATCH", "FINAL"}),

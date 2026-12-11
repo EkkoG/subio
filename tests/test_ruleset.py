@@ -85,7 +85,9 @@ EXPECTED_SELF_CONTAINED_RULES = {
         "IP-ASN",
         "GEOIP",
         "SRC-IP",
+        "SRC-IP-CIDR",
         "DST-PORT",
+        "SRC-PORT",
         "PROCESS-NAME",
         "PROCESS-PATH",
         "USER-AGENT",
@@ -200,6 +202,8 @@ def test_every_self_contained_predicate_has_same_dialect_lowering(
     matcher = "" if rule_type == "MATCH" else "value"
     if rule_type in {"DST-PORT", "SRC-PORT", "DEST-PORT", "IN-PORT"}:
         matcher = "443"
+    elif rule_type == "PROTOCOL":
+        matcher = "TCP"
     ruleset = make_ruleset(
         [bind(Predicate(rule_type, matcher))],
         dialect=dialect,
@@ -958,3 +962,91 @@ def test_domain_ruleset_rejects_malformed_suffixes(bad_domain):
 def test_ipcidr_ruleset_rejects_missing_or_dotted_prefix_length(bad_cidr):
     with pytest.raises(ConfigError, match="invalid IP CIDR"):
         parse_codec("mihomo", "ipcidr", "text", f"{bad_cidr}\n".encode(), name="bad")
+
+
+def test_stash_src_port_and_stash_only_matchers_guard_cross_target_rendering():
+    parsed = parse_codec(
+        "stash",
+        "classical",
+        "text",
+        (
+            "SRC-PORT,8080\n"
+            "SRC-IP-CIDR,192.0.2.0/24\n"
+            "GEOIP,UNKNOWN,no-resolve\n"
+            "IP-ASN,UNKNOWN\n"
+            "PROTOCOL,MTPROTO\n"
+            "DOMAIN,early.example.com,pre-matching\n"
+        ).encode(),
+        name="stash5",
+    )
+    assert parsed.issues == ()
+    ruleset = parameterize(parsed)
+
+    stash_res = ruleset.render_result("stash", "REJECT")
+    assert stash_res.issues == ()
+    assert "- SRC-PORT,8080,REJECT" in stash_res.content
+    assert "- SRC-IP,192.0.2.0/24,REJECT" in stash_res.content
+    assert "- GEOIP,UNKNOWN,REJECT,no-resolve" in stash_res.content
+    assert "- IP-ASN,UNKNOWN,REJECT" in stash_res.content
+    assert "- PROTOCOL,MTPROTO,REJECT" in stash_res.content
+    assert "- DOMAIN,early.example.com,REJECT,pre-matching" in stash_res.content
+
+    for target in ("mihomo", "surge", "clash"):
+        cross = ruleset.render_result(target, "REJECT")
+        assert "- SRC-PORT,8080,REJECT" in cross.content or "SRC-PORT,8080,REJECT" in cross.content
+        assert "UNKNOWN" not in cross.content
+        assert "MTPROTO" not in cross.content
+        assert "pre-matching" not in cross.content
+        assert len(cross.issues) >= 4
+
+
+def test_surge_process_name_include_children_round_trips_and_guards_other_targets():
+    parsed = parse_codec(
+        "surge",
+        "classical",
+        "text",
+        b"PROCESS-NAME,Claude,include-children\nAND,((PROCESS-NAME,Terminal,include-children),(DEST-PORT,443))\n",
+        name="surge613",
+    )
+    assert parsed.issues == ()
+    ruleset = parameterize(parsed)
+
+    surge_res = ruleset.render_result("surge", "Proxy")
+    assert surge_res.issues == ()
+    assert surge_res.content == (
+        "PROCESS-NAME,Claude,Proxy,include-children\n"
+        "AND,((PROCESS-NAME,Terminal,include-children),(DEST-PORT,443)),Proxy"
+    )
+
+    for target in ("mihomo", "stash", "sing-box"):
+        cross = ruleset.render_result(target, "Proxy")
+        assert all(i.code == "ruleset.unsupported-target-option" for i in cross.issues)
+        assert len(cross.issues) == 2
+
+
+def test_dae_renders_extended_safe_matchers():
+    ruleset = make_ruleset(
+        [
+            bind(Predicate("GEOSITE", "cn")),
+            bind(Predicate("GEOIP", "cn")),
+            bind(Predicate("SRC-GEOIP", "private")),
+            bind(Predicate("SRC-IP", "192.168.1.1")),
+            bind(Predicate("IP-CIDR", "10.0.0.0/8", ("src",))),
+            bind(Predicate("DST-PORT", "80,443,8000-8080")),
+            bind(Predicate("SRC-PORT", "53")),
+            bind(Predicate("NETWORK", "udp")),
+        ],
+        dialect="surge",
+    )
+    res = ruleset.render_result("dae", "direct")
+    assert res.issues == ()
+    assert res.content.splitlines() == [
+        "domain(geosite:cn) -> direct",
+        "dip(geoip:cn) -> direct",
+        "sip(geoip:private) -> direct",
+        "sip(192.168.1.1/32) -> direct",
+        "sip(10.0.0.0/8) -> direct",
+        "dport(80, 443, 8000-8080) -> direct",
+        "sport(53) -> direct",
+        "l4proto(udp) -> direct",
+    ]
