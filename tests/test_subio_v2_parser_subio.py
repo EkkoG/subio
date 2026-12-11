@@ -724,3 +724,115 @@ def test_subio_native_format_constructs_every_public_protocol():
 def test_subio_parser_rejects_non_string_content():
     with pytest.raises(ValueError, match="Invalid content type"):
         SubioParser().parse_result(123)
+
+
+def test_subio_native_pqc_reality_xhttp_snell_v6_and_amnezia_v3_fields():
+    doc = {
+        "version": 2,
+        "nodes": [
+            {
+                "name": "vless-pqc",
+                "type": "vless",
+                "server": "vless.example.com",
+                "port": 443,
+                "uuid": "00000000-0000-0000-0000-000000000001",
+                "flow": "xtls-rprx-vision",
+                "encryption": "mlkem768x25519plus.native.0rtt.key",
+                "tls": {
+                    "enabled": True,
+                    "server_name": "www.example.com",
+                    "reality_opts": {
+                        "public_key": "dwrjY6KiAMPxKdlF7T4AWFXXBtsxeHCXtBQYeCOdZV4",
+                        "short_id": "0123",
+                        "support_x25519mlkem768": True,
+                        "mldsa65_verify": "mldsa-key",
+                        "spider_x": "/spider",
+                    },
+                },
+                "transport": {
+                    "network": "xhttp",
+                    "path": "/xhttp",
+                    "xhttp_mode": "auto",
+                    "xhttp_extra": {"xmux": {"maxConcurrency": "16-32"}},
+                },
+            },
+            {
+                "name": "snell-v6",
+                "type": "snell",
+                "server": "snell.example.com",
+                "port": 443,
+                "psk": "snell-psk-1234",
+                "version": 6,
+                "mode": "unshaped",
+                "userkey": "alice-key",
+            },
+            {
+                "name": "ss-uot",
+                "type": "shadowsocks",
+                "server": "ss.example.com",
+                "port": 8388,
+                "cipher": "aes-256-gcm",
+                "password": "secret",
+                "udp_over_tcp": True,
+                "udp_over_tcp_version": 2,
+            },
+            {
+                "name": "wg-amnezia-v3",
+                "type": "wireguard",
+                "server": "wg.example.com",
+                "port": 51820,
+                "private_key": "priv",
+                "public_key": "pub",
+                "amnezia_wg_option": {
+                    "version": 3,
+                    "header_protection_key": "hpk",
+                    "content_padding_addition": "16-64",
+                    "rekey_after_time": "120",
+                    "random_trailers": True,
+                    "disable_cookies": True,
+                },
+            },
+        ],
+    }
+    parsed = SubioParser(source_kind="local").parse_result(json.dumps(doc))
+    assert parsed.issues == []
+    assert len(parsed.nodes) == 4
+    vless = parsed.nodes[0]
+    assert vless.encryption == "mlkem768x25519plus.native.0rtt.key"
+    assert vless.tls.reality_opts["support-x25519mlkem768"] is True
+    assert vless.tls.reality_opts["mldsa65-verify"] == "mldsa-key"
+    assert vless.transport.xhttp_extra == {"xmux": {"maxConcurrency": "16-32"}}
+    assert parsed.nodes[1].userkey == "alice-key"
+    assert parsed.nodes[2].udp_over_tcp is True and parsed.nodes[2].udp_over_tcp_version == 2
+    assert parsed.nodes[3].amnezia_wg_option["random-trailers"] is True
+
+    invalid = {
+        "version": 2,
+        "nodes": [
+            {
+                "name": "bad-snell-userkey",
+                "type": "snell",
+                "server": "snell.example.com",
+                "port": 443,
+                "psk": "snell-psk-1234",
+                "version": 5,
+                "userkey": "alice-key",
+            },
+            {
+                "name": "bad-tt",
+                "type": "trusttunnel",
+                "server": "tt.example.com",
+                "port": 443,
+                "username": "u",
+                "password": "p",
+                "client_random_auth_key": "aa",
+                "client_random_prefix": "bb",
+            },
+        ],
+    }
+    bad_parsed = SubioParser(source_kind="local").parse_result(json.dumps(invalid))
+    assert bad_parsed.nodes == []
+    assert {issue.field for issue in bad_parsed.issues} == {
+        "nodes[0].userkey",
+        "nodes[1].client_random_prefix",
+    }

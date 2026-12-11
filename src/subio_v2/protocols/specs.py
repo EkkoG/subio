@@ -57,7 +57,10 @@ from subio_v2.protocols.validators import (
 ANYTLS_SPEC = ProtocolSpec(
     protocol=Protocol.ANYTLS, required_fields=("password",), node_class=AnyTLSNode,
     user_override_fields=frozenset({"server", "port", "password"}),
-    terminal_native_fields=frozenset({"idle_session_check_interval", "idle_session_timeout", "min_idle_session", "password", "reuse", "tls"}),
+    terminal_native_fields=frozenset({
+        "client_metadata", "idle_session_check_interval", "idle_session_timeout",
+        "min_idle_session", "password", "reuse", "smux", "tls",
+    }),
 )
 DIRECT_SPEC = ProtocolSpec(
     protocol=Protocol.DIRECT, node_class=DirectNode, requires_endpoint=False,
@@ -89,12 +92,18 @@ HYSTERIA2_SPEC = ProtocolSpec(
     protocol=Protocol.HYSTERIA2, required_fields=("password",), node_class=Hysteria2Node,
     validator=validate_hysteria2,
     user_override_fields=frozenset({"server", "port", "password", "obfs_password"}),
-    terminal_native_fields=frozenset({"down", "hop_interval", "obfs", "obfs_password", "password", "ports", "smux", "tls", "up"}),
+    terminal_native_fields=frozenset({
+        "down", "handshake_timeout", "hop_interval", "obfs", "obfs_password",
+        "password", "ports", "smux", "tls", "up",
+    }),
 )
 JUICITY_SPEC = ProtocolSpec(
     protocol=Protocol.JUICITY, required_fields=("uuid", "password"), node_class=JuicityNode,
     user_override_fields=frozenset({"server", "port", "uuid", "password"}),
-    terminal_native_fields=frozenset({"password", "tls", "uuid"}),
+    terminal_native_fields=frozenset({
+        "congestion_controller", "hop_interval", "password",
+        "pinned_certchain_sha256", "ports", "tls", "uuid",
+    }),
 )
 MASQUE_SPEC = ProtocolSpec(
     protocol=Protocol.MASQUE, node_class=MasqueNode, validator=validate_masque,
@@ -116,7 +125,7 @@ MIERU_SPEC = ProtocolSpec(
 NAIVE_SPEC = ProtocolSpec(
     protocol=Protocol.NAIVE, node_class=NaiveNode,
     user_override_fields=frozenset({"server", "port", "username", "password"}),
-    terminal_native_excluded_fields=frozenset({"username", "password", "tls"}),
+    terminal_native_excluded_fields=frozenset({"username", "password", "quic", "insecure_concurrency", "tls"}),
     native_public=False,
 )
 OPENCONNECT_SPEC = ProtocolSpec(
@@ -134,7 +143,7 @@ OPENVPN_SPEC = ProtocolSpec(
         "auth", "ca", "certificate", "cipher", "comp_lzo", "data_ciphers", "data_ciphers_fallback",
         "dev", "dns_servers", "handshake_timeout", "key_direction", "mtu", "password", "peer_info",
         "ping", "ping_restart", "private_key", "proto", "remote_dns_resolve", "smux", "tls_auth",
-        "tls_crypt", "tls_crypt_v2", "username",
+        "tls_crypt", "tls_crypt_v2", "tran_window", "username",
     }),
 )
 REJECT_SPEC = ProtocolSpec(
@@ -159,7 +168,10 @@ SHADOWQUIC_SPEC = ProtocolSpec(
 SHADOWSOCKS_SPEC = ProtocolSpec(
     protocol=Protocol.SHADOWSOCKS, required_fields=("cipher",), node_class=ShadowsocksNode, validator=validate_shadowsocks,
     user_override_fields=frozenset({"server", "port", "cipher", "password"}),
-    terminal_native_fields=frozenset({"cipher", "obfs_uri", "password", "plugin", "plugin_opts", "smux", "udp_port"}),
+    terminal_native_fields=frozenset({
+        "cipher", "obfs_uri", "password", "plugin", "plugin_opts", "smux",
+        "udp_over_tcp", "udp_over_tcp_version", "udp_port",
+    }),
 )
 SHADOWSOCKSR_SPEC = ProtocolSpec(
     protocol=Protocol.SHADOWSOCKSR, required_fields=("cipher", "password"), node_class=ShadowsocksRNode,
@@ -175,8 +187,11 @@ SHADOWTLS_SPEC = ProtocolSpec(
 SNELL_SPEC = ProtocolSpec(
     protocol=Protocol.SNELL, required_fields=("psk",), node_class=SnellNode,
     validator=validate_snell,
-    user_override_fields=frozenset({"server", "port", "psk"}),
-    terminal_native_fields=frozenset({"mode", "obfs", "obfs_host", "obfs_opts", "obfs_uri", "psk", "reuse", "smux", "tls", "udp_port", "version"}),
+    user_override_fields=frozenset({"server", "port", "psk", "userkey"}),
+    terminal_native_fields=frozenset({
+        "mode", "obfs", "obfs_host", "obfs_opts", "obfs_uri", "psk", "reuse",
+        "smux", "tls", "udp_port", "userkey", "version",
+    }),
 )
 SOCKS5_SPEC = ProtocolSpec(
     protocol=Protocol.SOCKS5, node_class=Socks5Node,
@@ -220,7 +235,8 @@ TRUSTTUNNEL_SPEC = ProtocolSpec(
     node_class=TrustTunnelNode, validator=validate_trusttunnel,
     user_override_fields=frozenset({"server", "port", "username", "password"}),
     terminal_native_fields=frozenset({
-        "bbr_profile", "congestion_controller", "cwnd", "headers", "health_check",
+        "bbr_profile", "client_random_auth_key", "client_random_prefix",
+        "congestion_controller", "cwnd", "headers", "health_check",
         "max_connections", "max_streams", "min_streams", "password", "quic", "smux", "tls",
         "username", "websocket",
     }),
@@ -233,7 +249,7 @@ TUIC_SPEC = ProtocolSpec(
 VLESS_SPEC = ProtocolSpec(
     protocol=Protocol.VLESS, required_fields=("uuid",), node_class=VlessNode,
     user_override_fields=frozenset({"server", "port", "uuid"}),
-    terminal_native_fields=frozenset({"flow", "packet_encoding", "smux", "tls", "transport", "uuid"}),
+    terminal_native_fields=frozenset({"encryption", "flow", "packet_encoding", "smux", "tls", "transport", "uuid"}),
 )
 VMESS_SPEC = ProtocolSpec(
     protocol=Protocol.VMESS, required_fields=("uuid",), node_class=VmessNode,

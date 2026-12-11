@@ -96,6 +96,11 @@ def validate_snell(node: Node) -> list[NodeValidationError]:
         errors.append(NodeValidationError("udp_port", f"Snell version {version} does not support udp-port"))
     if node.mode and version != 6:
         errors.append(NodeValidationError("mode", "Snell mode is only supported by version 6"))
+    if node.userkey is not None:
+        if version != 6:
+            errors.append(NodeValidationError("userkey", "Snell userkey is only supported by version 6"))
+        elif len(node.userkey.encode("utf-8")) > 255:
+            errors.append(NodeValidationError("userkey", "Snell userkey must not exceed 255 UTF-8 bytes"))
     return errors
 
 
@@ -227,9 +232,12 @@ def validate_shadowquic(node: Node) -> list[NodeValidationError]:
 
 def validate_shadowsocks(node: Node) -> list[NodeValidationError]:
     assert isinstance(node, ShadowsocksNode)
+    errors: list[NodeValidationError] = []
     if node.cipher != "none" and not node.password:
-        return [NodeValidationError("password", "Required field 'password' is missing")]
-    return []
+        errors.append(NodeValidationError("password", "Required field 'password' is missing"))
+    if node.udp_over_tcp_version is not None and node.udp_over_tcp_version not in {1, 2}:
+        errors.append(NodeValidationError("udp_over_tcp_version", "Shadowsocks udp-over-tcp-version must be 1 or 2"))
+    return errors
 
 
 def validate_ssh(node: Node) -> list[NodeValidationError]:
@@ -282,6 +290,11 @@ def validate_trusttunnel(node: Node) -> list[NodeValidationError]:
         errors.append(NodeValidationError("max_streams", "Trust Tunnel max-streams conflicts with max-connections/min-streams"))
     if node.quic and node.websocket:
         errors.append(NodeValidationError("websocket", "Trust Tunnel QUIC and WebSocket modes conflict"))
+    if node.client_random_auth_key and node.client_random_prefix:
+        errors.append(NodeValidationError(
+            "client_random_prefix",
+            "Trust Tunnel client-random-auth-key and client-random-prefix are mutually exclusive",
+        ))
     return errors
 
 

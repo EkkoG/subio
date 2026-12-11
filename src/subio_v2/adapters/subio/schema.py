@@ -54,8 +54,17 @@ _F = PublicMappingField
 _HTTP_HEADER_VALUE = str | list[str]
 
 _AMNEZIA_FIELDS = {
-    **{k: _F(int) for k in ("jc", "jmin", "jmax", "s1", "s2", "s3", "s4", "itime")},
+    **{k: _F(int) for k in ("version", "jc", "jmin", "jmax", "s1", "s2", "s3", "s4", "itime")},
     **{k: _F(str) for k in ("h1", "h2", "h3", "h4", "i1", "i2", "i3", "i4", "i5", "j1", "j2", "j3")},
+    "header_protection_key": _F(str, target_key="header-protection-key"),
+    "content_padding_addition": _F(str, target_key="content-padding-addition"),
+    "rekey_after_time": _F(str, target_key="rekey-after-time"),
+    "rekey_timeout": _F(str, target_key="rekey-timeout"),
+    "reject_after_time": _F(str, target_key="reject-after-time"),
+    "keepalive_timeout": _F(str, target_key="keepalive-timeout"),
+    "max_handshake_attempts": _F(str, target_key="max-handshake-attempts"),
+    "random_trailers": _F(bool, target_key="random-trailers"),
+    "disable_cookies": _F(bool, target_key="disable-cookies"),
 }
 _KCPTUN_INTEGER_FIELDS = {
     k: _F(int) for k in (
@@ -82,9 +91,13 @@ _SHARED_OBFS_FIELDS = {
 
 PUBLIC_MAPPING_SPECS: dict[str, PublicMappingSpec] = {
     "HttpHeaders": PublicMappingSpec(fields={}, additional_value_type=_HTTP_HEADER_VALUE),
+    "XHTTPExtraOptions": PublicMappingSpec(fields={}, additional_value_type=Any),
     "RealityOptions": PublicMappingSpec(fields={
         "public_key": _F(str, target_key="public-key", required=True),
         "short_id": _F(str, target_key="short-id"),
+        "support_x25519mlkem768": _F(bool, target_key="support-x25519mlkem768"),
+        "mldsa65_verify": _F(str, target_key="mldsa65-verify"),
+        "spider_x": _F(str, target_key="spider-x"),
     }),
     "ECHOptions": PublicMappingSpec(fields={
         "enable": _F(bool),
@@ -115,6 +128,7 @@ PUBLIC_MAPPING_FIELDS: dict[tuple[type, str], str] = {
     (TLSSettings, "reality_opts"): "RealityOptions",
     (TLSSettings, "ech_opts"): "ECHOptions",
     (TransportSettings, "headers"): "HttpHeaders",
+    (TransportSettings, "xhttp_extra"): "XHTTPExtraOptions",
     (SmuxSettings, "brutal_opts"): "BrutalOptions",
     (ShadowsocksNode, "plugin_opts"): "ShadowsocksPluginOptions",
     (WireguardNode, "amnezia_wg_option"): "AmneziaWGOptions",
@@ -128,6 +142,7 @@ PUBLIC_FIELD_ENUMS: dict[tuple[type, str], tuple[Any, ...]] = {
     (SmuxSettings, "protocol"): ("smux", "yamux", "h2mux"),
     (ShadowTLSSettings, "version"): (1, 2, 3),
     (ShadowsocksNode, "plugin"): ("obfs", "v2ray-plugin", "shadow-tls", "restls", "jls", "gost-plugin", "kcptun"),
+    (ShadowsocksNode, "udp_over_tcp_version"): (1, 2),
     (SnellNode, "version"): (1, 2, 3, 4, 5, 6),
     (TUICNode, "version"): TUIC_VERSIONS,
 }

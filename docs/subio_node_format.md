@@ -164,15 +164,16 @@ early_data_header_name = "Sec-WebSocket-Protocol"
 <!-- nested-fields:TransportSettings -->
 | 字段 | 类型 | 省略时 | 说明 |
 |---|---|---|---|
-| `network` | string enum | `tcp` | `tcp`、`ws`、`http`、`h2`、`grpc`、`xhttp` |
-| `path` | string 或 string[] | `null` | WS/H2/XHTTP path；HTTP 可使用 path 数组 |
+| `network` | string enum | `tcp` | `tcp`、`ws`、`http`、`h2`、`grpc`、`xhttp`、`httpupgrade` |
+| `path` | string 或 string[] | `null` | WS/H2/XHTTP/HTTPUpgrade path；HTTP 可使用 path 数组 |
 | `headers` | object | `null` | header 名到 string 或 string[] 的映射 |
-| `host` | string 或 string[] | `null` | H2/XHTTP host |
+| `host` | string 或 string[] | `null` | H2/XHTTP/HTTPUpgrade host |
 | `method` | string | `GET` | HTTP transport 方法 |
 | `grpc_service_name` | string | `null` | gRPC service name |
 | `grpc_mode` | string enum | `null` | `gun` 或 `multi`；仅用于 gRPC |
 | `grpc_authority` | string | `null` | gRPC `:authority`；不推断为 SNI |
 | `xhttp_mode` | string | `null` | XHTTP mode |
+| `xhttp_extra` | object | `null` | XHTTP 扩展参数对象（XMUX/padding/placement/download 等） |
 | `max_early_data` | integer | `null` | WebSocket early data 最大字节数 |
 | `early_data_header_name` | string | `null` | WebSocket early data header 名 |
 <!-- /nested-fields -->
@@ -248,6 +249,9 @@ down = 100
 |---|---|---|---|
 | `public_key` | string | 是 | Reality 公钥 |
 | `short_id` | string | 否 | Reality short id |
+| `support_x25519mlkem768` | boolean | 否 | 启用 X25519MLKEM768 混合密钥交换 |
+| `mldsa65_verify` | string | 否 | Reality ML-DSA-65 服务端签名校验公钥 |
+| `spider_x` | string | 否 | Reality spider path |
 
 `tls.ech_opts`：
 
@@ -259,8 +263,9 @@ down = 100
 
 WireGuard `amnezia_wg_option`：
 
-- integer：`jc`、`jmin`、`jmax`、`s1`、`s2`、`s3`、`s4`、`itime`；
-- string：`h1`、`h2`、`h3`、`h4`、`i1`、`i2`、`i3`、`i4`、`i5`、`j1`、`j2`、`j3`。
+- integer：`version`、`jc`、`jmin`、`jmax`、`s1`、`s2`、`s3`、`s4`、`itime`；
+- string：`h1`、`h2`、`h3`、`h4`、`i1`、`i2`、`i3`、`i4`、`i5`、`j1`、`j2`、`j3`、`header_protection_key`、`content_padding_addition`、`rekey_after_time`、`rekey_timeout`、`reject_after_time`、`keepalive_timeout`、`max_handshake_attempts`；
+- boolean：`random_trailers`、`disable_cookies`。
 
 Shadowsocks `plugin_opts` 的允许字段：
 
@@ -372,6 +377,8 @@ TLS 默认启用；写 `[nodes.tls]` 时不需要重复写 `enabled = true`。
 | `idle_session_check_interval` | integer | `null` | 空闲会话检查间隔 |
 | `idle_session_timeout` | integer | `null` | 空闲会话超时 |
 | `min_idle_session` | integer | `null` | 最小空闲会话数 |
+| `client_metadata` | string | `null` | 客户端元数据字符串 |
+| `smux` | object | 禁用 | sing-mux 设置 |
 <!-- /protocol-fields -->
 
 可按用户覆盖：`password`、`port`、`server`。
@@ -569,6 +576,7 @@ TLS 默认启用。配置 `obfs` 时应同时配置 `obfs_password`；目标 cod
 | `down` | string | `null` | 下行速率表达式 |
 | `obfs` | string | `null` | 混淆模式 |
 | `obfs_password` | string | `null` | 混淆密码 |
+| `handshake_timeout` | integer | `null` | 握手超时秒数 |
 | `tls` | object | `enabled = true` | TLS 设置 |
 | `smux` | object | 禁用 | sing-mux 设置 |
 <!-- /protocol-fields -->
@@ -601,6 +609,10 @@ TLS 默认启用。当前协议 codec 来自 Stash 节点格式；输出到其�
 |---|---|---|---|
 | `uuid` | string | 空字符串（校验失败） | 必填 UUID |
 | `password` | string | 空字符串（校验失败） | 必填密码 |
+| `ports` | string | `null` | 端口跳跃表达式 |
+| `hop_interval` | integer | `null` | 端口跳跃间隔 |
+| `congestion_controller` | string | `null` | 拥塞控制器 |
+| `pinned_certchain_sha256` | string | `null` | 服务端证书链 SHA-256 固定值 |
 | `tls` | object | `enabled = true` | TLS 设置 |
 <!-- /protocol-fields -->
 
@@ -771,6 +783,7 @@ tls_crypt = "-----BEGIN OpenVPN Static key V1-----..."
 | `ping` | integer | `0` | ping 间隔 |
 | `ping_restart` | integer | `0` | ping-restart 超时 |
 | `handshake_timeout` | integer | `0` | 握手超时 |
+| `tran_window` | integer | `3600` | 旧数据密钥保留时间窗口 |
 | `mtu` | integer | `1500` | 隧道 MTU |
 | `remote_dns_resolve` | boolean | `false` | 远程 DNS 解析 |
 | `dns_servers` | string[] | `null` | DNS 服务器 |
@@ -914,6 +927,8 @@ headers = { User-Agent = "SubIO" }
 | `cipher` | string | `chacha20-ietf-poly1305` | cipher 名；必须被目标支持 |
 | `password` | string | 空字符串 | 除 `cipher = "none"` 外必填 |
 | `udp_port` | integer | `null` | 独立 UDP 端口 |
+| `udp_over_tcp` | boolean | `false` | 启用 UDP over TCP |
+| `udp_over_tcp_version` | integer enum | `null` | `1` 或 `2` |
 | `obfs_uri` | string | `null` | Surge obfs URI；需要同时设置 `plugin = "obfs"` |
 | `plugin` | string enum | `null` | 见 4.6 的七种 plugin |
 | `plugin_opts` | object | `null` | 严格 plugin 参数对象 |
@@ -990,6 +1005,7 @@ Snell version 接受 `1..6`；平台支持范围不同。`udp_port` 仅适用于
 | `reuse` | boolean | `null` | 连接复用开关；只在部分版本生效 |
 | `udp_port` | integer | `null` | 独立 UDP 端口 |
 | `mode` | string | `null` | Snell v6 mode：`default`、`unshaped`、`unsafe-raw` |
+| `userkey` | string | `null` | Snell v6 userkey（不超过 255 UTF-8 字节） |
 | `obfs` | string | `null` | 简单 obfs mode |
 | `obfs_host` | string | `null` | 简单 obfs host |
 | `obfs_uri` | string | `null` | Surge obfs URI；需要同时设置 `obfs` |
@@ -998,7 +1014,7 @@ Snell version 接受 `1..6`；平台支持范围不同。`udp_port` 仅适用于
 | `smux` | object | 禁用 | sing-mux 设置 |
 <!-- /protocol-fields -->
 
-可按用户覆盖：`port`、`psk`、`server`。
+可按用户覆盖：`port`、`psk`、`server`、`userkey`。
 
 ### 6.18 `socks5`
 
@@ -1242,6 +1258,8 @@ TLS 默认启用。`quic` 与 `websocket` 不能同时为 true。`max_streams` �
 | `bbr_profile` | string | `null` | BBR profile |
 | `max_connections` | integer | `null` | 最大连接数 |
 | `min_streams` | integer | `null` | 打开新连接前的最小流数 |
+| `client_random_auth_key` | string | `null` | Surge ClientRandom 认证密钥 |
+| `client_random_prefix` | string | `null` | Surge ClientRandom 前缀（与 `client_random_auth_key` 互斥） |
 | `tls` | object | `enabled = true` | TLS 设置 |
 | `smux` | object | 禁用 | sing-mux 设置 |
 <!-- /protocol-fields -->
@@ -1328,6 +1346,7 @@ short_id = "0123456789abcdef"
 |---|---|---|---|
 | `uuid` | string | 空字符串（校验失败） | 必填 UUID |
 | `flow` | string | `null` | VLESS flow，例如 `xtls-rprx-vision` |
+| `encryption` | string | `null` | VLESS Encryption（如 `mlkem768x25519plus...`） |
 | `tls` | object | 禁用 | TLS/Reality 设置 |
 | `transport` | object | `network = "tcp"` | 传输层设置 |
 | `smux` | object | 禁用 | sing-mux 设置 |

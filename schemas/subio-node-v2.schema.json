@@ -3,6 +3,12 @@
     "AmneziaWGOptions": {
       "additionalProperties": false,
       "properties": {
+        "content_padding_addition": {
+          "type": "string"
+        },
+        "disable_cookies": {
+          "type": "boolean"
+        },
         "h1": {
           "type": "string"
         },
@@ -13,6 +19,9 @@
           "type": "string"
         },
         "h4": {
+          "type": "string"
+        },
+        "header_protection_key": {
           "type": "string"
         },
         "i1": {
@@ -51,6 +60,24 @@
         "jmin": {
           "type": "integer"
         },
+        "keepalive_timeout": {
+          "type": "string"
+        },
+        "max_handshake_attempts": {
+          "type": "string"
+        },
+        "random_trailers": {
+          "type": "boolean"
+        },
+        "reject_after_time": {
+          "type": "string"
+        },
+        "rekey_after_time": {
+          "type": "string"
+        },
+        "rekey_timeout": {
+          "type": "string"
+        },
         "s1": {
           "type": "integer"
         },
@@ -61,6 +88,9 @@
           "type": "integer"
         },
         "s4": {
+          "type": "integer"
+        },
+        "version": {
           "type": "integer"
         }
       },
@@ -116,11 +146,20 @@
     "RealityOptions": {
       "additionalProperties": false,
       "properties": {
+        "mldsa65_verify": {
+          "type": "string"
+        },
         "public_key": {
           "type": "string"
         },
         "short_id": {
           "type": "string"
+        },
+        "spider_x": {
+          "type": "string"
+        },
+        "support_x25519mlkem768": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -522,7 +561,8 @@
             "http",
             "h2",
             "grpc",
-            "xhttp"
+            "xhttp",
+            "httpupgrade"
           ],
           "type": "string"
         },
@@ -538,6 +578,9 @@
               "type": "array"
             }
           ]
+        },
+        "xhttp_extra": {
+          "$ref": "#/$defs/XHTTPExtraOptions"
         },
         "xhttp_mode": {
           "type": "string"
@@ -581,6 +624,13 @@
       ],
       "type": "object"
     },
+    "XHTTPExtraOptions": {
+      "additionalProperties": {
+        "$ref": "#/$defs/jsonValue"
+      },
+      "properties": {},
+      "type": "object"
+    },
     "jsonValue": {
       "anyOf": [
         {
@@ -620,6 +670,9 @@
           {
             "additionalProperties": false,
             "properties": {
+              "client_metadata": {
+                "type": "string"
+              },
               "dialer_proxy": {
                 "type": "string"
               },
@@ -678,6 +731,9 @@
               },
               "shadow_tls": {
                 "$ref": "#/$defs/ShadowTLSSettings"
+              },
+              "smux": {
+                "$ref": "#/$defs/SmuxSettings"
               },
               "surge_options": {
                 "$ref": "#/$defs/SurgePolicyOptions"
@@ -1294,6 +1350,9 @@
               "down": {
                 "type": "string"
               },
+              "handshake_timeout": {
+                "type": "integer"
+              },
               "hop_interval": {
                 "type": "integer"
               },
@@ -1416,8 +1475,14 @@
           {
             "additionalProperties": false,
             "properties": {
+              "congestion_controller": {
+                "type": "string"
+              },
               "dialer_proxy": {
                 "type": "string"
+              },
+              "hop_interval": {
+                "type": "integer"
               },
               "interface_name": {
                 "type": "string"
@@ -1441,8 +1506,14 @@
               "password": {
                 "type": "string"
               },
+              "pinned_certchain_sha256": {
+                "type": "string"
+              },
               "port": {
                 "type": "integer"
+              },
+              "ports": {
+                "type": "string"
               },
               "routing_mark": {
                 "type": "integer"
@@ -1970,6 +2041,9 @@
               "tls_crypt_v2": {
                 "type": "string"
               },
+              "tran_window": {
+                "type": "integer"
+              },
               "type": {
                 "const": "openvpn"
               },
@@ -2442,6 +2516,16 @@
               "udp": {
                 "type": "boolean"
               },
+              "udp_over_tcp": {
+                "type": "boolean"
+              },
+              "udp_over_tcp_version": {
+                "enum": [
+                  1,
+                  2
+                ],
+                "type": "integer"
+              },
               "udp_port": {
                 "type": "integer"
               },
@@ -2698,6 +2782,9 @@
               "udp_port": {
                 "type": "integer"
               },
+              "userkey": {
+                "type": "string"
+              },
               "users": {
                 "additionalProperties": {
                   "additionalProperties": false,
@@ -2720,6 +2807,9 @@
                           "type": "array"
                         }
                       ]
+                    },
+                    "userkey": {
+                      "type": "string"
                     }
                   },
                   "type": "object"
@@ -3399,6 +3489,12 @@
               "bbr_profile": {
                 "type": "string"
               },
+              "client_random_auth_key": {
+                "type": "string"
+              },
+              "client_random_prefix": {
+                "type": "string"
+              },
               "congestion_controller": {
                 "type": "string"
               },
@@ -3672,6 +3768,9 @@
             "additionalProperties": false,
             "properties": {
               "dialer_proxy": {
+                "type": "string"
+              },
+              "encryption": {
                 "type": "string"
               },
               "flow": {

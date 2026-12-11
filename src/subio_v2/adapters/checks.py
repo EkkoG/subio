@@ -221,11 +221,22 @@ def grpc_parameters(node: Node, *, unsupported_target: str | None = None) -> lis
 
 def vless_security_requirements(node: Node) -> list[IssueDraft]:
     issues: list[IssueDraft] = []
-    if node.flow and (not node.tls.enabled or node.transport.network_value != "tcp"):
-        issues.append(IssueDraft(
-            IssueSeverity.ERROR, "VLESS Vision requires TCP with TLS or REALITY", "flow",
-            code="conversion.unsupported-field-combination",
-        ))
+    encryption = getattr(node, "encryption", None)
+    has_vless_encryption = bool(encryption) and encryption != "none"
+    network = node.transport.network_value
+    if node.flow:
+        if has_vless_encryption:
+            if network not in {"tcp", "ws", "httpupgrade", "xhttp"}:
+                issues.append(IssueDraft(
+                    IssueSeverity.ERROR,
+                    "VLESS Vision with VLESS Encryption requires TCP, WebSocket, HTTPUpgrade, or XHTTP",
+                    "flow", code="conversion.unsupported-field-combination",
+                ))
+        elif not node.tls.enabled or network != "tcp":
+            issues.append(IssueDraft(
+                IssueSeverity.ERROR, "VLESS Vision requires TCP with TLS or REALITY", "flow",
+                code="conversion.unsupported-field-combination",
+            ))
     if node.tls.reality_opts and not node.tls.reality_opts.get("public-key"):
         issues.append(IssueDraft(
             IssueSeverity.ERROR, "VLESS REALITY requires a public key",

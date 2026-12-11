@@ -23,7 +23,7 @@ GRPC_MODES = ("gun", "multi")
 TUIC_VERSIONS = (4, 5)
 TRANSPORT_OPTION_ATTRS = (
     "path", "headers", "host", "method", "grpc_service_name",
-    "grpc_mode", "grpc_authority", "xhttp_mode",
+    "grpc_mode", "grpc_authority", "xhttp_mode", "xhttp_extra",
     "max_early_data", "early_data_header_name",
 )
 
@@ -80,6 +80,7 @@ class Network(StrEnum):
     H2 = "h2"
     GRPC = "grpc"
     XHTTP = "xhttp"
+    HTTPUPGRADE = "httpupgrade"
 
 
 class HttpVariant(StrEnum):
@@ -161,7 +162,7 @@ class TLSSettings(_IRModel):
     alpn: Optional[List[StrictStr]] = None
     skip_cert_verify: StrictBool = False
     client_fingerprint: Optional[StrictStr] = None
-    reality_opts: Optional[Dict[StrictStr, StrictStr]] = None
+    reality_opts: Optional[Dict[StrictStr, Union[StrictStr, StrictBool]]] = None
     ech_opts: Optional[Dict[StrictStr, Any]] = None
     certificate: Optional[StrictStr] = None
     private_key: Optional[StrictStr] = Field(default=None, repr=False)
@@ -201,7 +202,8 @@ class TransportSettings(_IRModel):
         "http": frozenset({"method", "path", "headers"}),
         "h2": frozenset({"host", "path"}),
         "grpc": frozenset({"grpc_service_name", "grpc_mode", "grpc_authority"}),
-        "xhttp": frozenset({"xhttp_mode", "path", "host", "headers"}),
+        "xhttp": frozenset({"xhttp_mode", "path", "host", "headers", "xhttp_extra"}),
+        "httpupgrade": frozenset({"path", "host", "headers"}),
     })
 
     network: _NetworkField = Network.TCP
@@ -213,6 +215,7 @@ class TransportSettings(_IRModel):
     grpc_mode: Optional[StrictStr] = None
     grpc_authority: Optional[StrictStr] = None
     xhttp_mode: Optional[StrictStr] = None
+    xhttp_extra: Optional[Dict[StrictStr, Any]] = Field(default=None, repr=False)
     max_early_data: Optional[StrictInt] = None
     early_data_header_name: Optional[StrictStr] = None
     extra: Dict[StrictStr, Dict[StrictStr, Any]] = Field(default_factory=dict, repr=False)
@@ -233,7 +236,7 @@ class TransportSettings(_IRModel):
         value = getattr(self, attr)
         if attr == "method":
             return value not in {None, "GET"}
-        return bool(value) if attr in {"headers", "host"} else value is not None
+        return bool(value) if attr in {"headers", "host", "xhttp_extra"} else value is not None
 
     def non_default_attrs(self, *, exclude: Collection[str] = ()) -> tuple[str, ...]:
         return tuple(attr for attr in TRANSPORT_OPTION_ATTRS if attr not in exclude and self.is_non_default_attr(attr))
@@ -305,6 +308,8 @@ class ShadowsocksNode(BaseNode):
     cipher: StrictStr = "chacha20-ietf-poly1305"
     password: StrictStr = Field(default="", repr=False)
     udp_port: Optional[StrictInt] = None
+    udp_over_tcp: StrictBool = False
+    udp_over_tcp_version: Optional[StrictInt] = None
     plugin: Optional[StrictStr] = None
     plugin_opts: Optional[Dict[StrictStr, Any]] = Field(default=None, repr=False)
     obfs_uri: Optional[StrictStr] = None
@@ -339,6 +344,7 @@ class VlessNode(BaseNode):
     type: _ProtocolField = Protocol.VLESS
     uuid: StrictStr = Field(default="", repr=False)
     flow: Optional[StrictStr] = None
+    encryption: Optional[StrictStr] = Field(default=None, repr=False)
     tls: TLSSettings = Field(default_factory=TLSSettings)
     transport: TransportSettings = Field(default_factory=TransportSettings)
     smux: SmuxSettings = Field(default_factory=SmuxSettings)
@@ -484,6 +490,8 @@ class TrustTunnelNode(BaseNode):
     bbr_profile: Optional[StrictStr] = None
     max_connections: Optional[StrictInt] = None
     min_streams: Optional[StrictInt] = None
+    client_random_auth_key: Optional[StrictStr] = Field(default=None, repr=False)
+    client_random_prefix: Optional[StrictStr] = Field(default=None, repr=False)
     tls: TLSSettings = Field(default_factory=lambda: TLSSettings(enabled=True))
     smux: SmuxSettings = Field(default_factory=SmuxSettings)
 
@@ -561,6 +569,7 @@ class OpenVPNNode(BaseNode):
     ping: StrictInt = 0
     ping_restart: StrictInt = 0
     handshake_timeout: StrictInt = 0
+    tran_window: StrictInt = 3600
     mtu: StrictInt = 1500
     remote_dns_resolve: StrictBool = False
     dns_servers: Optional[List[StrictStr]] = None
@@ -622,12 +631,16 @@ class AnyTLSNode(BaseNode):
     idle_session_check_interval: Optional[StrictInt] = None
     idle_session_timeout: Optional[StrictInt] = None
     min_idle_session: Optional[StrictInt] = None
+    client_metadata: Optional[StrictStr] = None
+    smux: SmuxSettings = Field(default_factory=SmuxSettings)
 
 
 class NaiveNode(BaseNode):
     type: _ProtocolField = Protocol.NAIVE
     username: Optional[StrictStr] = None
     password: Optional[StrictStr] = Field(default=None, repr=False)
+    quic: StrictBool = False
+    insecure_concurrency: Optional[StrictInt] = None
     tls: TLSSettings = Field(default_factory=lambda: TLSSettings(enabled=True))
 
 
@@ -664,6 +677,7 @@ class Hysteria2Node(BaseNode):
     down: Optional[StrictStr] = None
     obfs: Optional[StrictStr] = None
     obfs_password: Optional[StrictStr] = Field(default=None, repr=False)
+    handshake_timeout: Optional[StrictInt] = None
     tls: TLSSettings = Field(default_factory=lambda: TLSSettings(enabled=True))
     smux: SmuxSettings = Field(default_factory=SmuxSettings)
 
@@ -688,6 +702,7 @@ class SnellNode(BaseNode):
     reuse: Optional[StrictBool] = None
     udp_port: Optional[StrictInt] = None
     mode: Optional[StrictStr] = None
+    userkey: Optional[StrictStr] = Field(default=None, repr=False)
     obfs: Optional[StrictStr] = None
     obfs_host: Optional[StrictStr] = None
     obfs_uri: Optional[StrictStr] = None
@@ -712,6 +727,10 @@ class JuicityNode(BaseNode):
     type: _ProtocolField = Protocol.JUICITY
     uuid: StrictStr = Field(default="", repr=False)
     password: StrictStr = Field(default="", repr=False)
+    ports: Optional[StrictStr] = None
+    hop_interval: Optional[StrictInt] = None
+    congestion_controller: Optional[StrictStr] = None
+    pinned_certchain_sha256: Optional[StrictStr] = None
     tls: TLSSettings = Field(default_factory=lambda: TLSSettings(enabled=True))
 
 
