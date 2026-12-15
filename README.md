@@ -1,84 +1,125 @@
 # SubIO v2
 
-把本地节点和远程订阅整理成 Mihomo、Surge、sing-box 等客户端可用的配置。同一份来源可以筛选、改名，
-也可以与其他来源合并，再一次生成多个客户端的配置。
+SubIO 是一个面向多客户端的代理订阅与规则集转换工具。它可以读取本地节点文件或远程订阅，完成过滤、重命名、多来源合并、代理链绑定与多用户分流，并一次性生成 **Mihomo、Stash、Surge、sing-box、dae、v2rayN** 等客户端可直接使用的配置文件或动态 HTTP 订阅。
 
-SubIO 转换代理节点和可独立分享的规则集。DNS、策略组等客户端设置由各目标的模板定义；导入一份客户端配置时，
-SubIO 只提取它支持的节点。
+## 设计原则
 
-[快速开始](#快速开始) · [支持的格式](#支持的格式) · [常用订阅配方](docs/recipes.md) · [HTTP 订阅部署](docs/get_rendering.md)
+- **职责清晰**：SubIO 只转换**代理节点**与平台官方定义的**可独立分享规则集**；DNS、入站端口、策略组、MITM 等客户端配置由各目标的 Jinja2 模板维护。
+- **绝不静默降级**：当目标平台无法忠实表达某个协议版本、传输层、TLS 证书校验或规则语义时，SubIO 会报告精确到字段的结构化错误并默认终止生成，不会悄悄丢弃安全参数。
+- **安全默认**：远程订阅中的本地路径引用与外部命令执行一律阻断；支持 Age（X25519）端到端加解密，日志与报错自动脱敏敏感凭据。
+
+[安装](#安装) · [3 分钟快速开始](#3-分钟快速开始) · [支持格式总览](#支持格式总览) · [CLI 命令速览](#cli-命令速览) · [文档导航](#文档导航)
+
+---
 
 ## 安装
 
-需要 Python 3.11 或更高版本。从 GitHub 安装命令行工具：
+环境要求：**Python 3.11+**。推荐使用 [`uv`](https://docs.astral.sh/uv/) 安装命令行工具：
 
 ```bash
+# 基础 CLI（静态转换、检查、Age 加解密）
 uv tool install git+https://github.com/EkkoG/subio.git
+
+# 如需 HTTP 动态订阅服务（subio serve）与本地 SVG 二维码（subio links --qr）
+uv tool install "subio[server,qr] @ git+https://github.com/EkkoG/subio.git"
 ```
 
-使用 pip 时，在已激活的虚拟环境中运行
-`python -m pip install "subio @ git+https://github.com/EkkoG/subio.git"`。
+使用 `pip` 安装（需先激活虚拟环境）：
 
-## 快速开始
+```bash
+python -m pip install "subio[server,qr] @ git+https://github.com/EkkoG/subio.git"
+```
 
-先用示例节点为 Mihomo 和 Surge 各生成一份配置：
+---
+
+## 3 分钟快速开始
+
+### 1. 初始化项目并试运行
+
+使用内置脚手架创建一个同时输出 Mihomo 与 Surge 配置的项目：
 
 ```bash
 subio init my-subio --target mihomo --target surge
 cd my-subio
+
+# 仅校验配置、节点兼容性与模板，不写任何文件
+subio check
+
+# 本地生成产物到 dist/（跳过远程上传）
 subio convert --dry-run
 ```
 
-生成的文件是 `dist/mihomo.yaml` 和 `dist/surge.conf`。`--dry-run` 会在当前目录写出文件，
-但不会上传；如果配置了远程来源，仍会读取订阅。只想验证配置时，运行 `subio check`，它会检查输入、
-转换和模板，但不写产物。
+运行后会生成 `dist/mihomo.yaml` 与 `dist/surge.conf`。
 
-示例节点只用于验证流程。要实际连接，在 `provider/nodes.toml` 中填入自己的节点信息。已有 Mihomo
-订阅地址时，可以改用它：把 `config.toml` 中原来的 `[[provider]]` 整段替换为下面的内容，并换成你的 URL。
+### 2. 接入你的真实节点或订阅
+
+脚手架默认在 `provider/nodes.toml` 中生成仅供测试的 `.test` 示例节点。你可以直接按 [SubIO v2 节点格式](docs/subio_node_format.md) 编辑该文件，也可以将 `config.toml` 中的 `[[provider]]` 替换为已有远程订阅：
 
 ```toml
 [[provider]]
 name = "entry"
-type = "mihomo"
-url = "https://subscription.example.com/nodes"
+type = "mihomo" # 填写原订阅的格式（如 mihomo、surge、v2rayn、stash、sing-box、subio）
+url = "https://subscription.example.com/your-nodes"
 ```
 
-`name` 保留为 `entry`，这样两个输出都能找到这个来源。`type` 填**原订阅的格式**；输出格式由
-`[[artifact]]` 各自的 `type` 决定。修改后重新运行 `subio convert --dry-run`，把 `dist/` 中
-对应的文件导入客户端。策略组、端口等设置可在 `template/` 中编辑。
+保持 `name = "entry"`，所有引用它的 `[[artifact]]` 就会自动读取该订阅并按各自的目标格式输出。策略组、DNS 等客户端设置在 `template/` 目录下按需调整。
 
-## 支持的格式
+---
 
-| 用途 | 格式 |
-| --- | --- |
-| 节点输入 | Mihomo、Stash、Surge、sing-box、v2rayN 分享链接或订阅、[SubIO v2 节点文件](docs/subio_node_format.md) |
-| 节点输出 | Mihomo、Stash、Surge、sing-box、dae、v2rayN |
-| 可分享规则集输入 | Mihomo / Stash 的 text、YAML、MRS；Surge 的 Rule Set 和 Domain Set；sing-box 的 Source JSON |
+## 支持格式总览
 
-这里列的是格式，具体协议和字段要看[支持矩阵](docs/support_matrix.md)。目标无法保留所需的协议参数
-或规则语义时，SubIO 会报告问题，默认停止生成。sing-box 输出需要 JSON 模板来组合节点与路由规则。
-`clash-meta` 仍是 `mihomo` 的兼容别名；原版 `clash` 已废弃，仍支持其原有格式的输入和输出。
+| 类别 | 支持的平台与格式 |
+| :--- | :--- |
+| **节点输入 (`provider.type`)** | `mihomo`（兼容别名 `clash-meta`）、`stash`、`surge`、`sing-box`、`v2rayn`（分享链接 / Base64 订阅）、[`subio`（原生 v2 节点文件：TOML / YAML / JSON / JSON5）](docs/subio_node_format.md)、`clash`（已废弃，仅保留旧版兼容） |
+| **节点输出 (`artifact.type`)** | `mihomo`、`stash`、`surge`、`sing-box`（通过 JSON 模板组装 `outbounds` / `endpoints`）、`dae`、`v2rayn`、`clash`（已废弃） |
+| **规则集输入 (`ruleset.type`)** | `mihomo` / `stash`（`classical`、`domain`、`ipcidr`；支持 `text`、`yaml`、二进制 `mrs`）、`surge`（`classical` Rule Set、`domain` Domain Set）、`sing-box`（官方 Source JSON v1–v5）；以及本地 `snippet/` 参数化规则片段 |
+| **规则渲染目标** | `mihomo`、`stash`、`surge`、`sing-box`（`route.rules` JSON 数组）、`dae`、`clash` |
 
-## 接下来可以做什么
+各平台具体支持的协议、传输层、TLS 特性及规则转换细节见 **[平台与协议支持矩阵](docs/support_matrix.md)**。
 
-| 需求 | 从这里开始 |
-| --- | --- |
-| 合并多份订阅，筛选、排序或改名 | [多来源配方](docs/recipes.md#多份来源一次生成多种客户端配置) |
-| 用一个节点做入口、另一个做落地 | [代理链配方](docs/recipes.md#机场入口加落地节点) |
-| 给客户端提供可刷新的订阅 URL | [启动 HTTP 渲染服务](docs/get_rendering.md)，再用 [`subio links`](docs/recipes.md#生成订阅链接与本地二维码) 生成链接、受支持的客户端导入 URI 或本地二维码 |
-| 在模板中使用规则集，或配置 Age 和 GitHub Gist | [可运行的示例与配置参考](example/README.md)、[发布与加密配方](docs/recipes.md#发布与加密) |
-| 排查哪些来源或输出有问题 | `subio inspect providers`、`subio inspect artifacts` |
+---
 
-## 从源码运行
+## CLI 命令速览
+
+`CONFIG` 参数省略时，自动在当前目录查找 `config.toml` / `config.yaml` / `config.yml` / `config.json` / `config.json5`。
+
+| 命令 | 用途 |
+| :--- | :--- |
+| `subio init [DIR]` | 创建起始项目（支持 `--preset basic\|merge\|chain`，可重复 `--target mihomo\|surge\|sing-box`） |
+| `subio check [CONFIG]` | 完整执行加载、转换校验与模板渲染，输出文本或 JSON 报告，不写盘、不上传 |
+| `subio convert [CONFIG]` | 生成所有产物到 `dist/` 并执行配置的上传（`--dry-run` 仅本地写盘，支持 `--param NAME=VALUE`） |
+| `subio inspect providers\|artifacts` | 查看各输入源节点数、HTTP 缓存/用量元数据或各输出产物的详细诊断报告 |
+| `subio serve [CONFIG]` | 启动带 URL Token 鉴权与内存热快照刷新的 HTTP 动态订阅服务（需 `subio[server]`） |
+| `subio links [CONFIG] --base-url URL` | 生成 HTTP 订阅链接、Clash/Surge 一键导入 URI 及本地 SVG 二维码（`--qr` 需 `subio[qr]`） |
+| `subio age keygen\|convert\|encrypt\|decrypt` | 生成 Age X25519 密钥对、推导公钥或加解密订阅文件 |
+
+---
+
+## 文档导航
+
+| 文档 | 内容说明 |
+| :--- | :--- |
+| **[文档索引](docs/README.md)** | 全部文档的阅读路径与维护说明 |
+| **[配置、模板与 CLI 参考](docs/configuration.md)** | `config.toml` 全字段说明、`snippet/` 语法、Jinja2 模板 API 与 CLI 参数手册 |
+| **[常见场景配方](docs/recipes.md)** | 多订阅合并、正则改名、地区/协议筛选、落地代理链、多用户分发、Age 加密与 Gist 发布 |
+| **[HTTP 动态订阅服务](docs/get_rendering.md)** | `subio serve` 部署、本地源参数化替换、`Subscription-Userinfo` 流量头与 Nginx 反代安全配置 |
+| **[SubIO 原生节点格式 v2](docs/subio_node_format.md)** | 自建节点首选的 `provider.type = "subio"` 完整字段参考与 29 种协议 TOML 示例 |
+| **[平台与协议支持矩阵](docs/support_matrix.md)** | 各平台基线版本、协议/传输层/TLS/SMUX 支持范围及规则集跨方言降级契约 |
+| **[可运行示例说明](example/README.md)** | 仓库内置离线示例（多平台转换、sing-box 模板、远程 Gist/Age、HTTP 动态渲染）运行指南 |
+| **[架构与开发指南](docs/DEV.md)** | 核心数据流、目录职责、正向字段投影 `FieldProjection`、新增协议清单与测试规范 |
+
+---
+
+## 从源码运行与开发
 
 ```bash
 git clone https://github.com/EkkoG/subio.git
 cd subio
-uv sync
-uv run subio convert example/config.toml --dry-run
-```
+uv sync --dev --extra server --extra qr
 
-示例只读仓库内的样例数据，不需要真实订阅。直接在源码仓库使用 CLI 时，在命令前加 `uv run`。
-更多内容见[文档索引](docs/README.md)和[开发指南](docs/DEV.md)。
+# 运行仓库内置的离线全平台示例
+uv run subio convert example/config.toml --dry-run
+uv run subio convert example/config.singbox-nodes.toml --dry-run
+```
 
 项目灵感来自 [Surgio](https://surgio.js.org/)。

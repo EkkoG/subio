@@ -1,12 +1,14 @@
-# Offline GET/HEAD render example
+# 离线 HTTP 参数化渲染示例
 
-Run from the repository root. The two routes load separate local sources:
-`/subscription/yaml-client.yaml` uses Mihomo YAML, and `/subscription/native-client.yaml` uses native SubIO v2
-TOML. Both return one Mihomo client configuration. No uploader or remote input
-is configured, and the service does not write `dist` or a manifest.
-Paths use the existing artifact output filenames without additional route
-declarations. Request parameters default to strings without prior
-declarations; `artifact.params` adds types, defaults or constraints where needed.
+本目录演示如何通过 `subio serve`（HTTP 动态订阅）或 `subio convert --param`（命令行静态渲染），把外部参数动态注入本地节点文件与 Jinja2 模板。
+
+包含两个输出路由，均不依赖外网或 Gist 上传器：
+- `/subscription/yaml-client.yaml`：基于参数化 Mihomo YAML 源（`provider/nodes.yaml`）渲染；
+- `/subscription/native-client.yaml`：基于参数化 SubIO 原生 v2 TOML 源（`provider/nodes.toml`）渲染。
+
+## 1. 启动本地 HTTP 订阅服务
+
+在仓库根目录安装 `server` 可选依赖，生成随机鉴权 Token 并启动服务：
 
 ```bash
 uv sync --extra server
@@ -14,21 +16,14 @@ export SUBIO_RENDER_TOKEN="$(uv run python -c 'import secrets; print(secrets.tok
 uv run --extra server subio serve example/render/config.toml
 ```
 
-Startup prepares in-memory resources; later GET/HEAD requests bind parameters and render
-from one complete snapshot. Source, snippet and template edits become visible
-after a successful background refresh. The default `--refresh-interval 300`
-waits 300 seconds after each round completes; `--max-snapshot-age 900` rejects
-unready or expired routes with 503. Both options take positive integers and
-maximum age must cover the interval. Failed acquisition does not renew age;
-successfully acquired conversion errors replace old content and return 422.
-Configuration and token changes require a restart. Serve disables remote disk
-response caching; `remote.cache` remains the static CLI policy. The detailed
-[guide](../../docs/get_rendering.md) covers partial readiness, the finite
-template namespace and shutdown behavior.
+服务启动时会将本地源与模板预热到内存快照中，默认监听 `http://127.0.0.1:8000`，后台每 300 秒刷新一次本地资源。
 
-In another terminal with the same `SUBIO_RENDER_TOKEN` environment value:
+## 2. 使用 `curl` 请求订阅
+
+打开另一个设置了相同 `SUBIO_RENDER_TOKEN` 的终端发起请求（推荐使用 `--data-urlencode` 让 `curl` 自动处理 `+`、`&`、`%`、`#` 等特殊字符的 URL 编码）：
 
 ```bash
+# 请求路由 1：覆盖全部可选参数与未声明的凭据参数
 curl --get 'http://127.0.0.1:8000/subscription/yaml-client.yaml' \
   --data-urlencode "token=${SUBIO_RENDER_TOKEN}" \
   --data-urlencode 'name=local-example' \
@@ -39,59 +34,34 @@ curl --get 'http://127.0.0.1:8000/subscription/yaml-client.yaml' \
   --data-urlencode 'password=example + & = % # value' \
   --data-urlencode 'controller_secret=example-only'
 
+# 请求路由 2：仅传入必填凭据，其余字段使用 config.toml 中声明的默认值
 curl --get 'http://127.0.0.1:8000/subscription/native-client.yaml' \
   --data-urlencode "token=${SUBIO_RENDER_TOKEN}" \
   --data-urlencode 'username=example-user' \
   --data-urlencode 'password=example-only'
 ```
 
-These are synthetic credentials and a reserved hostname, not a usable proxy.
-Add `--head` to either request to receive the same status and representation
-headers without a response body, including on errors. HEAD still validates all
-parameters and performs the full render, using one of the same four worker slots.
-These local-only routes have no `Subscription-Userinfo` header. Artifacts that
-reference remote providers can report known upstream usage; aggregation rules
-and freshness limits are in the [guide](../../docs/get_rendering.md#订阅用量响应头).
-The second request demonstrates defaults. Username and password have no
-declarations; omitting either fails because the provider references it.
-The quoted port and UDP placeholders become an integer and a boolean after
-document decoding. Names demonstrate embedded string interpolation.
+要点说明：
+- `username` 与 `password` 未在 `artifact.params` 中声明，默认作为字符串参数接收；由于节点源文件引用了它们，省略时返回 `400 invalid_request`。
+- `port` 与 `udp` 在 `artifact.params` 中声明为 `integer` 和 `boolean`，替换源文件占位符后会还原为真实的整数与布尔类型。
+- `HEAD` 请求（附加 `--head`）会执行同样的鉴权、参数校验与完整渲染，返回一致的状态码与响应头（不含正文）。
 
-`client.yaml` uses `nodes.render()` for nodes, `tojson` for the arbitrary final
-template value `controller_secret`, and `to_yaml` for node names. The controller
-is not enabled by this example; its optional client `secret` is separate from
-the service's reserved `token`. The service token never enters the template.
+## 3. 使用 CLI 静态参数化生成
 
-The same configuration supports local conversion of both artifacts:
+同一份 `config.toml` 也可直接用 `subio convert --param` 在本地生成 `dist/` 文件（CLI 参数按字面值解析，**不做** URL 解码，且无需 `SUBIO_RENDER_TOKEN`）：
 
 ```bash
 uv run subio convert example/render/config.toml --dry-run --write-manifest \
-  --param 'username=example-user' --param 'password=example + & = % # value' \
-  --param 'port=1081' --param 'udp=false'
+  --param 'username=example-user' \
+  --param 'password=example + & = % # value' \
+  --param 'port=1081' \
+  --param 'udp=false'
 ```
 
-Convert splits each parameter at the first equals sign and keeps empty values,
-whitespace, Unicode and later `=+%&` literally, without URL decoding. Types and
-defaults apply independently for each artifact, including when no flags are
-provided. This example still requires username and password because they have
-no defaults. CLI needs no authentication token; `token` remains reserved.
-`--dry-run` writes local files in `dist` and skips remote uploads. The optional
-manifest stores per-output source hashes and actual parsed/selected counts,
-without parameter values. Generated files and configured uploads contain the
-rendered credentials. Parameter-mode diagnostics omit values, but command-line
-values can still appear in shell history and process listings.
-`check` and `inspect` keep rejecting parameterized sources before provider/ruleset
-I/O and do not accept `--param`. The original `example/config.toml` remains the
-ordinary CLI example.
+> [!NOTE]
+> `subio check` 与 `subio inspect` 不接受 `--param`，遇到 `parameterized = true` 的源会直接拒绝。完整参数限制、响应头与反向代理安全部署请阅读 **[HTTP 动态订阅与参数化渲染指南](../../docs/get_rendering.md)**。
 
-GET/HEAD URLs can expose credentials through history, process arguments, network or
-proxy logs; `no-store` cannot erase those copies. Read the [operating and
-security guide](../../docs/get_rendering.md) before using real credentials or a
-TLS reverse proxy.
-
-The offline HTTP integration test loads these shipped files, renders both
-routes with URL-encoded synthetic values and checks types, literal data,
-isolation and absence of publication:
+## 4. 运行对应集成测试
 
 ```bash
 uv run --extra server python -m pytest tests/test_example_render_e2e.py -v

@@ -1,17 +1,14 @@
 # SubIO 原生节点文件格式 v2
 
-这份文档是 `provider.type = "subio"` 的完整用户格式说明。目标是让你只看这一份文档，就能写出
-可被 SubIO 直接解析为 Node IR 的节点文件。
+本文档是 `provider.type = "subio"` 的完整规范与协议字段参考。当你自建代理节点时，推荐直接使用该格式编写节点文件——无需借道 Mihomo YAML，即可无损表达 SubIO 支持的全部跨平台节点语义与多用户凭据覆盖。
 
-它只描述代理节点，不包含代理组、DNS section、脚本、规则、模板、artifact 或上传配置。SubIO 原生
-节点格式也不是 Mihomo YAML 的别名：字段统一使用 snake_case，协议类型使用 SubIO 规范名称。
+- **职责范围**：仅描述代理节点本身，不包含策略组、DNS、脚本、路由规则、模板或上传配置。
+- **命名规范**：与 Mihomo YAML 不同，原生 v2 格式统一采用 `snake_case` 字段名与规范协议名（例如写 `shadowsocks` 与 `skip_cert_verify`，而非 `ss` 与 `skip-cert-verify`）。
+- **两层校验**：机器可读结构位于 [`schemas/subio-node-v2.schema.json`](../schemas/subio-node-v2.schema.json)，负责校验允许字段、基础类型、公开枚举与严格嵌套对象；跨字段必填关系、数值区间与目标平台兼容性由 SubIO 运行时进一步校验。
 
-机器可读结构位于 `schemas/subio-node-v2.schema.json`。Schema 检查字段、基础类型、公开 enum 和严格
-嵌套对象；协议必填组合、数值关系及目标平台能力仍由 SubIO runtime 检查。
+## 1. 在 `config.toml` 中接入
 
-## 1. 接入 provider
-
-本地文件：
+本地节点文件（支持 `.toml`、`.yaml`/`.yml`、`.json`、`.json5`）：
 
 ```toml
 [[provider]]
@@ -20,16 +17,7 @@ type = "subio"
 file = "nodes.toml"
 ```
 
-远程文件：
-
-```toml
-[[provider]]
-name = "remote-nodes"
-type = "subio"
-url = "https://example.com/nodes.json"
-```
-
-如果远程或本地内容经过 age 加密，在 provider 上配置私钥；不存在 `age = true`：
+远程节点文件（支持可选 Age 加密，直接配置 `age_secret_key` 即可自动解密）：
 
 ```toml
 [[provider]]
@@ -39,12 +27,10 @@ url = "https://example.com/nodes.toml.age"
 age_secret_key = "AGE-SECRET-KEY-1..."
 ```
 
-通用 provider 处理仍可使用 `[provider.filters]`、`[provider.rename]` 和 `dialer_proxy`。当前 provider
-没有 `override` 或 `relation` 选项。节点内的 `users` 是 artifact 用户白名单与凭据覆盖，不是 provider
-配置项。SubIO 原生格式目前只有输入 codec，没有 `artifact.type = "subio"`。
+原生 `provider` 同样支持 `[provider.filters]`、`[provider.rename]`、`dialer_proxy` 以及本地参数化 `parameterized = true`（见 [HTTP 动态订阅与参数化渲染](get_rendering.md)）。SubIO 原生格式仅作为输入源（`provider.type = "subio"`），不作为客户端输出目标（无 `artifact.type = "subio"`）。
 
-sing-box 来源的 `naive` 与独立 `shadowtls` 使用强类型运行时节点，但当前不属于 SubIO v2
-原生公开 schema；它们只能从已支持的外部格式进入转换流程，不能写入 `provider.type = "subio"`。
+> [!NOTE]
+> 外部输入源中的 `naive`、`openconnect` 与独立 `shadowtls` 出站在运行时拥有强类型节点模型，但不纳入原生 v2 公开手写 Schema，仅能从对应的外部格式（如 `sing-box` 或分享链接）导入转换。
 
 ## 2. 顶层结构与序列化
 
@@ -109,7 +95,7 @@ nodes:
 | `mptcp` | boolean | `false` | Multipath TCP |
 | `dialer_proxy` | string | `null` | 通过另一个节点建立底层连接 |
 | `interface_name` | string | `null` | 绑定出站接口 |
-| `routing_mark` | integer | `null` | Linux 路由标记，主要由 Mihomo-family 表达 |
+| `routing_mark` | integer | `null` | 出站路由标记（主要由 Mihomo 与 sing-box 表达） |
 | `users` | object | `null` | artifact 用户白名单与覆盖，见第 5 节 |
 | `shadow_tls` | object | 禁用 | 公共 ShadowTLS 设置，见 4.4 |
 | `surge_options` | object | 空对象 | Surge policy 公共选项，见 4.5 |
@@ -143,7 +129,7 @@ client_fingerprint = "chrome"
 | `ech_opts` | object | `null` | ECH 参数，见 4.6 |
 | `certificate` | string | `null` | PEM 客户端证书或目标支持的证书值 |
 | `private_key` | string | `null` | PEM 客户端私钥或目标支持的私钥值 |
-| `sni_disabled` | boolean | `false` | 明确禁用 SNI；主要用于 Surge 语义 |
+| `sni_disabled` | boolean | `false` | 明确禁用 SNI（支持 Surge、sing-box 及 Mihomo/Stash/dae 的 TUIC） |
 | `verify_name` | string | `null` | 只改变证书 DNSName 验证目标，不改变 SNI |
 | `certificate_sha256` | string | `null` | 服务端证书 SHA-256 指纹 |
 <!-- /nested-fields -->
@@ -178,8 +164,7 @@ early_data_header_name = "Sec-WebSocket-Protocol"
 | `early_data_header_name` | string | `null` | WebSocket early data header 名 |
 <!-- /nested-fields -->
 
-`grpc_mode` 和 `grpc_authority` 当前只由 Surge VLESS 与 VLESS 分享链接读写。其他目标或协议
-无法表示这些字段时产生字段级 ERROR；省略时由客户端使用默认值。
+`grpc_mode` 和 `grpc_authority` 当前支持输出到 Surge VLESS、VLESS 分享链接以及 v2rayN Trojan 分享链接；其他目标或协议无法表示这些字段时会产生字段级 ERROR，省略时由客户端采用默认值。
 
 ### 4.3 `smux`
 
@@ -611,7 +596,7 @@ server_name = "juicity.example.com"
 ```
 <!-- /subio-example -->
 
-TLS 默认启用。当前协议 codec 来自 Stash 节点格式；输出到其他平台时按 target codec 约束处理。
+TLS 默认启用。当前可输出到 Stash 与 dae（`juicity://`）；输出到其他平台时按目标能力检查拒绝。
 
 <!-- protocol-fields:juicity -->
 | 字段 | 类型 | 省略时 | 说明 |
@@ -1003,8 +988,7 @@ version = 3
 ```
 <!-- /subio-example -->
 
-Snell version 接受 `1..6`；平台支持范围不同。`udp_port` 仅适用于 v3 及以上且当前主要由 Surge 表达；
-`mode` 只用于 v6，Surge 取值为 `default`、`unshaped` 或 `unsafe-raw`。`obfs_opts` 的严格字段见 4.6；简单模式也可以只写 `obfs` 与 `obfs_host`。
+Snell `version` 接受 `1..6`，各目标平台支持的版本范围不同。`udp_port` 仅适用于 v3 及以上（主要由 Surge 表达）；`mode` 与 `userkey` 仅适用于 v6（Mihomo 与 Surge 支持 `default`、`unshaped`、`unsafe-raw`）。`obfs_opts` 的严格字段见 4.6；简单模式也可直接写 `obfs` 与 `obfs_host`。
 
 <!-- protocol-fields:snell -->
 | 字段 | 类型 | 省略时 | 说明 |
@@ -1470,9 +1454,7 @@ reserved = [1, 2, 3]
 ```
 <!-- /subio-example -->
 
-`private_key` 必填。单 peer 写法需要顶层 `public_key`；多 peer 写法使用 `peers[]`，每项必须提供
-server、port、public_key、allowed_ips。当前 Node IR 仍保留顶层 bootstrap `server`/`port`，因此多 peer
-示例也要写这两个公共字段。
+`private_key` 必填。单 Peer 写法可直接使用顶层 `server`、`port`、`public_key`；多 Peer 写法使用 `peers[]` 数组，每项均须提供 `server`、`port`、`public_key` 与 `allowed_ips`。
 
 <!-- protocol-fields:wireguard -->
 | 字段 | 类型 | 省略时 | 说明 |
@@ -1600,53 +1582,29 @@ exit_nodes = ["10.144.144.1"]
 
 ## 7. 目标平台兼容性
 
-原生格式能进入 Node IR，不代表每个目标都能输出。典型情况：
+节点能够通过原生 v2 解析进入 Node IR，并不意味着所有目标客户端都能输出该节点：
 
-- `routing_mark`、部分 SMUX/Brutal 和部分新协议字段主要由 Mihomo-family 表达；
-- `surge_options`、`vmess_aead`、Trust Tunnel WebSocket 等是 Surge profile；
-- MASQUE、Tailscale、Trust Tunnel 在多个平台同名，但 mode、transport、认证或自动选择语义不同；
-- plugin、cipher、transport、协议版本和 TLS 子功能都可能受目标 codec 限制；
-- 无法表达的字段会生成字段级 conversion issue，不会因为来自原生格式就静默删除。
+- **平台专属字段**：如 `routing_mark`（Mihomo / sing-box）、`surge_options` 与 `vmess_aead`（Surge）、部分 SMUX / Brutal 选项（Mihomo / sing-box）；
+- **同名异构协议**：MASQUE、Tailscale、Trust Tunnel、WireGuard 在不同平台支持的模式、传输层与认证组合各有差异；
+- **严格拦截**：凡目标平台无法忠实表达的协议版本、加密套件、传输层或 TLS 校验字段，均会在转换阶段报告精确到字段的 `ConversionIssue`（默认阻断发布；`allow_conversion_errors = true` 仅建议在人工审阅过的调试场景下开启）。各平台完整支持范围见 **[平台与协议支持矩阵](support_matrix.md)**。
 
-默认情况下 conversion ERROR 会阻止 artifact 发布。`allow_conversion_errors = true` 会整体放行，只适合
-已经审阅问题的调试配置。目标支持范围见 `docs/support_matrix.md`。
+## 8. 解析错误码速查
 
-## 8. 错误与排查
+| 错误码 (`code`) | 触发原因 |
+| :--- | :--- |
+| `parse.subio.unsupported-version` | 顶层 `version` 不是 `2` |
+| `parse.subio.invalid-document` | 顶层不是对象或包含未声明的顶层键 |
+| `parse.subio.missing-nodes` | 缺少必填的顶层 `nodes` 数组 |
+| `parse.subio.invalid-node` | `nodes` 数组元素不是对象 |
+| `parse.subio.unknown-type` | `type` 未知，或属于不对外公开的内部协议类型 |
+| `parse.subio.unknown-field` | 节点、严格嵌套对象或 `users` 覆盖中出现了未声明字段 |
+| `parse.subio.invalid-field` | 字段值类型不匹配、超出公开枚举或写入了显式 `null` |
+| `parse.subio.invalid-combination` | 缺少协议必填字段、数值越界或互斥字段组合非法 |
+| `parse.subio.legacy-format-removed` | 使用了已移除的旧版顶层 `proxies` 结构 |
 
-| code | 含义 |
-|---|---|
-| `parse.subio.unsupported-version` | `version` 不是 `2`；旧 v1 不再兼容 |
-| `parse.subio.invalid-document` | 顶层类型或字段组合错误 |
-| `parse.subio.missing-nodes` | 缺少 `nodes` |
-| `parse.subio.invalid-node` | `nodes` 中的条目不是对象 |
-| `parse.subio.unknown-type` | 未知、来源绑定或不公开的节点类型 |
-| `parse.subio.unknown-field` | 顶层、节点、严格对象或 user override 出现未知字段 |
-| `parse.subio.invalid-field` | 字段类型、enum、null 或嵌套值错误 |
-| `parse.subio.invalid-combination` | 必填项、范围关系或字段组合不合法 |
-| `parse.subio.legacy-format-removed` | 使用已经删除的顶层 `proxies` 格式 |
+诊断信息中的 `field` 精确定位到字段路径（如 `nodes[2].tls.server_name` 或 `nodes[0].users.alice.uuid`），且绝不会在错误消息中回显密码、私钥、UUID 或证书原文。
 
-issue 的 `field` 使用 `nodes[2].tls.server_name` 形式。错误消息不会回显密码、私钥、UUID、auth key、
-证书或整个节点对象。
+## 9. 旧格式说明与版本演进
 
-## 9. 已移除的旧格式
-
-当前 decoder 不再接受 v1 或 Mihomo-compatible 顶层 `proxies`：
-
-```yaml
-proxies:
-  - name: HK-01
-    type: ss
-    server: hk.example.com
-    port: 8388
-    cipher: aes-256-gcm
-    password: secret
-```
-
-该输入固定返回 `parse.subio.legacy-format-removed` ERROR。SubIO 不提供 v1 migration decoder、字段
-alias、自动转换或 fallback；需要使用本文件定义的 `version = 2` + `nodes` 重新生成原生节点文件。
-
-## 10. 版本规则
-
-格式 version 与 SubIO 软件版本分离。当前唯一支持的原生输入版本是 v2；runtime、schema 和本文档
-必须使用同一个 terminal native field policy。未来若再次进行不兼容变更，应选择新的 version，并在
-同一切换边界删除旧 decoder，避免双轨 authority。
+- **不兼容旧版 `proxies` / v1**：原生解析器遇到顶层 `proxies` 固定返回 `parse.subio.legacy-format-removed` 错误，不会回退到 Mihomo YAML 解析器。若需直接读取 Mihomo YAML，请将 `provider.type` 设为 `"mihomo"`。
+- **格式版本独立演进**：文档顶层 `version = 2` 与 SubIO 软件发行版本号解耦；运行时解析器、`schemas/subio-node-v2.schema.json` 与本文档共享同一套公开字段契约。
