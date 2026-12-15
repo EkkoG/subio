@@ -6,7 +6,7 @@
 
 - **[项目主页 (`README.md`)](../README.md)**：项目定位、安装方式、3 分钟快速开始与 CLI 命令速览。
 - **[配置、模板与 CLI 完整参考 (`docs/configuration.md`)](configuration.md)**：`config.toml` 所有配置段字段表、本地 `snippet/` 规则语法、Jinja2 模板上下文 API（`nodes.*`、`filter.*`、规则集函数）以及 CLI 子命令参数详解。
-- **[常见场景指南 (`docs/recipes.md`)](recipes.md)**：多订阅合并、正则重命名、按地区与协议筛选排序、机场入口 + 落地节点代理链、多用户专属配置、Age 加密、GitHub Gist 同步与订阅二维码生成。
+- **[常见场景指南 (`docs/guide.md`)](guide.md)**：多订阅合并、正则重命名、按地区与协议筛选排序、机场入口 + 落地节点代理链、多用户专属配置、Age 加密、GitHub Gist 同步与订阅二维码生成。
 - **[可运行示例说明 (`example/README.md`)](../example/README.md)**：无需联网即可在本地直接试跑的多平台配置、sing-box 完整模板与 [HTTP 动态渲染示例 (`example/render/README.md`)](../example/render/README.md)。
 
 ## 2. HTTP 服务、原生节点格式与兼容性
