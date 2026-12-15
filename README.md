@@ -101,7 +101,7 @@ url = "https://subscription.example.com/your-nodes"
 | :--- | :--- |
 | **[文档索引](docs/README.md)** | 全部文档的阅读路径与维护说明 |
 | **[配置、模板与 CLI 参考](docs/configuration.md)** | `config.toml` 全字段说明、`snippet/` 语法、Jinja2 模板 API 与 CLI 参数手册 |
-| **[常见场景配方](docs/recipes.md)** | 多订阅合并、正则改名、地区/协议筛选、落地代理链、多用户分发、Age 加密与 Gist 发布 |
+| **[常见场景指南](docs/recipes.md)** | 多订阅合并、正则改名、地区/协议筛选、落地代理链、多用户分发、Age 加密与 Gist 发布 |
 | **[HTTP 动态订阅服务](docs/get_rendering.md)** | `subio serve` 部署、本地源参数化替换、`Subscription-Userinfo` 流量头与 Nginx 反代安全配置 |
 | **[SubIO 原生节点格式 v2](docs/subio_node_format.md)** | 自建节点首选的 `provider.type = "subio"` 完整字段参考与 29 种协议 TOML 示例 |
 | **[平台与协议支持矩阵](docs/support_matrix.md)** | 各平台基线版本、协议/传输层/TLS/SMUX 支持范围及规则集跨方言降级契约 |
