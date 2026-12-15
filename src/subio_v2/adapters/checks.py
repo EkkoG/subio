@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from types import MappingProxyType
 from typing import Any, Literal
@@ -60,8 +60,8 @@ class FieldProjection:
     dropped_warning_fields: frozenset[str] = frozenset()
     grouped_ignored_fields: frozenset[str] = frozenset()
     common_policy_fields: frozenset[str] = frozenset({"tfo", "mptcp", "dialer_proxy"})
-    equivalent_defaults: Mapping[str, frozenset[Any]] = MappingProxyType({})
-    error_codes: Mapping[str, str] = MappingProxyType({})
+    equivalent_defaults: Mapping[str, frozenset[Any]] = field(default_factory=lambda: MappingProxyType({}))
+    error_codes: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
     udp_mode: UdpMode = UdpMode.BOTH
     udp_error_code: str = "conversion.unsupported-platform-field"
     tls_mode: TlsMode = TlsMode.NONE
